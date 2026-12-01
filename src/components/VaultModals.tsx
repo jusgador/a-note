@@ -1,17 +1,21 @@
 import React, { useState } from "react";
 import {
+  AlertTriangle,
   Archive,
   Check,
+  Cloud,
   Copy,
   FileKey2,
   Fingerprint,
   FolderOpen,
+  HardDrive,
   HardDriveDownload,
   KeyRound,
   Lock,
   LockOpen,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   Usb,
   X,
 } from "lucide-react";
@@ -20,6 +24,7 @@ import type {
   BackupImportReport,
   BackupManifest,
   CreateVaultResponse,
+  RemoveVaultReport,
   VaultSummary,
 } from "../types";
 
@@ -889,6 +894,231 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
               className="px-4 py-2 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] disabled:opacity-50"
             >
               {busy ? "Restaurando..." : "Restaurar Cofre"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+interface DeleteVaultModalProps {
+  vault: VaultSummary;
+  onClose: () => void;
+  onDeleted: (report: RemoveVaultReport) => void;
+}
+
+export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
+  vault,
+  onClose,
+  onDeleted,
+}) => {
+  const [deleteLocal, setDeleteLocal] = useState(false);
+  const [deleteCloud, setDeleteCloud] = useState(false);
+  const [confirmName, setConfirmName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const hasCloud = Boolean(vault.cloudSync);
+  const cloudProviderLabel =
+    vault.cloudSync?.provider === "googleDrive" ? "Google Drive" : "OneDrive";
+  const isDestructive = deleteLocal || deleteCloud;
+  const confirmOk = !isDestructive || confirmName.trim() === vault.name.trim();
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirmOk || busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const report = await api.removeVault({
+        vaultId: vault.id,
+        deleteLocalFiles: deleteLocal && vault.existsOnDisk,
+        deleteCloudFiles: deleteCloud && hasCloud,
+      });
+      onDeleted(report);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-lg rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-rose-100 border-b border-rose-300/70">
+          <div className="flex items-center gap-2 font-bold text-rose-950">
+            <Trash2 className="w-5 h-5 text-rose-700" />
+            <span>Remover / Excluir Cofre</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="p-1 rounded-md hover:bg-black/10 text-rose-950 disabled:opacity-40"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <div className="p-3 rounded-lg bg-white border border-[#d6cfc2] space-y-1">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#292524]">
+              {vault.encrypted ? (
+                <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+              ) : (
+                <LockOpen className="w-4 h-4 text-emerald-600 shrink-0" />
+              )}
+              <span className="truncate">{vault.name}</span>
+            </div>
+            <div className="text-[11px] font-mono text-[#78716c] break-all">
+              Pasta local: {vault.path}
+            </div>
+            {vault.cloudSync && (
+              <div className="text-[11px] text-sky-800 flex items-center gap-1.5 pt-0.5">
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Vinculado ao {cloudProviderLabel} · Pasta:{" "}
+                  <strong>Anote e Note/{vault.cloudSync.remoteFolderName}</strong>
+                </span>
+              </div>
+            )}
+          </div>
+
+          <p className="text-xs text-[#57534e] leading-relaxed">
+            Por padrão, esta ação apenas <strong>remove o cofre da lista</strong> do aplicativo e
+            fecha seus Post-its flutuantes. Seus arquivos permanecem intactos e podem ser reabertos
+            depois em <em>Abrir Cofre Existente</em>.
+          </p>
+
+          <div className="space-y-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#57534e]">
+              Opções extras de exclusão permanente
+            </div>
+
+            {/* Option 1: Local disk files */}
+            <label
+              className={`flex items-start gap-3 p-3 rounded-lg border transition ${
+                !vault.existsOnDisk
+                  ? "bg-stone-100/70 border-[#d6cfc2] opacity-60 cursor-not-allowed"
+                  : deleteLocal
+                  ? "bg-rose-50 border-rose-300 cursor-pointer"
+                  : "bg-white border-[#d6cfc2] hover:bg-stone-50 cursor-pointer"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={deleteLocal}
+                disabled={!vault.existsOnDisk || busy}
+                onChange={(e) => setDeleteLocal(e.target.checked)}
+                className="mt-0.5 accent-rose-600"
+              />
+              <div className="space-y-0.5 text-xs">
+                <div className="font-semibold text-[#292524] flex items-center gap-1.5">
+                  <HardDrive className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  Excluir arquivos do cofre em disco
+                </div>
+                <p className="text-[11px] text-[#78716c] leading-relaxed">
+                  {vault.existsOnDisk
+                    ? "Apaga permanentemente vault.snote e os anexos (blobs/*.sblob) da pasta local. A pasta só é removida se ficar vazia (outros arquivos pessoais não são tocados)."
+                    : "Nenhum arquivo vault.snote encontrado nesta pasta local no momento."}
+                </p>
+              </div>
+            </label>
+
+            {/* Option 2: Cloud files */}
+            <label
+              className={`flex items-start gap-3 p-3 rounded-lg border transition ${
+                !hasCloud
+                  ? "bg-stone-100/70 border-[#d6cfc2] opacity-60 cursor-not-allowed"
+                  : deleteCloud
+                  ? "bg-rose-50 border-rose-300 cursor-pointer"
+                  : "bg-white border-[#d6cfc2] hover:bg-stone-50 cursor-pointer"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={deleteCloud}
+                disabled={!hasCloud || busy}
+                onChange={(e) => setDeleteCloud(e.target.checked)}
+                className="mt-0.5 accent-rose-600"
+              />
+              <div className="space-y-0.5 text-xs">
+                <div className="font-semibold text-[#292524] flex items-center gap-1.5">
+                  <Cloud className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  {hasCloud
+                    ? `Excluir arquivos do cofre na nuvem (${cloudProviderLabel})`
+                    : "Excluir arquivos do cofre na nuvem"}
+                </div>
+                <p className="text-[11px] text-[#78716c] leading-relaxed">
+                  {hasCloud
+                    ? `Apaga vault.snote e blobs/*.sblob na pasta "${vault.cloudSync!.remoteFolderName}" do ${cloudProviderLabel} (e remove a pasta remota se ficar vazia). Requer internet e conta conectada.`
+                    : "Este cofre não está vinculado ao Google Drive nem ao OneDrive."}
+                </p>
+              </div>
+            </label>
+          </div>
+
+          {isDestructive && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 space-y-2.5">
+              <div className="flex items-start gap-2 text-xs text-rose-800">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>
+                  <strong>Atenção:</strong> a exclusão de arquivos{" "}
+                  {deleteLocal && deleteCloud
+                    ? "em disco e na nuvem"
+                    : deleteLocal
+                    ? "em disco"
+                    : "na nuvem"}{" "}
+                  não pode ser desfeita pelo aplicativo. Digite o nome do cofre{" "}
+                  <strong>{vault.name}</strong> para confirmar:
+                </span>
+              </div>
+              <input
+                type="text"
+                value={confirmName}
+                onChange={(e) => setConfirmName(e.target.value)}
+                disabled={busy}
+                placeholder={`Digite "${vault.name}" para confirmar...`}
+                className="w-full px-3 py-2 rounded-lg bg-white border border-rose-300 text-xs focus:outline-none focus:ring-2 focus:ring-rose-400"
+                autoFocus
+              />
+            </div>
+          )}
+
+          {error && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+              {error}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              className="px-4 py-2 rounded-lg text-xs font-medium text-[#57534e] hover:bg-stone-200/70 disabled:opacity-40"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={busy || !confirmOk}
+              className={`px-4 py-2 rounded-lg text-xs font-bold shadow-sm disabled:opacity-40 flex items-center gap-1.5 ${
+                isDestructive
+                  ? "bg-rose-600 hover:bg-rose-700 text-white"
+                  : "bg-[#eab308] hover:bg-[#ca8a04] text-[#422006]"
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {busy
+                ? deleteCloud
+                  ? "Excluindo na nuvem..."
+                  : "Excluindo..."
+                : isDestructive
+                ? "Excluir Permanentemente"
+                : "Remover da Lista"}
             </button>
           </div>
         </form>

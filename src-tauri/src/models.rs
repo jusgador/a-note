@@ -281,6 +281,19 @@ pub struct CreateVaultResponse {
     pub recovery_key: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveVaultReport {
+    pub vault_id: String,
+    pub vault_name: String,
+    pub local_files_deleted: usize,
+    pub local_folder_removed: bool,
+    pub local_kept_other_files: bool,
+    pub cloud_files_deleted: usize,
+    pub cloud_folder_removed: bool,
+    pub cloud_kept_other_files: bool,
+}
+
 fn default_true() -> bool {
     true
 }

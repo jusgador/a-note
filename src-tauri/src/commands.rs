@@ -10,12 +10,12 @@ use crate::models::{
     AppSettings, AttachmentMeta, AuthCapabilities, BackupExportReport, BackupImportReport,
     BackupManifest, CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig,
     CloudSyncReport, CreateVaultResponse, KeySlotInfo, KeySlotKind, Note, NoteDeletedEvent,
-    NoteUpdatedEvent, SaveSettingsResponse, ShortcutActionStatus, StickyWindowState,
-    SyncMergeReport, VaultNotesReloadedEvent, VaultSummary,
+    NoteUpdatedEvent, RemoveVaultReport, SaveSettingsResponse, ShortcutActionStatus,
+    StickyWindowState, SyncMergeReport, VaultNotesReloadedEvent, VaultSummary,
 };
 use crate::shortcuts;
 use crate::sticky;
-use crate::vault::VaultManager;
+use crate::vault::{self, VaultManager};
 use crate::watcher::VaultWatcherManager;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -121,11 +121,70 @@ pub async fn remove_vault(
     app: AppHandle,
     state: State<'_, AppState>,
     vault_id: String,
-) -> Result<(), String> {
+    delete_local_files: Option<bool>,
+    delete_cloud_files: Option<bool>,
+) -> Result<RemoveVaultReport, String> {
+    let del_local = delete_local_files.unwrap_or(false);
+    let del_cloud = delete_cloud_files.unwrap_or(false);
+
+    let (entry, oauth) = {
+        let mgr = state.manager.lock().map_err(err_str)?;
+        let entry = mgr
+            .get_vault_entry(&vault_id)
+            .ok_or_else(|| "Cofre não encontrado.".to_string())?;
+        let oauth = mgr.registry.settings.oauth.clone();
+        (entry, oauth)
+    };
+
+    // 1. Delete cloud files FIRST (if requested & linked) so a network/auth error
+    //    aborts cleanly before removing the vault from the registry.
+    let mut cloud_report = cloud::CloudDeleteReport::default();
+    let mut cloud_deleted = false;
+    if del_cloud {
+        if let Some(ref cfg) = entry.cloud_sync {
+            cloud_report = cloud::delete_cloud_vault_files(cfg, &oauth).await?;
+            cloud_deleted = true;
+        }
+    }
+
+    // 2. Stop watcher (releasing directory handles on Windows) and close open stickies
     state.watcher.unwatch_vault(&vault_id);
     sticky::hide_stickies_for_vaults(&app, &[vault_id.clone()]);
-    let mut mgr = state.manager.lock().map_err(err_str)?;
-    mgr.remove_vault_from_registry(&vault_id).map_err(err_str)
+
+    // 3. Delete local vault files safely (if requested)
+    let mut local_report = vault::LocalDeleteReport::default();
+    if del_local {
+        let dir = PathBuf::from(&entry.path);
+        match vault::delete_vault_files_on_disk(&dir) {
+            Ok(rep) => local_report = rep,
+            Err(e) => {
+                // If cloud was already deleted, unlink it in registry so state stays consistent
+                if cloud_deleted {
+                    if let Ok(mut mgr) = state.manager.lock() {
+                        let _ = mgr.set_cloud_sync(&vault_id, None);
+                    }
+                }
+                return Err(format!("Falha ao excluir arquivos locais do cofre: {}", e));
+            }
+        }
+    }
+
+    // 4. Remove vault from app registry
+    {
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        mgr.remove_vault_from_registry(&vault_id).map_err(err_str)?;
+    }
+
+    Ok(RemoveVaultReport {
+        vault_id,
+        vault_name: entry.name,
+        local_files_deleted: local_report.files_deleted,
+        local_folder_removed: local_report.folder_removed,
+        local_kept_other_files: local_report.kept_other_files,
+        cloud_files_deleted: cloud_report.files_deleted,
+        cloud_folder_removed: cloud_report.folder_removed,
+        cloud_kept_other_files: cloud_report.kept_other_files,
+    })
 }
 
 #[tauri::command]

@@ -174,6 +174,17 @@ export interface CreateVaultResponse {
   recoveryKey: string | null;
 }
 
+export interface RemoveVaultReport {
+  vaultId: string;
+  vaultName: string;
+  localFilesDeleted: number;
+  localFolderRemoved: boolean;
+  localKeptOtherFiles: boolean;
+  cloudFilesDeleted: number;
+  cloudFolderRemoved: boolean;
+  cloudKeptOtherFiles: boolean;
+}
+
 export interface DockSettings {
   defaultSide: "left" | "right";
   hoverDelayMs: number;

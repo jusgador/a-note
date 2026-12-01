@@ -371,6 +371,14 @@ impl VaultManager {
         Ok(())
     }
 
+    pub fn get_vault_entry(&self, vault_id: &str) -> Option<VaultRegistryEntry> {
+        self.registry
+            .vaults
+            .iter()
+            .find(|v| v.id == vault_id)
+            .cloned()
+    }
+
     pub fn unlock_vault(
         &mut self,
         vault_id: &str,
@@ -1393,6 +1401,72 @@ fn load_registry_file() -> Option<RegistryFile> {
     serde_json::from_str(&raw).ok()
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct LocalDeleteReport {
+    pub files_deleted: usize,
+    pub folder_removed: bool,
+    pub kept_other_files: bool,
+}
+
+fn is_safe_blob_file(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".sblob") else {
+        return false;
+    };
+    stem.len() >= 16 && stem.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Safely deletes only vault files (`vault.snote`, atomic temp files, and `blobs/*.sblob`)
+/// inside `vault_dir`. Removes `blobs/` and `vault_dir` itself only when they become empty,
+/// preventing accidental deletion of unrelated user files in shared folders.
+pub fn delete_vault_files_on_disk(vault_dir: &Path) -> Result<LocalDeleteReport, VaultError> {
+    let mut report = LocalDeleteReport::default();
+    if !vault_dir.exists() {
+        return Ok(report);
+    }
+
+    let vault_file = vault_dir.join(VAULT_FILENAME);
+    if vault_file.is_file() {
+        fs::remove_file(&vault_file)?;
+        report.files_deleted += 1;
+    }
+
+    let tmp_file = vault_file.with_extension("tmp");
+    if tmp_file.is_file() {
+        let _ = fs::remove_file(&tmp_file);
+        report.files_deleted += 1;
+    }
+
+    let blobs_dir = vault_dir.join(BLOBS_DIRNAME);
+    if blobs_dir.is_dir() {
+        for entry in fs::read_dir(&blobs_dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.is_file() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if is_safe_blob_file(name) {
+                        fs::remove_file(&path)?;
+                        report.files_deleted += 1;
+                    }
+                }
+            }
+        }
+        let blobs_empty = fs::read_dir(&blobs_dir)?.next().is_none();
+        if blobs_empty {
+            fs::remove_dir(&blobs_dir)?;
+        }
+    }
+
+    let dir_empty = fs::read_dir(vault_dir)?.next().is_none();
+    if dir_empty {
+        fs::remove_dir(vault_dir)?;
+        report.folder_removed = true;
+    } else {
+        report.kept_other_files = true;
+    }
+
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1449,5 +1523,40 @@ mod tests {
             "Remoto mais novo"
         );
         assert!(merged.notes.iter().any(|n| n.title.contains("(Conflito)")));
+    }
+
+    #[test]
+    fn delete_vault_files_removes_dedicated_folder_cleanly() {
+        let base = std::env::temp_dir().join(format!("anote_del_test_{}", Uuid::new_v4()));
+        let blobs = base.join(BLOBS_DIRNAME);
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(base.join(VAULT_FILENAME), b"{}").unwrap();
+        fs::write(blobs.join("0123456789abcdef0123456789abcdef.sblob"), b"bin").unwrap();
+
+        let rep = delete_vault_files_on_disk(&base).expect("delete succeeded");
+        assert_eq!(rep.files_deleted, 2);
+        assert!(rep.folder_removed);
+        assert!(!rep.kept_other_files);
+        assert!(!base.exists());
+    }
+
+    #[test]
+    fn delete_vault_files_preserves_unrelated_files_in_shared_folder() {
+        let base = std::env::temp_dir().join(format!("anote_del_shared_{}", Uuid::new_v4()));
+        let blobs = base.join(BLOBS_DIRNAME);
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(base.join(VAULT_FILENAME), b"{}").unwrap();
+        fs::write(base.join("meu_documento.txt"), b"keep me").unwrap();
+        fs::write(blobs.join("0123456789abcdef0123456789abcdef.sblob"), b"bin").unwrap();
+
+        let rep = delete_vault_files_on_disk(&base).expect("delete succeeded");
+        assert_eq!(rep.files_deleted, 2);
+        assert!(!rep.folder_removed);
+        assert!(rep.kept_other_files);
+        assert!(!base.join(VAULT_FILENAME).exists());
+        assert!(!blobs.exists());
+        assert!(base.join("meu_documento.txt").exists());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -790,6 +790,79 @@ async fn gdrive_upload_bytes(
     Ok(created.id)
 }
 
+async fn gdrive_item_exists_not_trashed(
+    http: &Client,
+    token: &str,
+    file_id: &str,
+) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct Meta {
+        #[serde(default)]
+        trashed: bool,
+    }
+    let resp = http
+        .get(format!("{}/files/{}", GOOGLE_DRIVE_API, file_id))
+        .bearer_auth(token)
+        .query(&[("fields", "id,trashed")])
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao verificar pasta no Google Drive: {}", e))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Erro ao consultar pasta no Google Drive: {}", t));
+    }
+    let meta: Meta = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(!meta.trashed)
+}
+
+async fn gdrive_list_all_children(
+    http: &Client,
+    token: &str,
+    parent_id: &str,
+) -> Result<Vec<GDriveFile>, String> {
+    let q = format!("'{}' in parents and trashed=false", parent_id);
+    let resp = http
+        .get(format!("{}/files", GOOGLE_DRIVE_API))
+        .bearer_auth(token)
+        .query(&[
+            ("q", q.as_str()),
+            ("pageSize", "1000"),
+            ("fields", "files(id,name)"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao listar pasta no Google Drive: {}", e))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(vec![]);
+    }
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Erro Google Drive: {}", t));
+    }
+    let list: GDriveFileList = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(list.files)
+}
+
+async fn gdrive_delete_item(http: &Client, token: &str, file_id: &str) -> Result<bool, String> {
+    let resp = http
+        .delete(format!("{}/files/{}", GOOGLE_DRIVE_API, file_id))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao excluir item no Google Drive: {}", e))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao excluir no Google Drive: {}", t));
+    }
+    Ok(true)
+}
+
 // ============================================================================
 // ONEDRIVE / MICROSOFT GRAPH API HELPERS
 // ============================================================================
@@ -931,6 +1004,48 @@ async fn onedrive_upload_bytes(
     }
     let item: OneDriveItem = resp.json().await.map_err(|e| e.to_string())?;
     Ok(item.id)
+}
+
+async fn onedrive_list_children_opt(
+    http: &Client,
+    token: &str,
+    parent_id: &str,
+) -> Result<Option<Vec<OneDriveItem>>, String> {
+    let resp = http
+        .get(format!(
+            "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder",
+            MS_GRAPH_API, parent_id
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao listar pasta no OneDrive: {}", e))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Erro ao listar OneDrive: {}", t));
+    }
+    let list: OneDriveChildren = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(Some(list.value))
+}
+
+async fn onedrive_delete_item(http: &Client, token: &str, item_id: &str) -> Result<bool, String> {
+    let resp = http
+        .delete(format!("{}/me/drive/items/{}", MS_GRAPH_API, item_id))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao excluir item no OneDrive: {}", e))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao excluir no OneDrive: {}", t));
+    }
+    Ok(true)
 }
 
 // ============================================================================
@@ -1306,6 +1421,141 @@ pub async fn download_cloud_vault_to_dir(
     .await?;
 
     Ok((vault_fid, downloaded_blobs))
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CloudDeleteReport {
+    pub files_deleted: usize,
+    pub folder_removed: bool,
+    pub kept_other_files: bool,
+}
+
+/// Safely deletes vault files (`vault.snote` + `blobs/*.sblob`) from the linked cloud folder.
+/// Removes the `blobs` subfolder and the linked cloud folder itself only if no unrelated files remain.
+pub async fn delete_cloud_vault_files(
+    cfg: &CloudSyncConfig,
+    oauth: &OAuthClientSettings,
+) -> Result<CloudDeleteReport, String> {
+    let http = Client::new();
+    let token = get_valid_access_token(&http, &cfg.provider, oauth).await?;
+    let mut report = CloudDeleteReport::default();
+
+    match cfg.provider {
+        CloudProvider::GoogleDrive => {
+            if !gdrive_item_exists_not_trashed(&http, &token, &cfg.remote_folder_id).await? {
+                return Ok(report);
+            }
+
+            // 1. Delete vault.snote (by name in folder + fallback to cached remote_vault_file_id)
+            let mut deleted_vault_ids = HashSet::new();
+            let root_files = gdrive_list_children(&http, &token, &cfg.remote_folder_id, false).await?;
+            for f in root_files {
+                if f.name == VAULT_FILENAME {
+                    if gdrive_delete_item(&http, &token, &f.id).await? {
+                        report.files_deleted += 1;
+                    }
+                    deleted_vault_ids.insert(f.id);
+                }
+            }
+            if let Some(ref cached_fid) = cfg.remote_vault_file_id {
+                if !deleted_vault_ids.contains(cached_fid)
+                    && gdrive_delete_item(&http, &token, cached_fid).await?
+                {
+                    report.files_deleted += 1;
+                }
+            }
+
+            // 2. Delete blobs/*.sblob and remove blobs folder if empty
+            if let Some(blobs_folder) = gdrive_find_child(
+                &http,
+                &token,
+                Some(&cfg.remote_folder_id),
+                BLOBS_DIRNAME,
+                true,
+            )
+            .await?
+            {
+                let blob_files = gdrive_list_children(&http, &token, &blobs_folder.id, false).await?;
+                for bf in blob_files {
+                    if is_safe_blob_filename(&bf.name) {
+                        if gdrive_delete_item(&http, &token, &bf.id).await? {
+                            report.files_deleted += 1;
+                        }
+                    }
+                }
+                let remaining_in_blobs =
+                    gdrive_list_all_children(&http, &token, &blobs_folder.id).await?;
+                if remaining_in_blobs.is_empty() {
+                    let _ = gdrive_delete_item(&http, &token, &blobs_folder.id).await?;
+                }
+            }
+
+            // 3. Delete the vault cloud folder itself only if empty
+            let remaining = gdrive_list_all_children(&http, &token, &cfg.remote_folder_id).await?;
+            if remaining.is_empty() {
+                if gdrive_delete_item(&http, &token, &cfg.remote_folder_id).await? {
+                    report.folder_removed = true;
+                }
+            } else {
+                report.kept_other_files = true;
+            }
+        }
+        CloudProvider::OneDrive => {
+            let Some(children) =
+                onedrive_list_children_opt(&http, &token, &cfg.remote_folder_id).await?
+            else {
+                return Ok(report);
+            };
+
+            let mut blobs_folder_id: Option<String> = None;
+            let mut other_root_items = 0usize;
+
+            for item in children {
+                if item.folder.is_none() && item.name == VAULT_FILENAME {
+                    if onedrive_delete_item(&http, &token, &item.id).await? {
+                        report.files_deleted += 1;
+                    }
+                } else if item.folder.is_some() && item.name == BLOBS_DIRNAME {
+                    blobs_folder_id = Some(item.id);
+                } else {
+                    other_root_items += 1;
+                }
+            }
+
+            let mut blobs_folder_kept = false;
+            if let Some(bf_id) = blobs_folder_id {
+                if let Some(blob_children) =
+                    onedrive_list_children_opt(&http, &token, &bf_id).await?
+                {
+                    let mut other_blob_items = 0usize;
+                    for bc in blob_children {
+                        if bc.folder.is_none() && is_safe_blob_filename(&bc.name) {
+                            if onedrive_delete_item(&http, &token, &bc.id).await? {
+                                report.files_deleted += 1;
+                            }
+                        } else {
+                            other_blob_items += 1;
+                        }
+                    }
+                    if other_blob_items == 0 {
+                        let _ = onedrive_delete_item(&http, &token, &bf_id).await?;
+                    } else {
+                        blobs_folder_kept = true;
+                    }
+                }
+            }
+
+            if other_root_items == 0 && !blobs_folder_kept {
+                if onedrive_delete_item(&http, &token, &cfg.remote_folder_id).await? {
+                    report.folder_removed = true;
+                }
+            } else {
+                report.kept_other_files = true;
+            }
+        }
+    }
+
+    Ok(report)
 }
 
 fn is_safe_blob_filename(name: &str) -> bool {

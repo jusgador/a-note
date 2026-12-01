@@ -17,6 +17,7 @@ import type {
   Note,
   NoteDeletedEvent,
   NoteUpdatedEvent,
+  RemoveVaultReport,
   SaveSettingsResponse,
   ShortcutActionStatus,
   StickyWindowState,
@@ -85,7 +86,16 @@ export const api = {
     }),
   openExistingVault: (name: string, folderPath: string) =>
     invoke<VaultSummary>("open_existing_vault", { name, folderPath }),
-  removeVault: (vaultId: string) => invoke<void>("remove_vault", { vaultId }),
+  removeVault: (params: {
+    vaultId: string;
+    deleteLocalFiles?: boolean;
+    deleteCloudFiles?: boolean;
+  }) =>
+    invoke<RemoveVaultReport>("remove_vault", {
+      vaultId: params.vaultId,
+      deleteLocalFiles: params.deleteLocalFiles ?? false,
+      deleteCloudFiles: params.deleteCloudFiles ?? false,
+    }),
   unlockVault: (vaultId: string, secret?: string | null) =>
     invoke<VaultSummary>("unlock_vault", { vaultId, secret: secret ?? null }),
   lockVault: (vaultId: string) => invoke<void>("lock_vault", { vaultId }),

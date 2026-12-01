@@ -21,6 +21,7 @@ import { NoteEditorModal } from "./components/NoteEditorModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import {
   CreateVaultModal,
+  DeleteVaultModal,
   ImportBackupModal,
   OpenExistingVaultModal,
   RecoveryKeyModal,
@@ -31,6 +32,7 @@ import {
   DEFAULT_SETTINGS,
   type AppSettings,
   type Note,
+  type RemoveVaultReport,
   type SaveSettingsResponse,
   type VaultSummary,
 } from "./types";
@@ -54,6 +56,7 @@ export default function App() {
   const [showCreateVault, setShowCreateVault] = useState(false);
   const [showOpenVault, setShowOpenVault] = useState(false);
   const [showImportBackup, setShowImportBackup] = useState(false);
+  const [vaultToDelete, setVaultToDelete] = useState<VaultSummary | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [cloudSyncing, setCloudSyncing] = useState(false);
@@ -607,14 +610,9 @@ export default function App() {
             {vaults.map((v) => {
               const active = v.id === activeVaultId;
               return (
-                <button
+                <div
                   key={v.id}
-                  onClick={() => {
-                    setActiveVaultId(v.id);
-                    setSelectedTag(null);
-                    setSection("notes");
-                  }}
-                  className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 text-xs transition ${
+                  className={`group w-full rounded-lg flex items-center gap-1 pr-1 text-xs transition ${
                     active
                       ? isModern
                         ? "bg-cyan-500/20 text-cyan-200 font-semibold border border-cyan-400/25"
@@ -622,35 +620,60 @@ export default function App() {
                       : "hover:bg-black/5 opacity-85"
                   }`}
                 >
-                  <span className="flex items-center gap-2 truncate">
-                    {v.encrypted ? (
-                      v.unlocked ? (
-                        <LockOpen className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveVaultId(v.id);
+                      setSelectedTag(null);
+                      setSection("notes");
+                    }}
+                    className="flex-1 min-w-0 px-2.5 py-2 text-left flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      {v.encrypted ? (
+                        v.unlocked ? (
+                          <LockOpen className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                        )
                       ) : (
-                        <Lock className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                      )
-                    ) : (
-                      <StickyNote className="w-3.5 h-3.5 shrink-0 opacity-70" />
-                    )}
-                    <span className="truncate">{v.name}</span>
-                  </span>
-                  <span className="flex items-center gap-1 shrink-0">
-                    {v.cloudSync && (
-                      <span
-                        title={`Sincronizado com ${
-                          v.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
-                        }`}
-                      >
-                        <Cloud className="w-3 h-3 text-sky-600" />
-                      </span>
-                    )}
-                    {v.noteCount !== null && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/10">
-                        {v.noteCount}
-                      </span>
-                    )}
-                  </span>
-                </button>
+                        <StickyNote className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                      )}
+                      <span className="truncate">{v.name}</span>
+                    </span>
+                    <span className="flex items-center gap-1 shrink-0">
+                      {v.cloudSync && (
+                        <span
+                          title={`Sincronizado com ${
+                            v.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
+                          }`}
+                        >
+                          <Cloud className="w-3 h-3 text-sky-600" />
+                        </span>
+                      )}
+                      {v.noteCount !== null && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/10">
+                          {v.noteCount}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setVaultToDelete(v);
+                    }}
+                    title={`Remover ou excluir cofre "${v.name}"`}
+                    className={`p-1 rounded-md shrink-0 transition ${
+                      active
+                        ? "opacity-55 hover:opacity-100 hover:bg-rose-500/20 hover:text-rose-600"
+                        : "opacity-0 group-hover:opacity-65 hover:!opacity-100 focus:opacity-100 hover:bg-rose-500/20 hover:text-rose-600"
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               );
             })}
             {vaults.length === 0 && (
@@ -1044,6 +1067,57 @@ export default function App() {
             if (rep.summary.unlocked) void loadNotes(rep.summary.id);
             setToastMsg(
               `Backup "${rep.summary.name}" restaurado (${rep.blobCount} anexo(s)) em ${rep.restoredPath}.`
+            );
+          }}
+        />
+      )}
+
+      {vaultToDelete && (
+        <DeleteVaultModal
+          vault={vaultToDelete}
+          onClose={() => setVaultToDelete(null)}
+          onDeleted={(rep: RemoveVaultReport) => {
+            setVaultToDelete(null);
+            clearBlobCacheForVault(rep.vaultId);
+            if (activeVaultId === rep.vaultId) {
+              setEditingNote(null);
+              setNotes([]);
+              setSelectedTag(null);
+              if (syncOnSaveTimerRef.current !== null) {
+                window.clearTimeout(syncOnSaveTimerRef.current);
+                syncOnSaveTimerRef.current = null;
+              }
+            }
+            void refreshVaults();
+
+            const details: string[] = [];
+            if (rep.localFilesDeleted > 0 || rep.localFolderRemoved) {
+              details.push(
+                `${rep.localFilesDeleted} arquivo(s) em disco${
+                  rep.localFolderRemoved
+                    ? " + pasta local"
+                    : rep.localKeptOtherFiles
+                    ? " (outros arquivos da pasta preservados)"
+                    : ""
+                }`
+              );
+            }
+            if (rep.cloudFilesDeleted > 0 || rep.cloudFolderRemoved) {
+              details.push(
+                `${rep.cloudFilesDeleted} arquivo(s) na nuvem${
+                  rep.cloudFolderRemoved
+                    ? " + pasta remota"
+                    : rep.cloudKeptOtherFiles
+                    ? " (outros arquivos remotos preservados)"
+                    : ""
+                }`
+              );
+            }
+
+            setToastMsg(
+              details.length > 0
+                ? `Cofre "${rep.vaultName}" excluído (${details.join("; ")}).`
+                : `Cofre "${rep.vaultName}" removido da lista.`
             );
           }}
         />
