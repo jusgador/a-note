@@ -1,0 +1,719 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { EditorContent, useEditor } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import Underline from "@tiptap/extension-underline";
+import TaskList from "@tiptap/extension-task-list";
+import TaskItem from "@tiptap/extension-task-item";
+import Link from "@tiptap/extension-link";
+import Placeholder from "@tiptap/extension-placeholder";
+import {
+  Archive,
+  Bold,
+  CheckSquare,
+  Code,
+  Download,
+  Heading2,
+  ImagePlus,
+  Italic,
+  Link2,
+  List,
+  ListOrdered,
+  Paperclip,
+  PictureInPicture2,
+  Pin,
+  Plus,
+  Strikethrough,
+  Trash2,
+  Underline as UnderlineIcon,
+  X,
+} from "lucide-react";
+import { api, fileToBase64, formatBytes, getBlobDataUrl } from "../api";
+import {
+  NOTE_COLORS,
+  resolveNoteAppearance,
+  type AttachmentMeta,
+  type CustomColor,
+  type Note,
+  type ThemePreset,
+} from "../types";
+
+interface NoteEditorModalProps {
+  vaultId: string;
+  encrypted: boolean;
+  note: Note;
+  theme: ThemePreset;
+  customColors: CustomColor[];
+  onSave: (note: Note) => Promise<Note>;
+  onDetachSticky: (note: Note) => Promise<void>;
+  onClose: () => void;
+  onMoveToTrash: (note: Note) => void;
+}
+
+export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
+  vaultId,
+  encrypted,
+  note: initialNote,
+  theme,
+  customColors,
+  onSave,
+  onDetachSticky,
+  onClose,
+  onMoveToTrash,
+}) => {
+  const [title, setTitle] = useState(initialNote.title);
+  const [colorId, setColorId] = useState(initialNote.color || "yellow");
+  const [tags, setTags] = useState<string[]>(initialNote.tags || []);
+  const [tagInput, setTagInput] = useState("");
+  const [pinned, setPinned] = useState(initialNote.pinned);
+  const [archived, setArchived] = useState(initialNote.archived);
+  const [attachments, setAttachments] = useState<AttachmentMeta[]>(initialNote.attachments || []);
+  const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
+  const [uploading, setUploading] = useState(false);
+
+  const noteRef = useRef<Note>(initialNote);
+  const saveTimerRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({
+        heading: { levels: [1, 2] },
+      }),
+      Underline,
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Link.configure({ openOnClick: true }),
+      Placeholder.configure({
+        placeholder: "Escreva sua nota, crie checklists ou cole prints com Ctrl+V...",
+      }),
+    ],
+    content: initialNote.contentHtml || "",
+    onUpdate: () => {
+      scheduleSave();
+    },
+  });
+
+  // Load decrypted previews for image attachments
+  useEffect(() => {
+    let active = true;
+    attachments
+      .filter((a) => a.isImage)
+      .forEach((att) => {
+        if (imageUrls[att.hash]) return;
+        getBlobDataUrl(vaultId, att.hash, att.mimeType)
+          .then((url) => {
+            if (active) {
+              setImageUrls((prev) => ({ ...prev, [att.hash]: url }));
+            }
+          })
+          .catch(() => {});
+      });
+    return () => {
+      active = false;
+    };
+  }, [attachments, vaultId]);
+
+  const persistNow = useCallback(
+    async (overrides?: Partial<Note>) => {
+      if (!editor) return;
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      setSaveState("saving");
+      const updated: Note = {
+        ...noteRef.current,
+        title,
+        contentHtml: editor.getHTML(),
+        plainText: editor.getText(),
+        color: colorId,
+        tags,
+        pinned,
+        archived,
+        attachments,
+        ...overrides,
+      };
+      try {
+        const saved = await onSave(updated);
+        noteRef.current = saved;
+        setSaveState("saved");
+      } catch (e) {
+        console.error("Erro ao salvar nota:", e);
+        setSaveState("dirty");
+      }
+    },
+    [editor, title, colorId, tags, pinned, archived, attachments, onSave]
+  );
+
+  const scheduleSave = useCallback(() => {
+    setSaveState("dirty");
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      void persistNow();
+    }, 550);
+  }, [persistNow]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Live sync if the same note is edited in a floating Post-it window
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    api
+      .onNoteUpdated((ev) => {
+        if (ev.vaultId !== vaultId || ev.note.id !== noteRef.current.id) return;
+        if (ev.note.revision <= noteRef.current.revision) return;
+        noteRef.current = ev.note;
+        setTitle(ev.note.title);
+        setColorId(ev.note.color || "yellow");
+        setTags(ev.note.tags || []);
+        setPinned(ev.note.pinned);
+        setArchived(ev.note.archived);
+        setAttachments(ev.note.attachments || []);
+        if (editor && editor.getHTML() !== ev.note.contentHtml) {
+          editor.commands.setContent(ev.note.contentHtml || "", false);
+        }
+      })
+      .then((fn) => (unlisten = fn));
+    return () => {
+      unlisten?.();
+    };
+  }, [vaultId, editor]);
+
+  const handleClose = async () => {
+    if (saveState !== "saved") {
+      await persistNow();
+    }
+    onClose();
+  };
+
+  const handleFilesAdded = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setUploading(true);
+    try {
+      const added: AttachmentMeta[] = [];
+      for (const file of arr) {
+        const b64 = await fileToBase64(file);
+        const mime = file.type || "application/octet-stream";
+        const name = file.name || `print-${Date.now()}.png`;
+        const meta = await api.saveBlob(vaultId, name, mime, b64);
+        added.push(meta);
+        if (meta.isImage) {
+          setImageUrls((prev) => ({
+            ...prev,
+            [meta.hash]: `data:${mime};base64,${b64}`,
+          }));
+        }
+      }
+      const next = [...attachments, ...added];
+      setAttachments(next);
+      await persistNow({ attachments: next });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].kind === "file") {
+        const f = items[i].getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void handleFilesAdded(files);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void handleFilesAdded(e.dataTransfer.files);
+    }
+  };
+
+  const handleDownloadAttachment = async (att: AttachmentMeta) => {
+    const url = await getBlobDataUrl(vaultId, att.hash, att.mimeType);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = att.filename;
+    a.click();
+  };
+
+  const handleRemoveAttachment = async (attId: string) => {
+    const next = attachments.filter((a) => a.id !== attId);
+    setAttachments(next);
+    await persistNow({ attachments: next });
+  };
+
+  const handleAddTag = () => {
+    const clean = tagInput.trim().replace(/^#/, "").toLowerCase();
+    if (!clean || tags.includes(clean)) {
+      setTagInput("");
+      return;
+    }
+    const next = [...tags, clean];
+    setTags(next);
+    setTagInput("");
+    void persistNow({ tags: next });
+  };
+
+  const handleRemoveTag = (tag: string) => {
+    const next = tags.filter((t) => t !== tag);
+    setTags(next);
+    void persistNow({ tags: next });
+  };
+
+  const handleInsertLink = () => {
+    if (!editor) return;
+    const prev = editor.getAttributes("link").href || "";
+    const url = window.prompt("URL do link:", prev);
+    if (url === null) return;
+    if (url.trim() === "") {
+      editor.chain().focus().extendMarkRange("link").unsetLink().run();
+    } else {
+      editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
+    }
+  };
+
+  const handleDetach = async () => {
+    await persistNow();
+    if (noteRef.current.id) {
+      await onDetachSticky(noteRef.current);
+      onClose();
+    }
+  };
+
+  const appearance = resolveNoteAppearance(colorId, customColors, theme, "modal");
+  const modalShapeClass = theme === "classic" ? "postit-fold rounded-md" : "rounded-2xl";
+
+  const toolbarBtn = (active: boolean) =>
+    `p-1.5 rounded transition cursor-pointer ${
+      active
+        ? theme === "modern"
+          ? "bg-cyan-500/30 text-cyan-200"
+          : "bg-black/15 font-bold"
+        : "hover:bg-black/10 opacity-80 hover:opacity-100"
+    }`;
+
+  return (
+    <div
+      onClick={() => void handleClose()}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        onPaste={handlePaste}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={handleDrop}
+        style={appearance.cardStyle}
+        className={`w-full max-w-2xl max-h-[88vh] flex flex-col border shadow-2xl overflow-hidden ${appearance.cardClass} ${modalShapeClass}`}
+      >
+        {/* Classic Post-it header band */}
+        {theme === "classic" && (
+          <div
+            style={appearance.headerStyle}
+            className={`h-2.5 w-full ${appearance.headerClass} border-b border-black/10 shrink-0`}
+          />
+        )}
+
+        {/* Title & top actions */}
+        <div className="px-5 pt-4 pb-2 flex items-center gap-2">
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              scheduleSave();
+            }}
+            placeholder="Título da nota..."
+            className="flex-1 bg-transparent text-lg font-bold focus:outline-none placeholder:opacity-45 select-text"
+          />
+          <button
+            onClick={() => void handleDetach()}
+            title="Destacar em janela Post-it flutuante"
+            className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
+          >
+            <PictureInPicture2 className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => {
+              const next = !pinned;
+              setPinned(next);
+              void persistNow({ pinned: next });
+            }}
+            title={pinned ? "Desafixar" : "Fixar no topo"}
+            className={`p-1.5 rounded-lg hover:bg-black/10 ${pinned ? "bg-black/10" : "opacity-70"}`}
+          >
+            <Pin className={`w-4 h-4 ${pinned ? "fill-current" : ""}`} />
+          </button>
+          <button
+            onClick={() => {
+              const next = !archived;
+              setArchived(next);
+              void persistNow({ archived: next });
+            }}
+            title={archived ? "Desarquivar" : "Arquivar"}
+            className={`p-1.5 rounded-lg hover:bg-black/10 ${archived ? "bg-black/10" : "opacity-70"}`}
+          >
+            <Archive className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => {
+              onMoveToTrash(noteRef.current);
+              onClose();
+            }}
+            title="Mover para lixeira"
+            className="p-1.5 rounded-lg hover:bg-black/10 opacity-70 hover:opacity-100"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => void handleClose()}
+            title="Fechar (salva automaticamente)"
+            className="p-1.5 rounded-lg hover:bg-black/10"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Rich Formatting Toolbar */}
+        {editor && (
+          <div className="px-4 py-1.5 border-y border-black/10 flex flex-wrap items-center gap-0.5 bg-black/[0.03]">
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleBold().run()}
+              className={toolbarBtn(editor.isActive("bold"))}
+              title="Negrito (Ctrl+B)"
+            >
+              <Bold className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleItalic().run()}
+              className={toolbarBtn(editor.isActive("italic"))}
+              title="Itálico (Ctrl+I)"
+            >
+              <Italic className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleUnderline().run()}
+              className={toolbarBtn(editor.isActive("underline"))}
+              title="Sublinhado (Ctrl+U)"
+            >
+              <UnderlineIcon className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleStrike().run()}
+              className={toolbarBtn(editor.isActive("strike"))}
+              title="Riscado"
+            >
+              <Strikethrough className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-px h-4 bg-current opacity-15 mx-1" />
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+              className={toolbarBtn(editor.isActive("heading", { level: 2 }))}
+              title="Subtítulo"
+            >
+              <Heading2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleBulletList().run()}
+              className={toolbarBtn(editor.isActive("bulletList"))}
+              title="Lista com marcadores"
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleOrderedList().run()}
+              className={toolbarBtn(editor.isActive("orderedList"))}
+              title="Lista numerada"
+            >
+              <ListOrdered className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleTaskList().run()}
+              className={toolbarBtn(editor.isActive("taskList"))}
+              title="Checklist interativa"
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-px h-4 bg-current opacity-15 mx-1" />
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().toggleCode().run()}
+              className={toolbarBtn(editor.isActive("code"))}
+              title="Código inline"
+            >
+              <Code className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleInsertLink}
+              className={toolbarBtn(editor.isActive("link"))}
+              title="Inserir link"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-px h-4 bg-current opacity-15 mx-1" />
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              className={toolbarBtn(false)}
+              title="Adicionar imagem (ou cole com Ctrl+V)"
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className={toolbarBtn(false)}
+              title="Anexar arquivo"
+            >
+              <Paperclip className="w-3.5 h-3.5" />
+            </button>
+
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => e.target.files && void handleFilesAdded(e.target.files)}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => e.target.files && void handleFilesAdded(e.target.files)}
+            />
+          </div>
+        )}
+
+        {/* Scrollable editor body + encrypted attachments gallery */}
+        <div className="flex-1 overflow-y-auto px-5 py-3 space-y-4 note-typography">
+          <div className="tiptap-editor">
+            <EditorContent editor={editor} />
+          </div>
+
+          {uploading && (
+            <div className="text-xs opacity-75 italic">
+              Criptografando e salvando anexo em blobs/...
+            </div>
+          )}
+
+          {/* Encrypted Images Grid */}
+          {attachments.some((a) => a.isImage) && (
+            <div className="space-y-2 pt-2 border-t border-black/10">
+              <div className="text-[11px] font-semibold uppercase tracking-wide opacity-65">
+                Imagens ({attachments.filter((a) => a.isImage).length})
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {attachments
+                  .filter((a) => a.isImage)
+                  .map((att) => (
+                    <div
+                      key={att.id}
+                      className="group relative rounded-lg overflow-hidden border border-black/15 bg-black/5"
+                    >
+                      {imageUrls[att.hash] ? (
+                        <img
+                          src={imageUrls[att.hash]}
+                          alt={att.filename}
+                          className="w-full h-32 object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-32 flex items-center justify-center text-xs opacity-60">
+                          Decifrando...
+                        </div>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 bg-black/60 text-white px-2 py-1 flex items-center justify-between text-[10px] opacity-0 group-hover:opacity-100 transition">
+                        <span className="truncate">{att.filename}</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => void handleDownloadAttachment(att)}
+                            title="Baixar"
+                            className="p-0.5 hover:text-amber-300"
+                          >
+                            <Download className="w-3 h-3" />
+                          </button>
+                          <button
+                            onClick={() => void handleRemoveAttachment(att.id)}
+                            title="Remover"
+                            className="p-0.5 hover:text-rose-300"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {/* Non-image File Attachments */}
+          {attachments.some((a) => !a.isImage) && (
+            <div className="space-y-1.5 pt-2 border-t border-black/10">
+              <div className="text-[11px] font-semibold uppercase tracking-wide opacity-65">
+                Anexos ({attachments.filter((a) => !a.isImage).length})
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {attachments
+                  .filter((a) => !a.isImage)
+                  .map((att) => (
+                    <div
+                      key={att.id}
+                      className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/10 text-xs"
+                    >
+                      <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                      <span className="font-medium max-w-[180px] truncate">{att.filename}</span>
+                      <span className="text-[10px] opacity-70">{formatBytes(att.size)}</span>
+                      <button
+                        onClick={() => void handleDownloadAttachment(att)}
+                        title="Baixar arquivo"
+                        className="p-0.5 rounded hover:bg-black/15"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => void handleRemoveAttachment(att.id)}
+                        title="Remover anexo"
+                        className="p-0.5 rounded hover:bg-black/15"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer: Tags + Color Palette + Status */}
+        <div className="px-5 py-3 border-t border-black/10 bg-black/[0.03] space-y-2.5">
+          {/* Tags row */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {tags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/10 text-xs font-medium"
+              >
+                #{tag}
+                <button
+                  onClick={() => handleRemoveTag(tag)}
+                  className="hover:text-rose-600"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+            <div className="inline-flex items-center gap-1">
+              <input
+                type="text"
+                value={tagInput}
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddTag();
+                  }
+                }}
+                placeholder="+ tag"
+                className="w-24 px-2 py-0.5 rounded bg-black/5 text-xs focus:outline-none focus:bg-black/10 placeholder:opacity-55"
+              />
+              {tagInput.trim() && (
+                <button
+                  onClick={handleAddTag}
+                  className="p-0.5 rounded bg-black/15 hover:bg-black/25"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Colors & Save indicator */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {NOTE_COLORS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={c.label}
+                  onClick={() => {
+                    setColorId(c.id);
+                    void persistNow({ color: c.id });
+                  }}
+                  style={{ backgroundColor: c.swatch }}
+                  className={`w-5 h-5 rounded-full border transition ${
+                    colorId === c.id
+                      ? "ring-2 ring-offset-1 ring-current scale-110 border-black/40"
+                      : "border-black/20 hover:scale-105"
+                  }`}
+                />
+              ))}
+              {customColors.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={`${c.label} (${c.hex})`}
+                  onClick={() => {
+                    setColorId(c.id);
+                    void persistNow({ color: c.id });
+                  }}
+                  style={{ backgroundColor: c.hex }}
+                  className={`w-5 h-5 rounded-full border transition ${
+                    colorId === c.id
+                      ? "ring-2 ring-offset-1 ring-current scale-110 border-black/40"
+                      : "border-black/25 hover:scale-105"
+                  }`}
+                />
+              ))}
+            </div>
+
+            <div className="flex items-center gap-3 text-[11px] opacity-75">
+              <span>
+                {saveState === "saving"
+                  ? "Salvando..."
+                  : saveState === "dirty"
+                  ? "Alterações pendentes..."
+                  : encrypted
+                  ? "🔒 Salvo cifrado"
+                  : "Salvo no cofre"}
+              </span>
+              <button
+                onClick={() => void handleClose()}
+                className="px-3 py-1 rounded-md bg-black/15 hover:bg-black/25 font-semibold text-xs opacity-100"
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

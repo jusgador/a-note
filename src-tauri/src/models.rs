@@ -1,0 +1,617 @@
+use serde::{Deserialize, Serialize};
+
+pub const VAULT_MAGIC: &str = "ANOTE_VAULT_V1";
+pub const VAULT_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentMeta {
+    pub id: String,
+    pub hash: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size: u64,
+    pub is_image: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: String,
+    pub title: String,
+    pub content_html: String,
+    pub plain_text: String,
+    pub color: String,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub archived: bool,
+    pub deleted_at: Option<String>,
+    pub attachments: Vec<AttachmentMeta>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultPayload {
+    pub version: u32,
+    pub vault_id: String,
+    pub updated_at: String,
+    pub notes: Vec<Note>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum KeySlotKind {
+    Password,
+    RecoveryKey,
+    Keyfile,
+    WindowsHello,
+    Fido2Hmac,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySlot {
+    pub id: String,
+    pub kind: KeySlotKind,
+    pub label: String,
+    pub salt_b64: String,
+    pub nonce_b64: String,
+    pub wrapped_dek_b64: String,
+    pub created_at: String,
+    /// When true on a `Keyfile` slot, unlocking requires BOTH the keyfile and the master password.
+    #[serde(default)]
+    pub requires_password: bool,
+    /// FIDO2 / YubiKey credential ID (base64) for `Fido2Hmac` slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_id_b64: Option<String>,
+    /// FIDO2 / YubiKey 32-byte hmac-secret salt (base64) for `Fido2Hmac` slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hmac_salt_b64: Option<String>,
+    /// Machine or device identifier (e.g., PC name for `WindowsHello`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySlotInfo {
+    pub id: String,
+    pub kind: KeySlotKind,
+    pub label: String,
+    pub created_at: String,
+    pub requires_password: bool,
+    pub device_name: Option<String>,
+}
+
+impl From<&KeySlot> for KeySlotInfo {
+    fn from(s: &KeySlot) -> Self {
+        Self {
+            id: s.id.clone(),
+            kind: s.kind.clone(),
+            label: s.label.clone(),
+            created_at: s.created_at.clone(),
+            requires_password: s.requires_password,
+            device_name: s.device_name.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum CloudProvider {
+    GoogleDrive,
+    OneDrive,
+}
+
+fn default_sync_interval_seconds() -> u32 {
+    300
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSyncConfig {
+    pub provider: CloudProvider,
+    pub remote_folder_id: String,
+    pub remote_folder_name: String,
+    #[serde(default = "default_true")]
+    pub auto_sync: bool,
+    /// Periodic sync interval in seconds (0 = manual only, minimum 10s when > 0).
+    #[serde(default = "default_sync_interval_seconds")]
+    pub sync_interval_seconds: u32,
+    /// When true, triggers a debounced background sync shortly after saving/deleting a note.
+    #[serde(default = "default_true")]
+    pub sync_on_save: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sync_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_vault_file_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthClientSettings {
+    #[serde(default)]
+    pub google_client_id: String,
+    #[serde(default)]
+    pub google_client_secret: String,
+    #[serde(default)]
+    pub onedrive_client_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAccountStatus {
+    pub provider: CloudProvider,
+    pub connected: bool,
+    pub account_email: Option<String>,
+    pub account_name: Option<String>,
+    pub has_client_id: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudFolderInfo {
+    pub id: String,
+    pub name: String,
+    pub has_vault_file: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSyncReport {
+    pub vault_id: String,
+    pub provider: CloudProvider,
+    pub merged_notes_added: usize,
+    pub merged_notes_updated: usize,
+    pub conflicts_created: usize,
+    pub blobs_uploaded: usize,
+    pub blobs_downloaded: usize,
+    pub uploaded_vault: bool,
+    pub synced_at: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncMergeReport {
+    pub vault_id: String,
+    pub source: String,
+    pub notes_added: usize,
+    pub notes_updated: usize,
+    pub conflicts_created: usize,
+    pub synced_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupManifest {
+    pub magic: String,
+    pub version: u32,
+    pub vault_id: String,
+    pub vault_name: String,
+    pub encrypted: bool,
+    pub created_at: String,
+    pub vault_sha256: String,
+    pub blob_hashes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupExportReport {
+    pub backup_path: String,
+    pub vault_name: String,
+    pub encrypted: bool,
+    pub blob_count: usize,
+    pub total_bytes: u64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupImportReport {
+    pub summary: VaultSummary,
+    pub blob_count: usize,
+    pub restored_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthCapabilities {
+    pub windows_hello_available: bool,
+    pub fido2_available: bool,
+    pub device_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultFileEnvelope {
+    pub magic: String,
+    pub version: u32,
+    pub vault_id: String,
+    pub encrypted: bool,
+    pub key_slots: Vec<KeySlot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nonce_b64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ciphertext_b64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plaintext_payload: Option<VaultPayload>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultRegistryEntry {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub encrypted: bool,
+    pub created_at: String,
+    pub last_opened_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_sync: Option<CloudSyncConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultSummary {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub encrypted: bool,
+    pub unlocked: bool,
+    pub exists_on_disk: bool,
+    pub note_count: Option<usize>,
+    pub key_slot_kinds: Vec<KeySlotKind>,
+    #[serde(default)]
+    pub key_slots: Vec<KeySlotInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_sync: Option<CloudSyncConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateVaultResponse {
+    pub summary: VaultSummary,
+    pub recovery_key: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_theme() -> String {
+    "classic".to_string()
+}
+
+fn default_font_family() -> String {
+    "sans".to_string()
+}
+
+fn default_font_size() -> u32 {
+    14
+}
+
+fn default_auto_lock_minutes() -> u32 {
+    15
+}
+
+fn default_toggle_board() -> String {
+    "Ctrl+Alt+A".to_string()
+}
+
+fn default_quick_note() -> String {
+    "Ctrl+Alt+N".to_string()
+}
+
+fn default_lock_all() -> String {
+    "Ctrl+Alt+L".to_string()
+}
+
+fn default_dock_side() -> String {
+    "right".to_string()
+}
+
+fn default_hover_delay_ms() -> u32 {
+    180
+}
+
+fn default_peek_width_px() -> u32 {
+    20
+}
+
+fn default_opacity() -> f64 {
+    1.0
+}
+
+fn default_sticky_width() -> u32 {
+    320
+}
+
+fn default_sticky_height() -> u32 {
+    360
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomColor {
+    pub id: String,
+    pub label: String,
+    pub hex: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockSettings {
+    #[serde(default = "default_dock_side")]
+    pub default_side: String,
+    #[serde(default = "default_hover_delay_ms")]
+    pub hover_delay_ms: u32,
+    #[serde(default = "default_peek_width_px")]
+    pub peek_width_px: u32,
+    #[serde(default = "default_opacity")]
+    pub default_opacity: f64,
+}
+
+impl Default for DockSettings {
+    fn default() -> Self {
+        Self {
+            default_side: default_dock_side(),
+            hover_delay_ms: default_hover_delay_ms(),
+            peek_width_px: default_peek_width_px(),
+            default_opacity: default_opacity(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutConfig {
+    #[serde(default = "default_toggle_board")]
+    pub toggle_board: String,
+    #[serde(default = "default_true")]
+    pub toggle_board_enabled: bool,
+    #[serde(default = "default_quick_note")]
+    pub quick_note: String,
+    #[serde(default = "default_true")]
+    pub quick_note_enabled: bool,
+    #[serde(default = "default_lock_all")]
+    pub lock_all: String,
+    #[serde(default = "default_true")]
+    pub lock_all_enabled: bool,
+}
+
+impl Default for ShortcutConfig {
+    fn default() -> Self {
+        Self {
+            toggle_board: default_toggle_board(),
+            toggle_board_enabled: true,
+            quick_note: default_quick_note(),
+            quick_note_enabled: true,
+            lock_all: default_lock_all(),
+            lock_all_enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutActionStatus {
+    pub action: String,
+    pub accelerator: String,
+    pub enabled: bool,
+    pub registered: bool,
+    pub conflict: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_auto_lock_minutes")]
+    pub auto_lock_minutes: u32,
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
+    #[serde(default = "default_font_size")]
+    pub font_size: u32,
+    #[serde(default)]
+    pub shortcuts: ShortcutConfig,
+    #[serde(default)]
+    pub custom_colors: Vec<CustomColor>,
+    #[serde(default)]
+    pub dock: DockSettings,
+    #[serde(default)]
+    pub autostart: bool,
+    #[serde(default = "default_true")]
+    pub restore_stickies_on_launch: bool,
+    #[serde(default)]
+    pub oauth: OAuthClientSettings,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            minimize_to_tray: true,
+            auto_lock_minutes: default_auto_lock_minutes(),
+            font_family: default_font_family(),
+            font_size: default_font_size(),
+            shortcuts: ShortcutConfig::default(),
+            custom_colors: vec![],
+            dock: DockSettings::default(),
+            autostart: false,
+            restore_stickies_on_launch: true,
+            oauth: OAuthClientSettings::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StickyWindowState {
+    pub vault_id: String,
+    pub note_id: String,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+    #[serde(default = "default_sticky_width")]
+    pub width: u32,
+    #[serde(default = "default_sticky_height")]
+    pub height: u32,
+    #[serde(default)]
+    pub always_on_top: bool,
+    #[serde(default)]
+    pub docked_edge: Option<String>,
+    #[serde(default)]
+    pub dock_locked_open: bool,
+    #[serde(default = "default_opacity")]
+    pub opacity: f64,
+    #[serde(default = "default_true")]
+    pub is_open: bool,
+}
+
+impl StickyWindowState {
+    pub fn new_default(vault_id: String, note_id: String, default_opacity: f64) -> Self {
+        Self {
+            vault_id,
+            note_id,
+            x: None,
+            y: None,
+            width: default_sticky_width(),
+            height: default_sticky_height(),
+            always_on_top: false,
+            docked_edge: None,
+            dock_locked_open: false,
+            opacity: default_opacity.clamp(0.35, 1.0),
+            is_open: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryFile {
+    #[serde(default)]
+    pub vaults: Vec<VaultRegistryEntry>,
+    #[serde(default)]
+    pub active_vault_id: Option<String>,
+    #[serde(default)]
+    pub settings: AppSettings,
+    #[serde(default)]
+    pub sticky_windows: Vec<StickyWindowState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteUpdatedEvent {
+    pub vault_id: String,
+    pub note: Note,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteDeletedEvent {
+    pub vault_id: String,
+    pub note_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultNotesReloadedEvent {
+    pub vault_id: String,
+    pub source: String,
+    pub notes_added: usize,
+    pub notes_updated: usize,
+    pub conflicts_created: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSettingsResponse {
+    pub settings: AppSettings,
+    pub shortcut_statuses: Vec<ShortcutActionStatus>,
+    pub autostart_error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase1_registry_deserializes_with_phase2_and_phase3_defaults() {
+        let legacy_json = r#"{
+            "vaults": [{
+                "id": "v1",
+                "name": "Pessoal",
+                "path": "C:\\Notes\\Pessoal",
+                "encrypted": true,
+                "createdAt": "2026-01-01T00:00:00Z",
+                "lastOpenedAt": "2026-01-01T00:00:00Z"
+            }],
+            "activeVaultId": "v1",
+            "settings": {
+                "theme": "classic",
+                "minimizeToTray": true,
+                "autoLockMinutes": 15,
+                "fontFamily": "sans",
+                "fontSize": 14,
+                "shortcuts": {
+                    "toggleBoard": "Ctrl+Alt+A",
+                    "quickNote": "Ctrl+Alt+N",
+                    "lockAll": "Ctrl+Alt+L"
+                }
+            }
+        }"#;
+
+        let reg: RegistryFile = serde_json::from_str(legacy_json).expect("legacy json parse");
+        assert!(reg.settings.shortcuts.toggle_board_enabled);
+        assert!(reg.settings.shortcuts.quick_note_enabled);
+        assert!(reg.settings.shortcuts.lock_all_enabled);
+        assert!(reg.settings.custom_colors.is_empty());
+        assert_eq!(reg.settings.dock.default_side, "right");
+        assert_eq!(reg.settings.dock.hover_delay_ms, 180);
+        assert_eq!(reg.settings.dock.peek_width_px, 20);
+        assert!(!reg.settings.autostart);
+        assert!(reg.settings.restore_stickies_on_launch);
+        assert!(reg.sticky_windows.is_empty());
+        assert!(reg.vaults[0].cloud_sync.is_none());
+        assert!(reg.settings.oauth.google_client_id.is_empty());
+        assert!(reg.settings.oauth.onedrive_client_id.is_empty());
+    }
+
+    #[test]
+    fn phase1_keyslot_deserializes_with_phase3_defaults() {
+        let legacy_slot = r#"{
+            "id": "slot-1",
+            "kind": "password",
+            "label": "Senha Mestra",
+            "saltB64": "AAAA",
+            "nonceB64": "BBBB",
+            "wrappedDekB64": "CCCC",
+            "createdAt": "2026-01-01T00:00:00Z"
+        }"#;
+        let slot: KeySlot = serde_json::from_str(legacy_slot).expect("legacy keyslot parse");
+        assert!(!slot.requires_password);
+        assert!(slot.credential_id_b64.is_none());
+        assert!(slot.hmac_salt_b64.is_none());
+        assert!(slot.device_name.is_none());
+    }
+
+    #[test]
+    fn sticky_window_state_clamps_opacity() {
+        let low = StickyWindowState::new_default("v1".into(), "n1".into(), 0.1);
+        assert!((low.opacity - 0.35).abs() < f64::EPSILON);
+        let high = StickyWindowState::new_default("v1".into(), "n2".into(), 1.5);
+        assert!((high.opacity - 1.0).abs() < f64::EPSILON);
+        assert!(high.is_open);
+    }
+}

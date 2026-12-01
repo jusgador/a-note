@@ -1,0 +1,1355 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine};
+use chrono::Utc;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use url::Url;
+
+use crate::crypto::generate_random_32;
+use crate::dpapi;
+use crate::models::{
+    CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig, OAuthClientSettings,
+};
+use crate::vault::{BLOBS_DIRNAME, VAULT_FILENAME};
+
+const CLOUD_TOKENS_FILENAME: &str = "cloud_tokens.dat";
+const APP_CLOUD_ROOT_FOLDER: &str = "Anote e Note";
+
+const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
+const GOOGLE_DRIVE_API: &str = "https://www.googleapis.com/drive/v3";
+const GOOGLE_DRIVE_UPLOAD_API: &str = "https://www.googleapis.com/upload/drive/v3";
+
+const MS_AUTH_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+const MS_TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+const MS_GRAPH_API: &str = "https://graph.microsoft.com/v1.0";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OAuthTokenRecord {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_at_epoch: u64,
+    account_email: Option<String>,
+    account_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct CloudTokenStore {
+    google_drive: Option<OAuthTokenRecord>,
+    onedrive: Option<OAuthTokenRecord>,
+}
+
+fn now_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn token_store_path() -> PathBuf {
+    dirs::config_dir()
+        .or_else(dirs::data_local_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("AnoteENote")
+        .join(CLOUD_TOKENS_FILENAME)
+}
+
+fn load_token_store() -> CloudTokenStore {
+    let path = token_store_path();
+    let Ok(encoded) = fs::read_to_string(path) else {
+        return CloudTokenStore::default();
+    };
+    let Ok(raw) = dpapi::unprotect_bytes_b64(&encoded) else {
+        return CloudTokenStore::default();
+    };
+    serde_json::from_slice(&raw).unwrap_or_default()
+}
+
+fn save_token_store(store: &CloudTokenStore) -> Result<(), String> {
+    let path = token_store_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_vec(store).map_err(|e| e.to_string())?;
+    let protected = dpapi::protect_bytes_b64(&json)?;
+    fs::write(path, protected).map_err(|e| e.to_string())
+}
+
+fn effective_google_client(oauth: &OAuthClientSettings) -> (String, String) {
+    let id = if !oauth.google_client_id.trim().is_empty() {
+        oauth.google_client_id.trim().to_string()
+    } else {
+        option_env!("ANOTE_GDRIVE_CLIENT_ID")
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let secret = if !oauth.google_client_secret.trim().is_empty() {
+        oauth.google_client_secret.trim().to_string()
+    } else {
+        option_env!("ANOTE_GDRIVE_CLIENT_SECRET")
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    (id, secret)
+}
+
+fn effective_onedrive_client_id(oauth: &OAuthClientSettings) -> String {
+    if !oauth.onedrive_client_id.trim().is_empty() {
+        oauth.onedrive_client_id.trim().to_string()
+    } else {
+        option_env!("ANOTE_ONEDRIVE_CLIENT_ID")
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    }
+}
+
+pub fn get_account_statuses(oauth: &OAuthClientSettings) -> Vec<CloudAccountStatus> {
+    let store = load_token_store();
+    let (g_id, _) = effective_google_client(oauth);
+    let m_id = effective_onedrive_client_id(oauth);
+
+    vec![
+        CloudAccountStatus {
+            provider: CloudProvider::GoogleDrive,
+            connected: store.google_drive.is_some(),
+            account_email: store
+                .google_drive
+                .as_ref()
+                .and_then(|r| r.account_email.clone()),
+            account_name: store
+                .google_drive
+                .as_ref()
+                .and_then(|r| r.account_name.clone()),
+            has_client_id: !g_id.is_empty(),
+        },
+        CloudAccountStatus {
+            provider: CloudProvider::OneDrive,
+            connected: store.onedrive.is_some(),
+            account_email: store
+                .onedrive
+                .as_ref()
+                .and_then(|r| r.account_email.clone()),
+            account_name: store.onedrive.as_ref().and_then(|r| r.account_name.clone()),
+            has_client_id: !m_id.is_empty(),
+        },
+    ]
+}
+
+pub fn disconnect_provider(provider: &CloudProvider) -> Result<(), String> {
+    let mut store = load_token_store();
+    match provider {
+        CloudProvider::GoogleDrive => store.google_drive = None,
+        CloudProvider::OneDrive => store.onedrive = None,
+    }
+    save_token_store(&store)
+}
+
+/// Generates a PKCE `(code_verifier, code_challenge_s256)` pair per RFC 7636.
+pub fn generate_pkce_pair() -> (String, String) {
+    let verifier_bytes = generate_random_32();
+    let verifier = B64URL.encode(verifier_bytes);
+    let mut hasher = Sha256::new();
+    hasher.update(verifier.as_bytes());
+    let challenge = B64URL.encode(hasher.finalize());
+    (verifier, challenge)
+}
+
+fn open_system_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide_url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(
+                HWND::default(),
+                w!("open"),
+                PCWSTR(wide_url.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res.0 as isize) <= 32 {
+            return Err(format!(
+                "Não foi possível abrir o navegador padrão (código ShellExecuteW: {}).",
+                res.0 as isize
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = url;
+        Err("Abertura de navegador desktop disponível apenas no Windows/Desktop.".into())
+    }
+}
+
+fn parse_oauth_callback_request(request_line: &str) -> Result<(String, String), String> {
+    let path_part = request_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| "Requisição de callback OAuth inválida.".to_string())?;
+    let parsed = Url::parse(&format!("http://127.0.0.1{}", path_part))
+        .map_err(|e| format!("URL de callback inválida: {}", e))?;
+
+    let mut code: Option<String> = None;
+    let mut state: Option<String> = None;
+    let mut err: Option<String> = None;
+
+    for (k, v) in parsed.query_pairs() {
+        match k.as_ref() {
+            "code" => code = Some(v.into_owned()),
+            "state" => state = Some(v.into_owned()),
+            "error" => err = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+
+    if let Some(e) = err {
+        return Err(format!("Autorização recusada ou cancelada ({}).", e));
+    }
+    match (code, state) {
+        (Some(c), Some(s)) if !c.is_empty() && !s.is_empty() => Ok((c, s)),
+        _ => Err("Código de autorização OAuth não recebido no callback.".into()),
+    }
+}
+
+async fn run_loopback_oauth_flow(
+    auth_url: &str,
+    expected_state: &str,
+    listener: TcpListener,
+) -> Result<String, String> {
+    open_system_browser(auth_url)?;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err("Tempo esgotado (3 min) aguardando login no navegador.".to_string());
+        }
+        let remaining = deadline - now;
+
+        let accept_res = tokio::time::timeout(remaining, listener.accept())
+            .await
+            .map_err(|_| "Tempo esgotado (3 min) aguardando login no navegador.".to_string())?
+            .map_err(|e| format!("Erro ao receber callback OAuth local: {}", e))?;
+
+        let (mut stream, _addr) = accept_res;
+        let mut buf = vec![0u8; 8192];
+        let n = match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf)).await {
+            Ok(Ok(n)) if n > 0 => n,
+            _ => continue,
+        };
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let first_line = req.lines().next().unwrap_or_default();
+        let req_path = first_line.split_whitespace().nth(1).unwrap_or_default();
+
+        // Ignore speculative connections or /favicon.ico requests and keep waiting for /callback
+        if !req_path.starts_with("/callback") {
+            let not_found = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(not_found.as_bytes()).await;
+            let _ = stream.flush().await;
+            continue;
+        }
+
+        let parsed = parse_oauth_callback_request(first_line);
+
+        let (status_line, body_html) = match &parsed {
+            Ok((_, st)) if st == expected_state => (
+                "HTTP/1.1 200 OK",
+                "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>Anote e Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fef08a;border:1px solid #eab308;border-radius:12px;padding:28px 32px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Conta conectada com sucesso!</h2><p style='margin:0;font-size:14px;color:#44403c'>Você já pode fechar esta aba e voltar para o <strong>Anote e Note</strong>.</p></div></body></html>",
+            ),
+            _ => (
+                "HTTP/1.1 400 Bad Request",
+                "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>Anote e Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#991b1b;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fee2e2;border:1px solid #f87171;border-radius:12px;padding:28px 32px;max-width:420px'><h2 style='margin:0 0 8px'>Não foi possível concluir o login</h2><p style='margin:0;font-size:14px'>Feche esta aba e tente novamente pelo Anote e Note.</p></div></body></html>",
+            ),
+        };
+
+        let response = format!(
+            "{}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            status_line,
+            body_html.len(),
+            body_html
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+        let _ = stream.flush().await;
+
+        let (code, returned_state) = parsed?;
+        if returned_state != expected_state {
+            return Err("Validação de segurança OAuth (state) falhou. Tente novamente.".into());
+        }
+        return Ok(code);
+    }
+}
+
+#[derive(Deserialize)]
+struct OAuthTokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+}
+
+pub async fn connect_cloud_account(
+    provider: CloudProvider,
+    oauth: &OAuthClientSettings,
+) -> Result<CloudAccountStatus, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("Não foi possível abrir porta loopback local: {}", e))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| e.to_string())?
+        .port();
+    let redirect_uri = format!("http://127.0.0.1:{}/callback", port);
+
+    let (verifier, challenge) = generate_pkce_pair();
+    let state = B64URL.encode(generate_random_32());
+    let http = Client::new();
+
+    match provider {
+        CloudProvider::GoogleDrive => {
+            let (client_id, client_secret) = effective_google_client(oauth);
+            if client_id.is_empty() {
+                return Err(
+                    "Informe primeiro o Client ID do Google Drive nas configurações de Nuvem."
+                        .into(),
+                );
+            }
+
+            let mut auth_url = Url::parse(GOOGLE_AUTH_URL).map_err(|e| e.to_string())?;
+            auth_url
+                .query_pairs_mut()
+                .append_pair("client_id", &client_id)
+                .append_pair("redirect_uri", &redirect_uri)
+                .append_pair("response_type", "code")
+                .append_pair(
+                    "scope",
+                    "https://www.googleapis.com/auth/drive.file openid email profile",
+                )
+                .append_pair("access_type", "offline")
+                .append_pair("prompt", "consent")
+                .append_pair("code_challenge", &challenge)
+                .append_pair("code_challenge_method", "S256")
+                .append_pair("state", &state);
+
+            let code = run_loopback_oauth_flow(auth_url.as_str(), &state, listener).await?;
+
+            let mut form: Vec<(&str, String)> = vec![
+                ("client_id", client_id.clone()),
+                ("code", code),
+                ("code_verifier", verifier),
+                ("grant_type", "authorization_code".to_string()),
+                ("redirect_uri", redirect_uri),
+            ];
+            if !client_secret.is_empty() {
+                form.push(("client_secret", client_secret));
+            }
+
+            let resp = http
+                .post(GOOGLE_TOKEN_URL)
+                .form(&form)
+                .send()
+                .await
+                .map_err(|e| format!("Erro ao trocar token do Google: {}", e))?;
+            if !resp.status().is_success() {
+                let txt = resp.text().await.unwrap_or_default();
+                return Err(format!("Google recusou a troca do token: {}", txt));
+            }
+            let tok: OAuthTokenResponse = resp
+                .json()
+                .await
+                .map_err(|e| format!("Resposta de token do Google inválida: {}", e))?;
+
+            let (email, name) = fetch_google_profile(&http, &tok.access_token).await;
+            let expires_at = now_epoch_secs() + tok.expires_in.unwrap_or(3600);
+
+            let mut store = load_token_store();
+            store.google_drive = Some(OAuthTokenRecord {
+                access_token: tok.access_token,
+                refresh_token: tok.refresh_token,
+                expires_at_epoch: expires_at,
+                account_email: email.clone(),
+                account_name: name.clone(),
+            });
+            save_token_store(&store)?;
+
+            Ok(CloudAccountStatus {
+                provider: CloudProvider::GoogleDrive,
+                connected: true,
+                account_email: email,
+                account_name: name,
+                has_client_id: true,
+            })
+        }
+        CloudProvider::OneDrive => {
+            let client_id = effective_onedrive_client_id(oauth);
+            if client_id.is_empty() {
+                return Err(
+                    "Informe primeiro o Application (Client) ID do OneDrive nas configurações de Nuvem."
+                        .into(),
+                );
+            }
+
+            let mut auth_url = Url::parse(MS_AUTH_URL).map_err(|e| e.to_string())?;
+            auth_url
+                .query_pairs_mut()
+                .append_pair("client_id", &client_id)
+                .append_pair("redirect_uri", &redirect_uri)
+                .append_pair("response_type", "code")
+                .append_pair("scope", "Files.ReadWrite User.Read offline_access")
+                .append_pair("code_challenge", &challenge)
+                .append_pair("code_challenge_method", "S256")
+                .append_pair("state", &state);
+
+            let code = run_loopback_oauth_flow(auth_url.as_str(), &state, listener).await?;
+
+            let form = [
+                ("client_id", client_id.as_str()),
+                ("code", code.as_str()),
+                ("code_verifier", verifier.as_str()),
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", redirect_uri.as_str()),
+                ("scope", "Files.ReadWrite User.Read offline_access"),
+            ];
+
+            let resp = http
+                .post(MS_TOKEN_URL)
+                .form(&form)
+                .send()
+                .await
+                .map_err(|e| format!("Erro ao trocar token do OneDrive: {}", e))?;
+            if !resp.status().is_success() {
+                let txt = resp.text().await.unwrap_or_default();
+                return Err(format!("Microsoft recusou a troca do token: {}", txt));
+            }
+            let tok: OAuthTokenResponse = resp
+                .json()
+                .await
+                .map_err(|e| format!("Resposta de token do OneDrive inválida: {}", e))?;
+
+            let (email, name) = fetch_onedrive_profile(&http, &tok.access_token).await;
+            let expires_at = now_epoch_secs() + tok.expires_in.unwrap_or(3600);
+
+            let mut store = load_token_store();
+            store.onedrive = Some(OAuthTokenRecord {
+                access_token: tok.access_token,
+                refresh_token: tok.refresh_token,
+                expires_at_epoch: expires_at,
+                account_email: email.clone(),
+                account_name: name.clone(),
+            });
+            save_token_store(&store)?;
+
+            Ok(CloudAccountStatus {
+                provider: CloudProvider::OneDrive,
+                connected: true,
+                account_email: email,
+                account_name: name,
+                has_client_id: true,
+            })
+        }
+    }
+}
+
+async fn fetch_google_profile(http: &Client, access_token: &str) -> (Option<String>, Option<String>) {
+    #[derive(Deserialize)]
+    struct GoogleUser {
+        email: Option<String>,
+        name: Option<String>,
+    }
+    let Ok(resp) = http
+        .get(GOOGLE_USERINFO_URL)
+        .bearer_auth(access_token)
+        .send()
+        .await
+    else {
+        return (None, None);
+    };
+    let Ok(u) = resp.json::<GoogleUser>().await else {
+        return (None, None);
+    };
+    (u.email, u.name)
+}
+
+async fn fetch_onedrive_profile(
+    http: &Client,
+    access_token: &str,
+) -> (Option<String>, Option<String>) {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct MsUser {
+        mail: Option<String>,
+        user_principal_name: Option<String>,
+        display_name: Option<String>,
+    }
+    let Ok(resp) = http
+        .get(format!("{}/me", MS_GRAPH_API))
+        .bearer_auth(access_token)
+        .send()
+        .await
+    else {
+        return (None, None);
+    };
+    let Ok(u) = resp.json::<MsUser>().await else {
+        return (None, None);
+    };
+    (u.mail.or(u.user_principal_name), u.display_name)
+}
+
+async fn get_valid_access_token(
+    http: &Client,
+    provider: &CloudProvider,
+    oauth: &OAuthClientSettings,
+) -> Result<String, String> {
+    let mut store = load_token_store();
+    let rec = match provider {
+        CloudProvider::GoogleDrive => store.google_drive.clone(),
+        CloudProvider::OneDrive => store.onedrive.clone(),
+    }
+    .ok_or_else(|| "Conta de nuvem não conectada. Faça login primeiro.".to_string())?;
+
+    if rec.expires_at_epoch > now_epoch_secs() + 60 {
+        return Ok(rec.access_token);
+    }
+
+    let refresh_token = rec.refresh_token.clone().ok_or_else(|| {
+        "Sessão expirada e sem refresh_token. Reconecte sua conta nas Configurações.".to_string()
+    })?;
+
+    match provider {
+        CloudProvider::GoogleDrive => {
+            let (client_id, client_secret) = effective_google_client(oauth);
+            let mut form: Vec<(&str, String)> = vec![
+                ("client_id", client_id),
+                ("refresh_token", refresh_token.clone()),
+                ("grant_type", "refresh_token".to_string()),
+            ];
+            if !client_secret.is_empty() {
+                form.push(("client_secret", client_secret));
+            }
+            let resp = http
+                .post(GOOGLE_TOKEN_URL)
+                .form(&form)
+                .send()
+                .await
+                .map_err(|e| format!("Erro ao renovar token do Google: {}", e))?;
+            if !resp.status().is_success() {
+                return Err("Sessão do Google Drive expirou. Reconecte sua conta.".into());
+            }
+            let tok: OAuthTokenResponse = resp.json().await.map_err(|e| e.to_string())?;
+            let updated = OAuthTokenRecord {
+                access_token: tok.access_token.clone(),
+                refresh_token: tok.refresh_token.or(Some(refresh_token)),
+                expires_at_epoch: now_epoch_secs() + tok.expires_in.unwrap_or(3600),
+                account_email: rec.account_email,
+                account_name: rec.account_name,
+            };
+            store.google_drive = Some(updated);
+            save_token_store(&store)?;
+            Ok(tok.access_token)
+        }
+        CloudProvider::OneDrive => {
+            let client_id = effective_onedrive_client_id(oauth);
+            let form = [
+                ("client_id", client_id.as_str()),
+                ("refresh_token", refresh_token.as_str()),
+                ("grant_type", "refresh_token"),
+                ("scope", "Files.ReadWrite User.Read offline_access"),
+            ];
+            let resp = http
+                .post(MS_TOKEN_URL)
+                .form(&form)
+                .send()
+                .await
+                .map_err(|e| format!("Erro ao renovar token do OneDrive: {}", e))?;
+            if !resp.status().is_success() {
+                return Err("Sessão do OneDrive expirou. Reconecte sua conta.".into());
+            }
+            let tok: OAuthTokenResponse = resp.json().await.map_err(|e| e.to_string())?;
+            let updated = OAuthTokenRecord {
+                access_token: tok.access_token.clone(),
+                refresh_token: tok.refresh_token.or(Some(refresh_token)),
+                expires_at_epoch: now_epoch_secs() + tok.expires_in.unwrap_or(3600),
+                account_email: rec.account_email,
+                account_name: rec.account_name,
+            };
+            store.onedrive = Some(updated);
+            save_token_store(&store)?;
+            Ok(tok.access_token)
+        }
+    }
+}
+
+// ============================================================================
+// GOOGLE DRIVE API v3 HELPERS
+// ============================================================================
+
+#[derive(Deserialize)]
+struct GDriveFile {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GDriveFileList {
+    files: Vec<GDriveFile>,
+}
+
+async fn gdrive_find_child(
+    http: &Client,
+    token: &str,
+    parent_id: Option<&str>,
+    name: &str,
+    folder_only: bool,
+) -> Result<Option<GDriveFile>, String> {
+    let escaped_name = name.replace('\'', "\\'");
+    let mut q = format!("name='{}' and trashed=false", escaped_name);
+    if let Some(pid) = parent_id {
+        q.push_str(&format!(" and '{}' in parents", pid));
+    }
+    if folder_only {
+        q.push_str(" and mimeType='application/vnd.google-apps.folder'");
+    }
+    let resp = http
+        .get(format!("{}/files", GOOGLE_DRIVE_API))
+        .bearer_auth(token)
+        .query(&[("q", q.as_str()), ("fields", "files(id,name)")])
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao consultar Google Drive: {}", e))?;
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Google Drive retornou erro: {}", t));
+    }
+    let list: GDriveFileList = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(list.files.into_iter().next())
+}
+
+async fn gdrive_create_folder(
+    http: &Client,
+    token: &str,
+    parent_id: Option<&str>,
+    name: &str,
+) -> Result<GDriveFile, String> {
+    let mut body = serde_json::json!({
+        "name": name,
+        "mimeType": "application/vnd.google-apps.folder",
+    });
+    if let Some(pid) = parent_id {
+        body["parents"] = serde_json::json!([pid]);
+    }
+    let resp = http
+        .post(format!("{}/files?fields=id,name", GOOGLE_DRIVE_API))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao criar pasta no Google Drive: {}", e))?;
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao criar pasta no Google Drive: {}", t));
+    }
+    resp.json::<GDriveFile>().await.map_err(|e| e.to_string())
+}
+
+async fn gdrive_ensure_app_root(http: &Client, token: &str) -> Result<String, String> {
+    if let Some(f) = gdrive_find_child(http, token, None, APP_CLOUD_ROOT_FOLDER, true).await? {
+        return Ok(f.id);
+    }
+    let created = gdrive_create_folder(http, token, None, APP_CLOUD_ROOT_FOLDER).await?;
+    Ok(created.id)
+}
+
+async fn gdrive_list_children(
+    http: &Client,
+    token: &str,
+    parent_id: &str,
+    folders_only: bool,
+) -> Result<Vec<GDriveFile>, String> {
+    let mut q = format!("'{}' in parents and trashed=false", parent_id);
+    if folders_only {
+        q.push_str(" and mimeType='application/vnd.google-apps.folder'");
+    } else {
+        q.push_str(" and mimeType!='application/vnd.google-apps.folder'");
+    }
+    let resp = http
+        .get(format!("{}/files", GOOGLE_DRIVE_API))
+        .bearer_auth(token)
+        .query(&[
+            ("q", q.as_str()),
+            ("pageSize", "1000"),
+            ("fields", "files(id,name)"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao listar arquivos no Google Drive: {}", e))?;
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Erro Google Drive: {}", t));
+    }
+    let list: GDriveFileList = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(list.files)
+}
+
+async fn gdrive_download_bytes(http: &Client, token: &str, file_id: &str) -> Result<Vec<u8>, String> {
+    let resp = http
+        .get(format!("{}/files/{}?alt=media", GOOGLE_DRIVE_API, file_id))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao baixar arquivo do Google Drive: {}", e))?;
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao baixar do Google Drive: {}", t));
+    }
+    resp.bytes()
+        .await
+        .map(|b| b.to_vec())
+        .map_err(|e| e.to_string())
+}
+
+async fn gdrive_upload_bytes(
+    http: &Client,
+    token: &str,
+    parent_id: &str,
+    existing_file_id: Option<&str>,
+    filename: &str,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    if let Some(fid) = existing_file_id {
+        let resp = http
+            .patch(format!(
+                "{}/files/{}?uploadType=media&fields=id,name",
+                GOOGLE_DRIVE_UPLOAD_API, fid
+            ))
+            .bearer_auth(token)
+            .header("Content-Type", "application/octet-stream")
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|e| format!("Erro ao atualizar arquivo no Google Drive: {}", e))?;
+        if !resp.status().is_success() {
+            let t = resp.text().await.unwrap_or_default();
+            return Err(format!("Falha ao atualizar no Google Drive: {}", t));
+        }
+        let f: GDriveFile = resp.json().await.map_err(|e| e.to_string())?;
+        return Ok(f.id);
+    }
+
+    // Create file metadata first, then upload media content (clean, avoids multipart encoding bugs)
+    let meta = serde_json::json!({
+        "name": filename,
+        "parents": [parent_id],
+    });
+    let create_resp = http
+        .post(format!("{}/files?fields=id,name", GOOGLE_DRIVE_API))
+        .bearer_auth(token)
+        .json(&meta)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao criar arquivo no Google Drive: {}", e))?;
+    if !create_resp.status().is_success() {
+        let t = create_resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao criar arquivo no Google Drive: {}", t));
+    }
+    let created: GDriveFile = create_resp.json().await.map_err(|e| e.to_string())?;
+
+    let upload_resp = http
+        .patch(format!(
+            "{}/files/{}?uploadType=media&fields=id,name",
+            GOOGLE_DRIVE_UPLOAD_API, created.id
+        ))
+        .bearer_auth(token)
+        .header("Content-Type", "application/octet-stream")
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao enviar conteúdo ao Google Drive: {}", e))?;
+    if !upload_resp.status().is_success() {
+        let t = upload_resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao enviar conteúdo ao Google Drive: {}", t));
+    }
+    Ok(created.id)
+}
+
+// ============================================================================
+// ONEDRIVE / MICROSOFT GRAPH API HELPERS
+// ============================================================================
+
+#[derive(Deserialize)]
+struct OneDriveItem {
+    id: String,
+    name: String,
+    folder: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct OneDriveChildren {
+    value: Vec<OneDriveItem>,
+}
+
+async fn onedrive_ensure_app_root(http: &Client, token: &str) -> Result<String, String> {
+    let check_url = format!("{}/me/drive/root:/{}", MS_GRAPH_API, APP_CLOUD_ROOT_FOLDER);
+    let resp = http
+        .get(&check_url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao acessar OneDrive: {}", e))?;
+    if resp.status().is_success() {
+        let item: OneDriveItem = resp.json().await.map_err(|e| e.to_string())?;
+        return Ok(item.id);
+    }
+
+    let body = serde_json::json!({
+        "name": APP_CLOUD_ROOT_FOLDER,
+        "folder": {},
+        "@microsoft.graph.conflictBehavior": "fail"
+    });
+    let create_resp = http
+        .post(format!("{}/me/drive/root/children", MS_GRAPH_API))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao criar pasta no OneDrive: {}", e))?;
+    if !create_resp.status().is_success() {
+        let t = create_resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao criar pasta raiz no OneDrive: {}", t));
+    }
+    let item: OneDriveItem = create_resp.json().await.map_err(|e| e.to_string())?;
+    Ok(item.id)
+}
+
+async fn onedrive_create_subfolder(
+    http: &Client,
+    token: &str,
+    parent_id: &str,
+    name: &str,
+) -> Result<OneDriveItem, String> {
+    let body = serde_json::json!({
+        "name": name,
+        "folder": {},
+        "@microsoft.graph.conflictBehavior": "replace"
+    });
+    let resp = http
+        .post(format!("{}/me/drive/items/{}/children", MS_GRAPH_API, parent_id))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao criar subpasta no OneDrive: {}", e))?;
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao criar pasta no OneDrive: {}", t));
+    }
+    resp.json::<OneDriveItem>().await.map_err(|e| e.to_string())
+}
+
+async fn onedrive_list_children(
+    http: &Client,
+    token: &str,
+    parent_id: &str,
+) -> Result<Vec<OneDriveItem>, String> {
+    let resp = http
+        .get(format!(
+            "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder",
+            MS_GRAPH_API, parent_id
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao listar pasta no OneDrive: {}", e))?;
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Erro ao listar OneDrive: {}", t));
+    }
+    let list: OneDriveChildren = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(list.value)
+}
+
+async fn onedrive_download_bytes(
+    http: &Client,
+    token: &str,
+    item_id: &str,
+) -> Result<Vec<u8>, String> {
+    let resp = http
+        .get(format!("{}/me/drive/items/{}/content", MS_GRAPH_API, item_id))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao baixar arquivo do OneDrive: {}", e))?;
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao baixar do OneDrive: {}", t));
+    }
+    resp.bytes()
+        .await
+        .map(|b| b.to_vec())
+        .map_err(|e| e.to_string())
+}
+
+async fn onedrive_upload_bytes(
+    http: &Client,
+    token: &str,
+    parent_id: &str,
+    filename: &str,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    let resp = http
+        .put(format!(
+            "{}/me/drive/items/{}:/{}:/content",
+            MS_GRAPH_API, parent_id, filename
+        ))
+        .bearer_auth(token)
+        .header("Content-Type", "application/octet-stream")
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao enviar arquivo ao OneDrive: {}", e))?;
+    if !resp.status().is_success() {
+        let t = resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao enviar para o OneDrive: {}", t));
+    }
+    let item: OneDriveItem = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(item.id)
+}
+
+// ============================================================================
+// PUBLIC CLOUD FOLDER & SYNC API
+// ============================================================================
+
+pub async fn list_cloud_folders(
+    provider: &CloudProvider,
+    oauth: &OAuthClientSettings,
+) -> Result<Vec<CloudFolderInfo>, String> {
+    let http = Client::new();
+    let token = get_valid_access_token(&http, provider, oauth).await?;
+
+    match provider {
+        CloudProvider::GoogleDrive => {
+            let root_id = gdrive_ensure_app_root(&http, &token).await?;
+            let folders = gdrive_list_children(&http, &token, &root_id, true).await?;
+            let mut out = Vec::with_capacity(folders.len());
+            for f in folders {
+                let has_vault = gdrive_find_child(&http, &token, Some(&f.id), VAULT_FILENAME, false)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some();
+                out.push(CloudFolderInfo {
+                    id: f.id,
+                    name: f.name,
+                    has_vault_file: has_vault,
+                });
+            }
+            Ok(out)
+        }
+        CloudProvider::OneDrive => {
+            let root_id = onedrive_ensure_app_root(&http, &token).await?;
+            let items = onedrive_list_children(&http, &token, &root_id).await?;
+            let mut out = Vec::new();
+            for item in items {
+                if item.folder.is_some() {
+                    let children = onedrive_list_children(&http, &token, &item.id)
+                        .await
+                        .unwrap_or_default();
+                    let has_vault = children.iter().any(|c| c.name == VAULT_FILENAME);
+                    out.push(CloudFolderInfo {
+                        id: item.id,
+                        name: item.name,
+                        has_vault_file: has_vault,
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+
+pub async fn create_cloud_vault_folder(
+    provider: &CloudProvider,
+    oauth: &OAuthClientSettings,
+    folder_name: &str,
+) -> Result<CloudFolderInfo, String> {
+    let clean = folder_name.trim();
+    if clean.is_empty() {
+        return Err("Informe um nome para a pasta na nuvem.".into());
+    }
+    let http = Client::new();
+    let token = get_valid_access_token(&http, provider, oauth).await?;
+
+    match provider {
+        CloudProvider::GoogleDrive => {
+            let root_id = gdrive_ensure_app_root(&http, &token).await?;
+            if let Some(existing) =
+                gdrive_find_child(&http, &token, Some(&root_id), clean, true).await?
+            {
+                let has_vault =
+                    gdrive_find_child(&http, &token, Some(&existing.id), VAULT_FILENAME, false)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some();
+                return Ok(CloudFolderInfo {
+                    id: existing.id,
+                    name: existing.name,
+                    has_vault_file: has_vault,
+                });
+            }
+            let created = gdrive_create_folder(&http, &token, Some(&root_id), clean).await?;
+            Ok(CloudFolderInfo {
+                id: created.id,
+                name: created.name,
+                has_vault_file: false,
+            })
+        }
+        CloudProvider::OneDrive => {
+            let root_id = onedrive_ensure_app_root(&http, &token).await?;
+            let children = onedrive_list_children(&http, &token, &root_id).await?;
+            if let Some(existing) = children
+                .into_iter()
+                .find(|c| c.folder.is_some() && c.name.eq_ignore_ascii_case(clean))
+            {
+                let inner = onedrive_list_children(&http, &token, &existing.id)
+                    .await
+                    .unwrap_or_default();
+                return Ok(CloudFolderInfo {
+                    id: existing.id,
+                    name: existing.name,
+                    has_vault_file: inner.iter().any(|c| c.name == VAULT_FILENAME),
+                });
+            }
+            let created = onedrive_create_subfolder(&http, &token, &root_id, clean).await?;
+            Ok(CloudFolderInfo {
+                id: created.id,
+                name: created.name,
+                has_vault_file: false,
+            })
+        }
+    }
+}
+
+pub struct RemoteVaultSnapshot {
+    pub remote_vault_file_id: Option<String>,
+    pub remote_vault_bytes: Option<Vec<u8>>,
+    pub token: String,
+}
+
+/// Step 1 of bidirectional cloud sync: downloads remote `vault.snote` if it exists.
+pub async fn download_remote_vault_snapshot(
+    cfg: &CloudSyncConfig,
+    oauth: &OAuthClientSettings,
+) -> Result<RemoteVaultSnapshot, String> {
+    let http = Client::new();
+    let token = get_valid_access_token(&http, &cfg.provider, oauth).await?;
+
+    match cfg.provider {
+        CloudProvider::GoogleDrive => {
+            let found = gdrive_find_child(
+                &http,
+                &token,
+                Some(&cfg.remote_folder_id),
+                VAULT_FILENAME,
+                false,
+            )
+            .await?;
+            if let Some(f) = found {
+                let bytes = gdrive_download_bytes(&http, &token, &f.id).await?;
+                Ok(RemoteVaultSnapshot {
+                    remote_vault_file_id: Some(f.id),
+                    remote_vault_bytes: Some(bytes),
+                    token,
+                })
+            } else {
+                Ok(RemoteVaultSnapshot {
+                    remote_vault_file_id: None,
+                    remote_vault_bytes: None,
+                    token,
+                })
+            }
+        }
+        CloudProvider::OneDrive => {
+            let children = onedrive_list_children(&http, &token, &cfg.remote_folder_id).await?;
+            if let Some(vf) = children.into_iter().find(|c| c.name == VAULT_FILENAME) {
+                let bytes = onedrive_download_bytes(&http, &token, &vf.id).await?;
+                Ok(RemoteVaultSnapshot {
+                    remote_vault_file_id: Some(vf.id),
+                    remote_vault_bytes: Some(bytes),
+                    token,
+                })
+            } else {
+                Ok(RemoteVaultSnapshot {
+                    remote_vault_file_id: None,
+                    remote_vault_bytes: None,
+                    token,
+                })
+            }
+        }
+    }
+}
+
+/// Step 2 of bidirectional cloud sync: uploads merged `vault.snote` (if needed) and
+/// performs incremental bidirectional sync of immutable encrypted `blobs/*.sblob`.
+pub async fn finish_cloud_sync_upload_and_blobs(
+    cfg: &CloudSyncConfig,
+    token: &str,
+    local_vault_dir: &Path,
+    remote_vault_file_id: Option<&str>,
+    upload_vault: bool,
+) -> Result<(Option<String>, usize, usize), String> {
+    let http = Client::new();
+    let mut final_vault_file_id = remote_vault_file_id.map(|s| s.to_string());
+
+    // 1. Upload vault.snote if needed
+    if upload_vault {
+        let local_bytes = fs::read(local_vault_dir.join(VAULT_FILENAME))
+            .map_err(|e| format!("Erro ao ler vault.snote local: {}", e))?;
+        let new_id = match cfg.provider {
+            CloudProvider::GoogleDrive => {
+                gdrive_upload_bytes(
+                    &http,
+                    token,
+                    &cfg.remote_folder_id,
+                    remote_vault_file_id,
+                    VAULT_FILENAME,
+                    local_bytes,
+                )
+                .await?
+            }
+            CloudProvider::OneDrive => {
+                onedrive_upload_bytes(
+                    &http,
+                    token,
+                    &cfg.remote_folder_id,
+                    VAULT_FILENAME,
+                    local_bytes,
+                )
+                .await?
+            }
+        };
+        final_vault_file_id = Some(new_id);
+    }
+
+    // 2. Incremental sync of immutable blobs/*.sblob
+    let local_blobs_dir = local_vault_dir.join(BLOBS_DIRNAME);
+    let mut local_blobs: HashSet<String> = HashSet::new();
+    if local_blobs_dir.exists() && local_blobs_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&local_blobs_dir) {
+            for e in entries.flatten() {
+                if let Some(name) = e.file_name().to_str() {
+                    if is_safe_blob_filename(name) {
+                        local_blobs.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut blobs_uploaded = 0usize;
+    let mut blobs_downloaded = 0usize;
+
+    match cfg.provider {
+        CloudProvider::GoogleDrive => {
+            let remote_blobs_folder = gdrive_find_child(
+                &http,
+                token,
+                Some(&cfg.remote_folder_id),
+                BLOBS_DIRNAME,
+                true,
+            )
+            .await?;
+
+            let remote_folder_id = match remote_blobs_folder {
+                Some(f) => Some(f.id),
+                None if !local_blobs.is_empty() => {
+                    let created =
+                        gdrive_create_folder(&http, token, Some(&cfg.remote_folder_id), BLOBS_DIRNAME)
+                            .await?;
+                    Some(created.id)
+                }
+                None => None,
+            };
+
+            if let Some(rb_id) = remote_folder_id {
+                let remote_files = gdrive_list_children(&http, token, &rb_id, false).await?;
+                let remote_map: HashMap<String, String> = remote_files
+                    .into_iter()
+                    .filter(|f| is_safe_blob_filename(&f.name))
+                    .map(|f| (f.name, f.id))
+                    .collect();
+
+                // Upload local blobs missing on Drive
+                for name in &local_blobs {
+                    if !remote_map.contains_key(name) {
+                        let bytes = fs::read(local_blobs_dir.join(name))
+                            .map_err(|e| format!("Erro ao ler anexo local {}: {}", name, e))?;
+                        gdrive_upload_bytes(&http, token, &rb_id, None, name, bytes).await?;
+                        blobs_uploaded += 1;
+                    }
+                }
+
+                // Download Drive blobs missing locally
+                for (name, fid) in &remote_map {
+                    if !local_blobs.contains(name) {
+                        fs::create_dir_all(&local_blobs_dir).map_err(|e| e.to_string())?;
+                        let bytes = gdrive_download_bytes(&http, token, fid).await?;
+                        fs::write(local_blobs_dir.join(name), bytes).map_err(|e| e.to_string())?;
+                        blobs_downloaded += 1;
+                    }
+                }
+            }
+        }
+        CloudProvider::OneDrive => {
+            let root_children = onedrive_list_children(&http, token, &cfg.remote_folder_id).await?;
+            let remote_blobs_folder = root_children
+                .into_iter()
+                .find(|c| c.folder.is_some() && c.name == BLOBS_DIRNAME);
+
+            let remote_folder_id = match remote_blobs_folder {
+                Some(f) => Some(f.id),
+                None if !local_blobs.is_empty() => {
+                    let created =
+                        onedrive_create_subfolder(&http, token, &cfg.remote_folder_id, BLOBS_DIRNAME)
+                            .await?;
+                    Some(created.id)
+                }
+                None => None,
+            };
+
+            if let Some(rb_id) = remote_folder_id {
+                let remote_items = onedrive_list_children(&http, token, &rb_id).await?;
+                let remote_map: HashMap<String, String> = remote_items
+                    .into_iter()
+                    .filter(|i| i.folder.is_none() && is_safe_blob_filename(&i.name))
+                    .map(|i| (i.name, i.id))
+                    .collect();
+
+                for name in &local_blobs {
+                    if !remote_map.contains_key(name) {
+                        let bytes = fs::read(local_blobs_dir.join(name))
+                            .map_err(|e| format!("Erro ao ler anexo local {}: {}", name, e))?;
+                        onedrive_upload_bytes(&http, token, &rb_id, name, bytes).await?;
+                        blobs_uploaded += 1;
+                    }
+                }
+
+                for (name, fid) in &remote_map {
+                    if !local_blobs.contains(name) {
+                        fs::create_dir_all(&local_blobs_dir).map_err(|e| e.to_string())?;
+                        let bytes = onedrive_download_bytes(&http, token, fid).await?;
+                        fs::write(local_blobs_dir.join(name), bytes).map_err(|e| e.to_string())?;
+                        blobs_downloaded += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok((final_vault_file_id, blobs_uploaded, blobs_downloaded))
+}
+
+/// Downloads an entire existing cloud vault (`vault.snote` + `blobs/*.sblob`) into `target_dir`.
+pub async fn download_cloud_vault_to_dir(
+    provider: &CloudProvider,
+    oauth: &OAuthClientSettings,
+    remote_folder_id: &str,
+    target_dir: &Path,
+) -> Result<(Option<String>, usize), String> {
+    if target_dir.join(VAULT_FILENAME).exists() {
+        return Err("A pasta local escolhida já contém um vault.snote.".into());
+    }
+    let tmp_cfg = CloudSyncConfig {
+        provider: provider.clone(),
+        remote_folder_id: remote_folder_id.to_string(),
+        remote_folder_name: String::new(),
+        auto_sync: true,
+        sync_interval_seconds: 300,
+        sync_on_save: true,
+        last_synced_at: Some(Utc::now().to_rfc3339()),
+        last_sync_status: None,
+        remote_vault_file_id: None,
+    };
+    let snap = download_remote_vault_snapshot(&tmp_cfg, oauth).await?;
+    let vault_bytes = snap.remote_vault_bytes.ok_or_else(|| {
+        "A pasta escolhida na nuvem ainda não contém um arquivo vault.snote.".to_string()
+    })?;
+
+    fs::create_dir_all(target_dir).map_err(|e| e.to_string())?;
+    fs::write(target_dir.join(VAULT_FILENAME), &vault_bytes).map_err(|e| e.to_string())?;
+
+    let (vault_fid, _up, downloaded_blobs) = finish_cloud_sync_upload_and_blobs(
+        &tmp_cfg,
+        &snap.token,
+        target_dir,
+        snap.remote_vault_file_id.as_deref(),
+        false,
+    )
+    .await?;
+
+    Ok((vault_fid, downloaded_blobs))
+}
+
+fn is_safe_blob_filename(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".sblob") else {
+        return false;
+    };
+    stem.len() >= 16 && stem.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_pair_generates_valid_rfc7636_challenge() {
+        let (verifier, challenge) = generate_pkce_pair();
+        assert!(verifier.len() >= 43);
+        assert!(challenge.len() >= 43);
+        assert!(!verifier.contains('='));
+        assert!(!challenge.contains('='));
+        // Re-verify S256
+        let mut hasher = Sha256::new();
+        hasher.update(verifier.as_bytes());
+        assert_eq!(challenge, B64URL.encode(hasher.finalize()));
+    }
+
+    #[test]
+    fn parses_oauth_callback_request_line() {
+        let (code, state) =
+            parse_oauth_callback_request("GET /callback?code=abc123&state=xyz789 HTTP/1.1")
+                .expect("valid callback");
+        assert_eq!(code, "abc123");
+        assert_eq!(state, "xyz789");
+
+        let err =
+            parse_oauth_callback_request("GET /callback?error=access_denied HTTP/1.1").unwrap_err();
+        assert!(err.contains("access_denied"));
+    }
+
+    #[test]
+    fn safe_blob_filename_rejects_traversal() {
+        assert!(is_safe_blob_filename("0123456789abcdef0123456789abcdef.sblob"));
+        assert!(!is_safe_blob_filename("../evil.sblob"));
+        assert!(!is_safe_blob_filename("short.sblob"));
+        assert!(!is_safe_blob_filename("notes.txt"));
+    }
+}

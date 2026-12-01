@@ -1,0 +1,112 @@
+# Plano do Projeto — Anote e Note
+
+Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post-it Clássico** + **Google Keep** + **Stiki** para **Windows** (e futuramente **Android**), desenvolvido em `d:\dev\Notes`.
+
+---
+
+## 1. Visão Geral e Decisões Aprovadas
+
+* **Nome do App:** **Anote e Note**
+* **Referência inspiradora:** [frypan05/Stiki-Releases](https://github.com/frypan05/Stiki-Releases) (leveza Tauri/Rust, post-its destacáveis, *Always on Top*, recolhimento na borda lateral com *hover*) + experiência de organização do **Google Keep**.
+* **Stack Tecnológica:**
+  * **Backend:** **Tauri v2 (Rust)** — leve no Windows (WebView2 nativo, ~38 MB RAM em uso) e preparado para **Android** na Fase 4.
+  * **Frontend:** **React 18 + Vite + TypeScript + Tailwind CSS + TipTap (ProseMirror) + Lucide Icons**.
+* **Visual Padrão:** **Post-it Clássico** (cores de papel, dobra no canto, sombras táteis), com presets alternáveis para **Minimalista** e **Moderno (Vidro)**.
+* **Armazenamento Híbrido Inteligente (Multi-cofre):**
+  ```text
+  MeuCofre/
+  ├── vault.snote        # 1 arquivo com todas as notas, checklists, tags e metadados (~KB a poucos MB)
+  └── blobs/             # Criada somente quando houver imagens/anexos (arquivos imutáveis)
+      └── <sha256>.sblob
+  ```
+  * Suporte a **múltiplos cofres** (criptografados ou abertos sem senha).
+  * Nuvem prioritária: **Google Drive** e **OneDrive**.
+* **Segurança (*Zero-Knowledge* + *Key Slots*):**
+  * `Argon2id` (32 MiB, 3 iterações) + `XChaCha20-Poly1305` (DEK separada da KEK).
+  * Estrutura de múltiplos *Key Slots* (`Password`, `RecoveryKey`, `Keyfile`, `WindowsHello`, `Fido2Hmac`).
+  * Metadados (títulos, tags, nomes de anexos) permanecem cifrados.
+* **Atalhos Globais:** 100% personalizáveis, desativáveis individualmente e com detecção de conflitos no Windows.
+
+---
+
+## 2. Mapa Atual do Código (`d:\dev\Notes`)
+
+### Backend Rust (`src-tauri/src/`)
+* `models.rs` — Estruturas de `Note`, `AttachmentMeta`, `VaultPayload`, `KeySlot` (`Password`, `RecoveryKey`, `Keyfile`, `WindowsHello`, `Fido2Hmac` com metadados opcionais retrocompatíveis), `KeySlotInfo`, `VaultFileEnvelope`, `AppSettings`, `OAuthClientSettings`, `CloudSyncConfig`, `BackupManifest`, `SyncMergeReport`, `ShortcutConfig`, `CustomColor`, `DockSettings`, `StickyWindowState` e testes de retrocompatibilidade.
+* `crypto.rs` — Motor criptográfico (`Argon2id`, `XChaCha20-Poly1305`, `Dek` com `ZeroizeOnDrop`, `create_key_slot_bytes`, `try_unwrap_key_slot_bytes`, `derive_keyfile_secret` solo ou 2FA, `generate_keyfile_content`, `generate_recovery_key`, `encrypt_blob`/`decrypt_blob` com magic `ANOBLOB1`, e testes unitários).
+* `dpapi.rs` — Proteção local de segredos via Windows DPAPI (`CryptProtectData`/`CryptUnprotectData`) para tokens OAuth e vínculos do Windows Hello.
+* `keyslots.rs` — Gerenciamento dos novos Key Slots: geração/desbloqueio por **Arquivo-Chave (`.skey` ou qualquer arquivo, sozinho ou 2FA com senha)**, **Windows Hello** (WinRT `IUserConsentVerifierInterop::RequestVerificationForWindowAsync` com `HWND` + DPAPI por máquina) e **FIDO2 / YubiKey (`hmac-secret` 100% offline via `webauthn.dll` nativo do Windows)**.
+* `backup.rs` — Exportação, inspeção e restauração de backup único portátil (`.sbackup`) contendo `manifest.json` (com SHA-256 de verificação) + `vault.snote` + `blobs/*.sblob` preservando 100% da criptografia *Zero-Knowledge*.
+* `watcher.rs` — Monitor de arquivos em segundo plano (`notify` com debounce) que detecta alterações externas em `vault.snote` e cópias de conflito em pastas sincronizadas, disparando merge automático e atualização ao vivo no mural e nos Post-its flutuantes.
+* `cloud.rs` — Conector direto OAuth 2.0 desktop com **PKCE (`S256`)** + loopback efêmero (`127.0.0.1`) + abertura do navegador via `ShellExecuteW` para **Google Drive API v3** (`drive.file`) e **Microsoft Graph / OneDrive** (`Files.ReadWrite` + `offline_access`), tokens cifrados com DPAPI, seleção/criação/importação de pastas, sync bidirecional com merge nota-por-nota, frequência configurável (segundos/minutos + sync ao salvar) e sincronização incremental de `blobs/*.sblob`.
+* `vault.rs` — `VaultManager` (múltiplos cofres, `registry.json`, armazenamento híbrido `vault.snote` + `blobs/`, controle de hash em disco, merge automático pré-escrita e externo via `merge_payloads_detailed`, gestão de Key Slots e integração de backup/nuvem).
+* `sticky.rs` — Gerenciador de janelas Post-it destacáveis (`sticky-<note_id>` frameless e transparentes), posicionamento e recolhimento na borda lateral estilo **Stiki** (compatível com DPI e múltiplos monitores), restauração ao iniciar/destravar e ocultação/destruição segura ao trancar cofres.
+* `shortcuts.rs` — Registro, normalização e detecção de conflitos de atalhos globais (`tauri-plugin-global-shortcut`) com execução das ações (Abrir/Ocultar Mural, Nova Nota Rápida Flutuante, Trancar Todos os Cofres).
+* `commands.rs` — Comandos IPC Tauri expostos ao frontend (cofres, notas, anexos, stickies, atalhos, backup `.sbackup`, merge de pasta, Key Slots avançados e nuvem OAuth) e eventos em tempo real (`note:updated`, `note:deleted`, `settings:updated`, `sticky:state-updated`, `vault:locked`, `vault:notes-reloaded`).
+* `lib.rs` — Inicialização Tauri v2, `tauri-plugin-dialog`, `tauri-plugin-global-shortcut`, `tauri-plugin-autostart`, **System Tray**, watchers iniciais de pastas sincronizadas, restauração de post-its abertos e comportamento `minimize_to_tray`.
+
+### Frontend React (`src/`)
+* `types.ts` — Tipagens TypeScript (incluindo `KeySlotInfo`, `CloudSyncConfig`, `OAuthClientSettings`, `BackupManifest`, `AuthCapabilities` e `VaultNotesReloadedEvent`), paleta de 8 cores padrão + resolvedor inteligente de cores customizadas (HEX) e helper de tipografia global.
+* `api.ts` — Wrapper tipado de todos os comandos Tauri, seletores nativos de pasta/abrir/salvar arquivo, cache em memória de blobs decifrados e listeners de eventos em tempo real entre janelas.
+* `main.tsx` — Roteador multi-janela (`/` para o mural principal `<App />`, `/?mode=sticky&vaultId=...&noteId=...` para `<StickyWindowApp />`).
+* `App.tsx` — Shell principal multi-cofre (sidebar de cofres com badge de nuvem e atalho de restaurar `.sbackup`, botão de sync na topbar, sync periódico automático, busca instantânea, grade de post-its com seção Fixadas, criação rápida de post-it flutuante, sincronização em tempo real e bloqueio automático por inatividade).
+* `components/StickyWindowApp.tsx` — Janela Post-it flutuante minimalista (frameless, arrastável pelo cabeçalho, redimensionável pelas bordas/cantos, *Always on Top*, modo **Ancorado na Borda** com aba recolhida + *hover* + trava aberta, opacidade, cores, TipTap com checklists/prints e sync ao vivo).
+* `components/VaultModals.tsx` — Modais de criar cofre, exibir **Recovery Key**, abrir cofre existente, **Restaurar Backup (`.sbackup`)** com prévia de manifesto e tela de desbloqueio multi-método (Senha/Recovery Key, Arquivo-Chave solo ou 2FA, Windows Hello e Chave FIDO2 / YubiKey).
+* `components/NoteCard.tsx` — Cartão Post-it Clássico / Minimalista / Moderno com suporte a cores HEX, miniatura de imagem cifrada, tags, badges de anexo/flutuante e ações rápidas.
+* `components/NoteEditorModal.tsx` — Editor TipTap rico com checklists interativas, colagem de prints (`Ctrl+V`), anexos cifrados, tags, cores padrão + HEX, botão de destacar em post-it e sync em tempo real.
+* `components/SettingsModal.tsx` — Modal em 5 abas: Aparência & Cores, Post-its & Borda, Atalhos Globais, **Nuvem & Backup** (`CloudBackupTab.tsx`) e **Segurança & Chaves** (`SecurityKeysTab.tsx`).
+* `components/CloudBackupTab.tsx` — Exportação/Restauração `.sbackup`, status e gatilho manual do merge automático em pastas sincronizadas e conector OAuth Google Drive / OneDrive (com guia passo a passo de Client ID embutido, gestão de pastas, vinculação, sync bidirecional e importação da nuvem).
+* `components/SecurityKeysTab.tsx` — Bloqueio automático, troca de senha/ativação de criptografia e gerenciador completo de *Key Slots* (gerar/vincular `.skey` solo ou 2FA, ativar Windows Hello, cadastrar FIDO2/YubiKey e revogar chaves).
+
+---
+
+## 3. Roadmap & Status de Execução
+
+### ✅ Fase 0 — Setup do Ambiente (CONCLUÍDA)
+- [x] Rust (`rustc 1.100.1` / `cargo 1.100.1`), Visual Studio C++ Build Tools (MSVC) e WebView2 configurados no Windows.
+- [x] Projeto Tauri v2 + React + Vite + TypeScript + Tailwind inicializado em `d:\dev\Notes` com Git e ícones Post-it gerados.
+- [x] `pnpm build` (`tsc --noEmit && vite build`) e `cargo test` (2/2 testes de criptografia) validados sem erros.
+
+### ✅ Fase 1 — MVP Funcional no Windows (CONCLUÍDA E APROVADA)
+- [x] Gerenciador de **múltiplos cofres** (criar/abrir/alternar; criptografado com `Argon2id` + `XChaCha20-Poly1305` + *Recovery Key* + estrutura *Key Slots*, ou aberto sem senha).
+- [x] Armazenamento Híbrido Inteligente (`vault.snote` + `blobs/*.sblob`) em qualquer pasta local (compatível com pastas sincronizadas do Google Drive Desktop / OneDrive).
+- [x] Mural com visual **Post-it Clássico** (e presets Minimalista / Moderno): editor rico, checklists interativas, colar/anexar imagens e arquivos cifrados, cores, tags, fixar, arquivar, lixeira e busca instantânea.
+- [x] Bandeja do sistema (*System Tray*) com minimizar ao fechar, nova nota rápida e trancar todos os cofres.
+- [x] Bloqueio automático por inatividade, troca de senha-mestra sem re-cifrar anexos e conversão de cofre aberto para criptografado.
+
+### ✅ Fase 2 — Experiência Stiki (Post-its Flutuantes & Borda) + Personalização (CONCLUÍDA E APROVADA)
+- [x] **Janelas Post-it destacáveis:** botão em qualquer nota (no mural e no editor) para abri-la em uma janela própria minimalista (sem moldura padrão do Windows, arrastável pelo cabeçalho do post-it, redimensionável, sincronizada em tempo real com o mural via eventos Tauri, e expandir no mural fecha o flutuante sem duplicar a nota).
+- [x] **Modos da janela Post-it:**
+  * Solta na área de trabalho.
+  * **Sempre no topo (*Always on Top*)** com toggle rápido (`Topo`).
+  * **Ancorada na borda da tela (estilo Stiki):** recolhe para uma abinha discreta na borda esquerda ou direita do monitor; ao passar o mouse (*hover* com atraso configurável) desliza para fora para leitura/edição e recolhe ao sair (com opção de travar aberta e trocar de lado).
+  * Ajuste de **opacidade** individual/padrão da janela post-it.
+  * Ocultação/destruição segura automática dos post-its flutuantes quando o cofre for trancado (manualmente, por atalho, pela bandeja ou por inatividade) e restauração ao destravar.
+- [x] **Atalhos globais 100% personalizáveis** (via `tauri-plugin-global-shortcut`):
+  * Gravação interativa de teclas no `SettingsModal` (pressionar a combinação desejada).
+  * Opção de **desativar** qualquer atalho individualmente.
+  * **Detecção e aviso claro de conflito** caso o Windows ou outro aplicativo já esteja usando o atalho escolhido.
+  * Ações conectadas: Abrir/Ocultar Mural, Nova Nota Rápida (abre post-it flutuante pronto para digitar) e Trancar Todos os Cofres.
+- [x] **Personalização avançada:**
+  * Paleta de cores personalizadas (HEX) cadastráveis pelo usuário.
+  * Escolha de fonte (`Sans`, `Manuscrita/Hand`, `Monoespaçada`) e tamanho base do texto aplicados globalmente.
+  * Configurações de borda (lado esquerdo/direito, largura da aba visível, atraso do *hover* em ms, opacidade padrão).
+  * Opção de **iniciar com o Windows** (via `tauri-plugin-autostart`) e restaurar post-its que estavam abertos/fixados.
+- [x] **Validação & Notas técnicas Windows:** `pnpm build` (0 erros) e `cargo test` (6/6 testes, 0 warnings). Comandos Tauri que criam/destroem janelas (`open_sticky_note`, `create_quick_sticky_note`, etc.) usam `pub async fn`, e callbacks de atalho global/bandeja/setup usam `std::thread::spawn` para evitar deadlock do WebView2 na thread principal do Windows.
+
+### ✅ Fase 3 — Nuvem Direta, Backup e Chaves de Acesso Avançadas (CONCLUÍDA E APROVADA)
+- [x] **Exportar / Importar backup único (`.sbackup`)** contendo `manifest.json` (SHA-256) + `vault.snote` + `blobs/*.sblob` em um único arquivo, mantendo criptografia *Zero-Knowledge*.
+- [x] **Detecção e merge automático de conflitos** em pastas sincronizadas (`watcher.rs` com `notify` + debounce + verificação pré-escrita e mesclagem de cópias de conflito do Drive/OneDrive usando `merge_payloads_detailed`).
+- [x] **Conector direto via API OAuth (PKCE + loopback)** para **Google Drive** e **OneDrive** (tokens protegidos com Windows DPAPI, Client IDs configuráveis com guia embutido, criação/seleção/importação de pastas, sync bidirecional com merge nota-por-nota, frequência de sincronização configurável em segundos/minutos + sync automático ao salvar notas, e sincronização incremental de `blobs/*.sblob`).
+- [x] **Novos *Key Slots*** (sem re-cifrar notas ou anexos):
+  * **Arquivo-Chave (*Keyfile*)** — geração `.skey` ou seleção de qualquer arquivo, nos modos sozinho ou combinado com senha-mestra (2FA).
+  * **Windows Hello** — desbloqueio nativo com PIN/biometria (`IUserConsentVerifierInterop::RequestVerificationForWindowAsync` com `HWND` + segredo selado via Windows DPAPI por dispositivo).
+  * **Chave física FIDO2 / YubiKey** (`hmac-secret` 100% offline via API nativa `webauthn.dll` do Windows, sem privilégios de administrador).
+- [x] **Validação & Notas técnicas Windows:** `pnpm build` (0 erros) e `cargo test` (14/14 testes passando, 0 warnings). Windows Hello, FIDO2/YubiKey e OAuth Google Drive testados e aprovados em hardware real no Windows. No Windows desktop Win32, `UserConsentVerifier` exige `IUserConsentVerifierInterop` com `HWND` + `RoInitialize(RO_INIT_MULTITHREADED)` (em `spawn_blocking`), e a abertura do navegador para URLs OAuth longas deve usar `ShellExecuteW` (não `explorer.exe`).
+
+### ⏸️ Fase 4 — Versão Mobile (**Android**) (ADIADA TEMPORARIAMENTE)
+> **Status:** Adiada por enquanto para priorizar testes e uso diário da versão **Windows** (Fases 0–3 concluídas e aprovadas). Retomar quando o app desktop estiver validado em uso real.
+
+- [ ] Empacotamento com **Tauri v2 Android** (compilado diretamente no Windows), compartilhando o mesmo núcleo Rust (criptografia + sync Google Drive/OneDrive).
+- [ ] Interface responsiva/adaptada ao toque (captura rápida, checklists, busca, fotos/anexos).
+- [ ] Desbloqueio por **biometria nativa (Android Keystore)** e **YubiKey (NFC/USB)** (com *Key Slots* preparados para Passkey PRF futura).

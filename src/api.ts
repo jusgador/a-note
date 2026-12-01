@@ -1,0 +1,345 @@
+import { invoke } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AppSettings,
+  AttachmentMeta,
+  AuthCapabilities,
+  BackupExportReport,
+  BackupImportReport,
+  BackupManifest,
+  CloudAccountStatus,
+  CloudFolderInfo,
+  CloudProvider,
+  CloudSyncReport,
+  CreateVaultResponse,
+  KeySlotInfo,
+  Note,
+  NoteDeletedEvent,
+  NoteUpdatedEvent,
+  SaveSettingsResponse,
+  ShortcutActionStatus,
+  StickyWindowState,
+  SyncMergeReport,
+  VaultNotesReloadedEvent,
+  VaultSummary,
+} from "./types";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export async function pickFolderDialog(title = "Escolher pasta do cofre"): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickOpenFileDialog(
+  title: string,
+  filters?: { name: string; extensions: string[] }[]
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title,
+    filters,
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickSaveFileDialog(
+  title: string,
+  defaultPath?: string,
+  filters?: { name: string; extensions: string[] }[]
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    title,
+    defaultPath,
+    filters,
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export const api = {
+  getDefaultVaultsDir: () => invoke<string>("get_default_vaults_dir"),
+  listVaults: () => invoke<VaultSummary[]>("list_vaults"),
+  getActiveVaultId: () => invoke<string | null>("get_active_vault_id"),
+  createVault: (params: {
+    name: string;
+    folderPath?: string | null;
+    encrypted: boolean;
+    password?: string | null;
+  }) =>
+    invoke<CreateVaultResponse>("create_vault", {
+      name: params.name,
+      folderPath: params.folderPath ?? null,
+      encrypted: params.encrypted,
+      password: params.password ?? null,
+    }),
+  openExistingVault: (name: string, folderPath: string) =>
+    invoke<VaultSummary>("open_existing_vault", { name, folderPath }),
+  removeVault: (vaultId: string) => invoke<void>("remove_vault", { vaultId }),
+  unlockVault: (vaultId: string, secret?: string | null) =>
+    invoke<VaultSummary>("unlock_vault", { vaultId, secret: secret ?? null }),
+  lockVault: (vaultId: string) => invoke<void>("lock_vault", { vaultId }),
+  lockAllVaults: () => invoke<void>("lock_all_vaults"),
+
+  listNotes: (vaultId: string) => invoke<Note[]>("list_notes", { vaultId }),
+  getNote: (vaultId: string, noteId: string) => invoke<Note>("get_note", { vaultId, noteId }),
+  saveNote: (vaultId: string, note: Note) => invoke<Note>("save_note", { vaultId, note }),
+  createQuickStickyNote: (vaultId?: string | null) =>
+    invoke<Note>("create_quick_sticky_note", { vaultId: vaultId ?? null }),
+  deleteNotePermanently: (vaultId: string, noteId: string) =>
+    invoke<void>("delete_note_permanently", { vaultId, noteId }),
+  emptyTrash: (vaultId: string) => invoke<void>("empty_trash", { vaultId }),
+
+  saveBlob: (vaultId: string, filename: string, mimeType: string, dataB64: string) =>
+    invoke<AttachmentMeta>("save_blob", { vaultId, filename, mimeType, dataB64 }),
+  readBlob: (vaultId: string, hash: string) =>
+    invoke<string>("read_blob", { vaultId, hash }),
+
+  enableVaultEncryption: (vaultId: string, password: string) =>
+    invoke<string>("enable_vault_encryption", { vaultId, password }),
+  changeVaultPassword: (vaultId: string, newPassword: string) =>
+    invoke<void>("change_vault_password", { vaultId, newPassword }),
+
+  getSettings: () => invoke<AppSettings>("get_settings"),
+  saveSettings: (settings: AppSettings) =>
+    invoke<SaveSettingsResponse>("save_settings", { settings }),
+  getShortcutStatuses: () => invoke<ShortcutActionStatus[]>("get_shortcut_statuses"),
+  checkShortcutAvailability: (params: {
+    action: string;
+    accelerator: string;
+    toggleBoard: string;
+    quickNote: string;
+    lockAll: string;
+  }) => invoke<ShortcutActionStatus>("check_shortcut_availability", params),
+
+  openStickyNote: (vaultId: string, noteId: string) =>
+    invoke<StickyWindowState>("open_sticky_note", { vaultId, noteId }),
+  closeStickyNote: (noteId: string) => invoke<void>("close_sticky_note", { noteId }),
+  getStickyState: (noteId: string) =>
+    invoke<StickyWindowState | null>("get_sticky_state", { noteId }),
+  listOpenStickyIds: () => invoke<string[]>("list_open_sticky_ids"),
+  updateStickyState: (stickyState: StickyWindowState) =>
+    invoke<StickyWindowState>("update_sticky_state", { stickyState }),
+  setStickyDockExpanded: (noteId: string, expanded: boolean) =>
+    invoke<void>("set_sticky_dock_expanded", { noteId, expanded }),
+  saveStickyGeometry: (noteId: string, isCollapsed: boolean) =>
+    invoke<StickyWindowState | null>("save_sticky_geometry", { noteId, isCollapsed }),
+  focusMainNote: (vaultId: string, noteId: string) =>
+    invoke<void>("focus_main_note", { vaultId, noteId }),
+
+  // Phase 3: Backup (.sbackup)
+  exportVaultBackup: (vaultId: string, destPath: string) =>
+    invoke<BackupExportReport>("export_vault_backup", { vaultId, destPath }),
+  inspectVaultBackup: (backupPath: string) =>
+    invoke<BackupManifest>("inspect_vault_backup", { backupPath }),
+  importVaultBackup: (params: {
+    backupPath: string;
+    targetFolder?: string | null;
+    customName?: string | null;
+  }) =>
+    invoke<BackupImportReport>("import_vault_backup", {
+      backupPath: params.backupPath,
+      targetFolder: params.targetFolder ?? null,
+      customName: params.customName ?? null,
+    }),
+
+  // Phase 3: Synced Folder Auto-Merge
+  syncVaultFolderNow: (vaultId: string) =>
+    invoke<SyncMergeReport | null>("sync_vault_folder_now", { vaultId }),
+
+  // Phase 3: Key Slots (Keyfile, Windows Hello, FIDO2 / YubiKey)
+  getAuthCapabilities: () => invoke<AuthCapabilities>("get_auth_capabilities"),
+  listVaultKeySlots: (vaultId: string) =>
+    invoke<KeySlotInfo[]>("list_vault_key_slots", { vaultId }),
+  generateKeyfile: (destPath: string) => invoke<string>("generate_keyfile", { destPath }),
+  addKeyfileSlot: (params: {
+    vaultId: string;
+    keyfilePath: string;
+    label: string;
+    passwordFor2fa?: string | null;
+  }) =>
+    invoke<KeySlotInfo>("add_keyfile_slot", {
+      vaultId: params.vaultId,
+      keyfilePath: params.keyfilePath,
+      label: params.label,
+      passwordFor2fa: params.passwordFor2fa ?? null,
+    }),
+  unlockVaultWithKeyfile: (vaultId: string, keyfilePath: string, password?: string | null) =>
+    invoke<VaultSummary>("unlock_vault_with_keyfile", {
+      vaultId,
+      keyfilePath,
+      password: password ?? null,
+    }),
+  enrollWindowsHelloSlot: (vaultId: string, label?: string | null) =>
+    invoke<KeySlotInfo>("enroll_windows_hello_slot", { vaultId, label: label ?? null }),
+  unlockVaultWithWindowsHello: (vaultId: string) =>
+    invoke<VaultSummary>("unlock_vault_with_windows_hello", { vaultId }),
+  enrollFido2Slot: (vaultId: string, label?: string | null) =>
+    invoke<KeySlotInfo>("enroll_fido2_slot", { vaultId, label: label ?? null }),
+  unlockVaultWithFido2: (vaultId: string, slotIdHint?: string | null) =>
+    invoke<VaultSummary>("unlock_vault_with_fido2", {
+      vaultId,
+      slotIdHint: slotIdHint ?? null,
+    }),
+  removeVaultKeySlot: (vaultId: string, slotId: string) =>
+    invoke<void>("remove_vault_key_slot", { vaultId, slotId }),
+
+  // Phase 3: Direct Cloud OAuth Connector (Google Drive & OneDrive)
+  cloudGetAccountStatuses: () => invoke<CloudAccountStatus[]>("cloud_get_account_statuses"),
+  cloudConnectAccount: (provider: CloudProvider) =>
+    invoke<CloudAccountStatus>("cloud_connect_account", { provider }),
+  cloudDisconnectAccount: (provider: CloudProvider) =>
+    invoke<void>("cloud_disconnect_account", { provider }),
+  cloudListFolders: (provider: CloudProvider) =>
+    invoke<CloudFolderInfo[]>("cloud_list_folders", { provider }),
+  cloudCreateFolder: (provider: CloudProvider, folderName: string) =>
+    invoke<CloudFolderInfo>("cloud_create_folder", { provider, folderName }),
+  cloudLinkVault: (params: {
+    vaultId: string;
+    provider: CloudProvider;
+    folderId: string;
+    folderName: string;
+    autoSync: boolean;
+    syncIntervalSeconds?: number;
+    syncOnSave?: boolean;
+  }) => invoke<VaultSummary>("cloud_link_vault", params),
+  cloudUpdateSyncOptions: (params: {
+    vaultId: string;
+    syncIntervalSeconds: number;
+    syncOnSave: boolean;
+  }) => invoke<VaultSummary>("cloud_update_sync_options", params),
+  cloudUnlinkVault: (vaultId: string) =>
+    invoke<VaultSummary>("cloud_unlink_vault", { vaultId }),
+  cloudSyncVault: (vaultId: string) =>
+    invoke<CloudSyncReport>("cloud_sync_vault", { vaultId }),
+  cloudImportVault: (params: {
+    provider: CloudProvider;
+    folderId: string;
+    folderName: string;
+    localFolder?: string | null;
+    customName?: string | null;
+  }) =>
+    invoke<VaultSummary>("cloud_import_vault", {
+      provider: params.provider,
+      folderId: params.folderId,
+      folderName: params.folderName,
+      localFolder: params.localFolder ?? null,
+      customName: params.customName ?? null,
+    }),
+
+  onTrayEvent: async (
+    eventName: "tray:new-note" | "tray:locked-all" | "shortcut:need-unlock",
+    handler: () => void
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen(eventName, handler);
+  },
+
+  onNoteUpdated: async (handler: (ev: NoteUpdatedEvent) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<NoteUpdatedEvent>("note:updated", (e) => handler(e.payload));
+  },
+
+  onNoteDeleted: async (handler: (ev: NoteDeletedEvent) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<NoteDeletedEvent>("note:deleted", (e) => handler(e.payload));
+  },
+
+  onSettingsUpdated: async (handler: (settings: AppSettings) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<AppSettings>("settings:updated", (e) => handler(e.payload));
+  },
+
+  onStickyStateUpdated: async (
+    handler: (st: StickyWindowState) => void
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<StickyWindowState>("sticky:state-updated", (e) => handler(e.payload));
+  },
+
+  onStickyListChanged: async (handler: () => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen("sticky:list-changed", () => handler());
+  },
+
+  onVaultLocked: async (handler: (vaultId: string) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<string>("vault:locked", (e) => handler(e.payload));
+  },
+
+  onMainOpenNote: async (
+    handler: (ev: { vaultId: string; noteId: string }) => void
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<{ vaultId: string; noteId: string }>("main:open-note", (e) =>
+      handler(e.payload)
+    );
+  },
+
+  onVaultNotesReloaded: async (
+    handler: (ev: VaultNotesReloadedEvent) => void
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<VaultNotesReloadedEvent>("vault:notes-reloaded", (e) =>
+      handler(e.payload)
+    );
+  },
+};
+
+// Simple in-memory blob data URL cache keyed by `${vaultId}:${hash}`
+const blobCache = new Map<string, string>();
+
+export async function getBlobDataUrl(
+  vaultId: string,
+  hash: string,
+  mimeType: string
+): Promise<string> {
+  const key = `${vaultId}:${hash}`;
+  const cached = blobCache.get(key);
+  if (cached) return cached;
+  const b64 = await api.readBlob(vaultId, hash);
+  const url = `data:${mimeType};base64,${b64}`;
+  blobCache.set(key, url);
+  return url;
+}
+
+export function clearBlobCacheForVault(vaultId: string) {
+  for (const key of Array.from(blobCache.keys())) {
+    if (key.startsWith(`${vaultId}:`)) {
+      blobCache.delete(key);
+    }
+  }
+}
+
+export function clearAllBlobCache() {
+  blobCache.clear();
+}
+
+export function fileToBase64(file: File | Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf(",");
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

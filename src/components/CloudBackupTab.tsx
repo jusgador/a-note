@@ -1,0 +1,887 @@
+import React, { useEffect, useState } from "react";
+import {
+  Archive,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  CloudDownload,
+  CloudOff,
+  FolderPlus,
+  HardDriveDownload,
+  HardDriveUpload,
+  HelpCircle,
+  Link2,
+  RefreshCw,
+  Unlink,
+} from "lucide-react";
+import { api, formatBytes, pickOpenFileDialog, pickSaveFileDialog } from "../api";
+import type {
+  AppSettings,
+  CloudAccountStatus,
+  CloudFolderInfo,
+  CloudProvider,
+  SaveSettingsResponse,
+  VaultSummary,
+} from "../types";
+
+interface CloudBackupTabProps {
+  draft: AppSettings;
+  setDraft: React.Dispatch<React.SetStateAction<AppSettings>>;
+  activeVault: VaultSummary | null;
+  onSaveSettings: (next: AppSettings) => Promise<SaveSettingsResponse>;
+  onVaultsChanged: (preferredVaultId?: string) => void;
+  onOpenImportBackupModal: () => void;
+}
+
+const PROVIDER_LABELS: Record<CloudProvider, string> = {
+  googleDrive: "Google Drive",
+  oneDrive: "OneDrive",
+};
+
+export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
+  draft,
+  setDraft,
+  activeVault,
+  onSaveSettings,
+  onVaultsChanged,
+  onOpenImportBackupModal,
+}) => {
+  const [accounts, setAccounts] = useState<CloudAccountStatus[]>([]);
+  const [selectedProvider, setSelectedProvider] = useState<CloudProvider>("googleDrive");
+  const [folders, setFolders] = useState<CloudFolderInfo[]>([]);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [showGuide, setShowGuide] = useState(false);
+
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  // Configurable cloud sync interval (seconds or minutes) + sync on save
+  const currentIntervalSecs = activeVault?.cloudSync?.syncIntervalSeconds ?? 300;
+  const currentSyncOnSave = activeVault?.cloudSync?.syncOnSave ?? true;
+  const [intervalUnit, setIntervalUnit] = useState<"seconds" | "minutes">(
+    currentIntervalSecs > 0 && currentIntervalSecs % 60 === 0 ? "minutes" : "seconds"
+  );
+  const [intervalValue, setIntervalValue] = useState<number>(
+    currentIntervalSecs === 0
+      ? 0
+      : currentIntervalSecs % 60 === 0
+      ? currentIntervalSecs / 60
+      : currentIntervalSecs
+  );
+
+  useEffect(() => {
+    const secs = activeVault?.cloudSync?.syncIntervalSeconds ?? 300;
+    if (secs === 0) {
+      setIntervalValue(0);
+    } else if (secs % 60 === 0) {
+      setIntervalUnit("minutes");
+      setIntervalValue(secs / 60);
+    } else {
+      setIntervalUnit("seconds");
+      setIntervalValue(secs);
+    }
+  }, [activeVault?.id, activeVault?.cloudSync?.syncIntervalSeconds]);
+
+  const applySyncOptions = async (nextSeconds: number, nextSyncOnSave: boolean) => {
+    if (!activeVault) return;
+    setFeedback(null);
+    setBusyAction("sync-options");
+    try {
+      const clamped = nextSeconds === 0 ? 0 : Math.max(10, Math.min(86400, Math.round(nextSeconds)));
+      await api.cloudUpdateSyncOptions({
+        vaultId: activeVault.id,
+        syncIntervalSeconds: clamped,
+        syncOnSave: nextSyncOnSave,
+      });
+      onVaultsChanged(activeVault.id);
+      const label =
+        clamped === 0
+          ? "Manual (somente ao clicar ou ao salvar)"
+          : clamped % 60 === 0
+          ? `a cada ${clamped / 60} minuto(s)`
+          : `a cada ${clamped} segundo(s)`;
+      setFeedback({
+        kind: "ok",
+        text: `Frequência atualizada: ${label}${nextSyncOnSave ? " + sincronização ao salvar notas" : ""}.`,
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const refreshAccounts = async () => {
+    try {
+      const list = await api.cloudGetAccountStatuses();
+      setAccounts(list);
+    } catch {
+      // ignore in non-tauri preview
+    }
+  };
+
+  useEffect(() => {
+    void refreshAccounts();
+  }, []);
+
+  const currentAccount = accounts.find((a) => a.provider === selectedProvider);
+
+  useEffect(() => {
+    if (currentAccount?.connected) {
+      setFolders([]);
+      api
+        .cloudListFolders(selectedProvider)
+        .then(setFolders)
+        .catch(() => setFolders([]));
+    } else {
+      setFolders([]);
+    }
+  }, [selectedProvider, currentAccount?.connected]);
+
+  // ---- Backup (.sbackup) ----
+  const handleExportBackup = async () => {
+    if (!activeVault) return;
+    setFeedback(null);
+    const slug = activeVault.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "cofre";
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const dest = await pickSaveFileDialog(
+      `Exportar backup único de "${activeVault.name}"`,
+      `${slug}_${dateStamp}.sbackup`,
+      [{ name: "Backup Anote e Note (.sbackup)", extensions: ["sbackup"] }]
+    );
+    if (!dest) return;
+    setBusyAction("export-backup");
+    try {
+      const rep = await api.exportVaultBackup(activeVault.id, dest);
+      setFeedback({
+        kind: "ok",
+        text: `Backup exportado com sucesso (${formatBytes(rep.totalBytes)}, ${rep.blobCount} anexo(s) cifrado(s)) em: ${rep.backupPath}`,
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  // ---- Folder Watcher Auto-Merge Check ----
+  const handleCheckFolderMergeNow = async () => {
+    if (!activeVault) return;
+    setFeedback(null);
+    setBusyAction("folder-merge");
+    try {
+      const rep = await api.syncVaultFolderNow(activeVault.id);
+      if (rep) {
+        setFeedback({
+          kind: "ok",
+          text: `Merge concluído na pasta local: +${rep.notesAdded} nova(s), ${rep.notesUpdated} atualizada(s), ${rep.conflictsCreated} conflito(s) preservado(s).`,
+        });
+        onVaultsChanged(activeVault.id);
+      } else {
+        setFeedback({
+          kind: "ok",
+          text: "Nenhuma alteração externa pendente detectada na pasta deste cofre.",
+        });
+      }
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  // ---- OAuth Client IDs Save & Connect ----
+  const handleSaveOAuthIds = async () => {
+    setFeedback(null);
+    setBusyAction("save-oauth");
+    try {
+      await onSaveSettings(draft);
+      await refreshAccounts();
+      setFeedback({ kind: "ok", text: "Códigos Client ID salvos com sucesso." });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConnect = async (provider: CloudProvider) => {
+    setFeedback(null);
+    setBusyAction(`connect-${provider}`);
+    try {
+      // Persist any typed Client IDs first so backend reads the latest values
+      await onSaveSettings(draft);
+      const status = await api.cloudConnectAccount(provider);
+      await refreshAccounts();
+      setSelectedProvider(provider);
+      setFeedback({
+        kind: "ok",
+        text: `${PROVIDER_LABELS[provider]} conectado como ${status.accountEmail ?? status.accountName ?? "sua conta"}!`,
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDisconnect = async (provider: CloudProvider) => {
+    setFeedback(null);
+    setBusyAction(`disconnect-${provider}`);
+    try {
+      await api.cloudDisconnectAccount(provider);
+      await refreshAccounts();
+      setFolders([]);
+      setFeedback({ kind: "ok", text: `${PROVIDER_LABELS[provider]} desconectado.` });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRefreshFolders = async () => {
+    setFeedback(null);
+    setBusyAction("list-folders");
+    try {
+      const list = await api.cloudListFolders(selectedProvider);
+      setFolders(list);
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCreateCloudFolder = async () => {
+    const name = newFolderName.trim() || activeVault?.name || "Meu Cofre";
+    setFeedback(null);
+    setBusyAction("create-folder");
+    try {
+      const created = await api.cloudCreateFolder(selectedProvider, name);
+      setNewFolderName("");
+      const list = await api.cloudListFolders(selectedProvider);
+      setFolders(list);
+      setFeedback({
+        kind: "ok",
+        text: `Pasta "Anote e Note/${created.name}" criada no ${PROVIDER_LABELS[selectedProvider]}.`,
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleLinkActiveVault = async (folder: CloudFolderInfo) => {
+    if (!activeVault) return;
+    setFeedback(null);
+    setBusyAction(`link-${folder.id}`);
+    try {
+      await api.cloudLinkVault({
+        vaultId: activeVault.id,
+        provider: selectedProvider,
+        folderId: folder.id,
+        folderName: folder.name,
+        autoSync: true,
+      });
+      onVaultsChanged(activeVault.id);
+      setFeedback({
+        kind: "ok",
+        text: `Cofre "${activeVault.name}" vinculado à pasta "${folder.name}" (${PROVIDER_LABELS[selectedProvider]}). Clique em "Sincronizar Agora" para fazer a primeira sincronização.`,
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleUnlinkActiveVault = async () => {
+    if (!activeVault) return;
+    setFeedback(null);
+    setBusyAction("unlink");
+    try {
+      await api.cloudUnlinkVault(activeVault.id);
+      onVaultsChanged(activeVault.id);
+      setFeedback({ kind: "ok", text: "Vínculo com a nuvem removido deste cofre." });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSyncActiveVaultNow = async () => {
+    if (!activeVault) return;
+    setFeedback(null);
+    setBusyAction("sync-now");
+    try {
+      const rep = await api.cloudSyncVault(activeVault.id);
+      onVaultsChanged(activeVault.id);
+      setFeedback({ kind: "ok", text: rep.message });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleImportFromCloud = async (folder: CloudFolderInfo) => {
+    setFeedback(null);
+    setBusyAction(`import-${folder.id}`);
+    try {
+      const summary = await api.cloudImportVault({
+        provider: selectedProvider,
+        folderId: folder.id,
+        folderName: folder.name,
+      });
+      onVaultsChanged(summary.id);
+      setFeedback({
+        kind: "ok",
+        text: `Cofre "${summary.name}" importado do ${PROVIDER_LABELS[selectedProvider]} e vinculado automaticamente!`,
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleQuickRestoreFromFile = async () => {
+    // Allow launching dedicated restore modal with preview
+    const picked = await pickOpenFileDialog("Selecionar backup (.sbackup)", [
+      { name: "Backup Anote e Note", extensions: ["sbackup"] },
+    ]);
+    if (!picked) return;
+    setBusyAction("import-backup");
+    setFeedback(null);
+    try {
+      const rep = await api.importVaultBackup({ backupPath: picked });
+      onVaultsChanged(rep.summary.id);
+      setFeedback({
+        kind: "ok",
+        text: `Backup restaurado! Cofre "${rep.summary.name}" (${rep.blobCount} anexo(s)) adicionado em ${rep.restoredPath}.`,
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {feedback && (
+        <div
+          className={`p-3 rounded-lg text-xs border ${
+            feedback.kind === "ok"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {/* 1. Single-file Backup (.sbackup) */}
+      <section className="space-y-2.5">
+        <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
+          <Archive className="w-4 h-4 text-amber-700" />
+          Backup Único Criptografado (.sbackup)
+        </h3>
+        <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-3">
+          <p className="text-xs text-[#57534e]">
+            Empacota <code>vault.snote</code> + todos os anexos <code>blobs/*.sblob</code> em um
+            único arquivo portátil com verificação SHA-256, mantendo 100% da criptografia{" "}
+            <em>Zero-Knowledge</em>.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!activeVault || busyAction !== null}
+              onClick={() => void handleExportBackup()}
+              className="px-3 py-1.5 rounded-lg bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45"
+            >
+              <HardDriveUpload className="w-3.5 h-3.5" />
+              {busyAction === "export-backup"
+                ? "Exportando..."
+                : `Exportar "${activeVault?.name ?? "Cofre"}" (.sbackup)`}
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={onOpenImportBackupModal}
+              className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-[#292524] border border-[#d6cfc2] text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <HardDriveDownload className="w-3.5 h-3.5" />
+              Restaurar Backup (.sbackup)
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleQuickRestoreFromFile()}
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#57534e] hover:bg-black/5"
+            >
+              Restauração rápida
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Synced Folders Auto-Merge */}
+      <section className="space-y-2.5 pt-1 border-t border-[#e5dfd3]">
+        <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
+          <RefreshCw className="w-4 h-4 text-amber-700" />
+          Merge Automático em Pastas Sincronizadas
+        </h3>
+        <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5 max-w-md">
+            <div className="text-xs font-semibold flex items-center gap-1.5 text-emerald-800">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Monitoramento ativo em segundo plano
+            </div>
+            <p className="text-[11px] text-[#57534e]">
+              Se o Google Drive Desktop, OneDrive ou outro PC alterar <code>vault.snote</code> (ou
+              criar cópias de conflito), o app mescla automaticamente nota por nota sem sobrescrever
+              suas edições.
+            </p>
+          </div>
+          {activeVault && activeVault.unlocked && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleCheckFolderMergeNow()}
+              className="px-3 py-1.5 rounded-lg border border-[#d6cfc2] hover:bg-amber-50 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${busyAction === "folder-merge" ? "animate-spin" : ""}`}
+              />
+              Verificar Agora
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* 3. Direct OAuth Cloud Connector (Google Drive & OneDrive) */}
+      <section className="space-y-3 pt-1 border-t border-[#e5dfd3]">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
+            <Cloud className="w-4 h-4 text-amber-700" />
+            Conexão Direta na Nuvem (Google Drive & OneDrive)
+          </h3>
+          <button
+            type="button"
+            onClick={() => setShowGuide((v) => !v)}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            Configurar Client ID
+            {showGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+        </div>
+
+        {/* Step-by-step Client ID setup accordion */}
+        {showGuide && (
+          <div className="p-3.5 rounded-lg bg-amber-50/70 border border-amber-300/70 space-y-3 text-xs">
+            <p className="text-[#422006] leading-relaxed">
+              Para conectar direto à sua nuvem sem depender de servidores de terceiros, cole abaixo
+              o <strong>Client ID</strong> gratuito da sua conta Google ou Microsoft:
+            </p>
+
+            <div className="grid grid-cols-1 gap-2.5">
+              <div className="p-2.5 rounded-md bg-white border border-amber-200 space-y-2">
+                <div className="font-bold text-[#422006]">Google Drive (Google Cloud Console)</div>
+                <ol className="list-decimal list-inside text-[11px] text-[#57534e] space-y-0.5">
+                  <li>
+                    Acesse <code>console.cloud.google.com</code> → crie um projeto → ative a{" "}
+                    <strong>Google Drive API</strong>.
+                  </li>
+                  <li>
+                    Em <strong>Credenciais</strong> → Criar credencial →{" "}
+                    <strong>ID do cliente OAuth</strong> → tipo{" "}
+                    <strong>App para computador (Desktop)</strong>.
+                  </li>
+                  <li>Copie o Client ID (e o Client Secret gerado) e cole abaixo:</li>
+                </ol>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={draft.oauth.googleClientId}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        oauth: { ...draft.oauth, googleClientId: e.target.value },
+                      })
+                    }
+                    placeholder="Google Client ID (...apps.googleusercontent.com)"
+                    className="px-2.5 py-1.5 rounded border border-[#d6cfc2] font-mono text-[11px]"
+                  />
+                  <input
+                    type="password"
+                    value={draft.oauth.googleClientSecret}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        oauth: { ...draft.oauth, googleClientSecret: e.target.value },
+                      })
+                    }
+                    placeholder="Google Client Secret (se fornecido)"
+                    className="px-2.5 py-1.5 rounded border border-[#d6cfc2] font-mono text-[11px]"
+                  />
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-md bg-white border border-amber-200 space-y-2">
+                <div className="font-bold text-[#422006]">OneDrive (Microsoft Entra / Azure)</div>
+                <ol className="list-decimal list-inside text-[11px] text-[#57534e] space-y-0.5">
+                  <li>
+                    Acesse <code>portal.azure.com</code> → <strong>Registros de Aplicativo</strong>{" "}
+                    → Novo registro (contas pessoais + corporativas).
+                  </li>
+                  <li>
+                    Em URI de redirecionamento, escolha{" "}
+                    <strong>Cliente público/nativo (desktop)</strong> e informe{" "}
+                    <code>http://localhost</code> ou <code>http://127.0.0.1</code>.
+                  </li>
+                  <li>Copie o <strong>Application (client) ID</strong> e cole abaixo:</li>
+                </ol>
+                <input
+                  type="text"
+                  value={draft.oauth.onedriveClientId}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      oauth: { ...draft.oauth, onedriveClientId: e.target.value },
+                    })
+                  }
+                  placeholder="OneDrive Application (Client) ID (UUID)"
+                  className="w-full px-2.5 py-1.5 rounded border border-[#d6cfc2] font-mono text-[11px]"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void handleSaveOAuthIds()}
+                className="px-3 py-1.5 rounded-md bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] text-xs font-bold"
+              >
+                {busyAction === "save-oauth" ? "Salvando..." : "Salvar Client IDs"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Provider connection cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {(["googleDrive", "oneDrive"] as CloudProvider[]).map((prov) => {
+            const acc = accounts.find((a) => a.provider === prov);
+            const connected = Boolean(acc?.connected);
+            const isSelected = selectedProvider === prov;
+            return (
+              <div
+                key={prov}
+                onClick={() => setSelectedProvider(prov)}
+                className={`p-3 rounded-lg border cursor-pointer transition space-y-2 ${
+                  isSelected
+                    ? "bg-amber-50/70 border-amber-500"
+                    : "bg-white border-[#d6cfc2] hover:bg-stone-50"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-xs flex items-center gap-1.5">
+                    <Cloud className="w-4 h-4 text-amber-700" />
+                    {PROVIDER_LABELS[prov]}
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      connected
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-stone-100 text-stone-600"
+                    }`}
+                  >
+                    {connected ? "Conectado" : "Desconectado"}
+                  </span>
+                </div>
+
+                <div className="text-[11px] text-[#57534e] truncate">
+                  {connected
+                    ? acc?.accountEmail || acc?.accountName || "Conta autenticada (DPAPI)"
+                    : acc?.hasClientId
+                    ? "Client ID pronto — clique para conectar no navegador"
+                    : "Configure o Client ID acima para conectar"}
+                </div>
+
+                <div className="flex gap-1.5">
+                  {!connected ? (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!acc?.hasClientId && !(prov === "googleDrive" ? draft.oauth.googleClientId.trim() : draft.oauth.onedriveClientId.trim())) {
+                          setShowGuide(true);
+                          setFeedback({
+                            kind: "err",
+                            text: `Cole o Client ID do ${PROVIDER_LABELS[prov]} no painel "Configurar Client ID" acima antes de conectar.`,
+                          });
+                          return;
+                        }
+                        void handleConnect(prov);
+                      }}
+                      className="flex-1 py-1.5 px-2.5 rounded-md bg-[#422006] hover:bg-[#291403] text-[#fef08a] text-[11px] font-bold disabled:opacity-45"
+                    >
+                      {busyAction === `connect-${prov}`
+                        ? "Aguardando login..."
+                        : `Conectar ${PROVIDER_LABELS[prov]}`}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDisconnect(prov);
+                      }}
+                      className="py-1 px-2.5 rounded-md border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <CloudOff className="w-3 h-3" />
+                      Desconectar
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Active vault cloud link status */}
+        {activeVault?.cloudSync && (
+          <div className="p-3.5 rounded-lg bg-emerald-50/70 border border-emerald-300 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                <Link2 className="w-4 h-4 text-emerald-700" />
+                Cofre "{activeVault.name}" vinculado ao{" "}
+                {PROVIDER_LABELS[activeVault.cloudSync.provider]} →{" "}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-emerald-200">
+                  Anote e Note/{activeVault.cloudSync.remoteFolderName}
+                </code>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={busyAction !== null || !activeVault.unlocked}
+                  onClick={() => void handleSyncActiveVaultNow()}
+                  className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-45"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${busyAction === "sync-now" ? "animate-spin" : ""}`}
+                  />
+                  Sincronizar Agora
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleUnlinkActiveVault()}
+                  className="px-2.5 py-1 rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Unlink className="w-3 h-3" />
+                  Desvincular
+                </button>
+              </div>
+            </div>
+            {activeVault.cloudSync.lastSyncStatus && (
+              <div className="text-[11px] text-emerald-900/85">
+                {activeVault.cloudSync.lastSyncStatus}
+                {activeVault.cloudSync.lastSyncedAt &&
+                  ` · ${new Date(activeVault.cloudSync.lastSyncedAt).toLocaleString("pt-BR")}`}
+              </div>
+            )}
+
+            {/* Configurable Sync Interval (seconds / minutes) & Sync on Save */}
+            <div className="pt-2 border-t border-emerald-200/80 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-emerald-950">
+                  Tempo de sincronização automática:
+                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <input
+                    type="number"
+                    min={0}
+                    max={intervalUnit === "minutes" ? 1440 : 86400}
+                    value={intervalValue}
+                    onChange={(e) => setIntervalValue(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-16 px-2 py-1 rounded border border-emerald-300 bg-white text-xs font-mono text-center"
+                    title="0 para somente manual; mínimo de 10 segundos quando ativo"
+                  />
+                  <select
+                    value={intervalUnit}
+                    onChange={(e) => setIntervalUnit(e.target.value as "seconds" | "minutes")}
+                    className="px-2 py-1 rounded border border-emerald-300 bg-white text-xs"
+                  >
+                    <option value="seconds">Segundos</option>
+                    <option value="minutes">Minutos</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => {
+                      const secs =
+                        intervalValue <= 0
+                          ? 0
+                          : intervalUnit === "minutes"
+                          ? intervalValue * 60
+                          : intervalValue;
+                      void applySyncOptions(secs, currentSyncOnSave);
+                    }}
+                    className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold disabled:opacity-45"
+                  >
+                    Aplicar
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick presets */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-emerald-900/75 mr-0.5">Atalhos:</span>
+                {[
+                  { label: "30s", secs: 30 },
+                  { label: "1 min", secs: 60 },
+                  { label: "5 min", secs: 300 },
+                  { label: "15 min", secs: 900 },
+                  { label: "Manual", secs: 0 },
+                ].map((preset) => {
+                  const active = currentIntervalSecs === preset.secs;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => void applySyncOptions(preset.secs, currentSyncOnSave)}
+                      className={`px-2 py-0.5 rounded-full border transition font-semibold ${
+                        active
+                          ? "bg-emerald-700 text-white border-emerald-700"
+                          : "bg-white hover:bg-emerald-100 text-emerald-900 border-emerald-300"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                <span className="text-[10px] text-emerald-900/65 ml-1">(mín. 10s)</span>
+              </div>
+
+              <label className="flex items-center gap-2 text-[11px] text-emerald-950 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={currentSyncOnSave}
+                  disabled={busyAction !== null}
+                  onChange={(e) => void applySyncOptions(currentIntervalSecs, e.target.checked)}
+                  className="accent-emerald-700"
+                />
+                <span>Sincronizar automaticamente após salvar ou apagar notas (~3s)</span>
+              </label>
+            </div>
+          </div>
+        )}
+
+        {/* Cloud folders picker / creator when selected provider is connected */}
+        {currentAccount?.connected && (
+          <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-[#292524]">
+                Pastas em <code>Anote e Note/</code> ({PROVIDER_LABELS[selectedProvider]})
+              </div>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void handleRefreshFolders()}
+                className="text-[11px] font-semibold text-[#57534e] hover:text-[#292524] inline-flex items-center gap-1"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${busyAction === "list-folders" ? "animate-spin" : ""}`}
+                />
+                Atualizar
+              </button>
+            </div>
+
+            {/* Create new folder */}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder={`Nome da nova pasta (ex: ${activeVault?.name ?? "Pessoal"})`}
+                className="flex-1 px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-xs"
+              />
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void handleCreateCloudFolder()}
+                className="px-3 py-1.5 rounded-md bg-amber-200 hover:bg-amber-300 text-[#422006] text-xs font-bold inline-flex items-center gap-1 shrink-0"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                Criar Pasta
+              </button>
+            </div>
+
+            {/* Existing cloud folders */}
+            {folders.length === 0 ? (
+              <p className="text-[11px] text-[#78716c]">
+                Nenhuma pasta de cofre encontrada ainda na nuvem. Crie uma acima para vincular seu
+                cofre!
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                {folders.map((folder) => (
+                  <div
+                    key={folder.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-md bg-[#faf7f2] border border-[#e5dfd3] text-xs"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-semibold truncate">{folder.name}</span>
+                      {folder.hasVaultFile && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
+                          vault.snote encontrado
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {activeVault && (
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleLinkActiveVault(folder)}
+                          className="px-2.5 py-1 rounded bg-amber-200 hover:bg-amber-300 text-[#422006] text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <Link2 className="w-3 h-3" />
+                          Vincular "{activeVault.name}"
+                        </button>
+                      )}
+                      {folder.hasVaultFile && (
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleImportFromCloud(folder)}
+                          className="px-2.5 py-1 rounded bg-sky-100 hover:bg-sky-200 text-sky-900 text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <CloudDownload className="w-3 h-3" />
+                          Importar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

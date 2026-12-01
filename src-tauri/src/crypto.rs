@@ -1,0 +1,378 @@
+use argon2::{Algorithm, Argon2, Params, Version};
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use chacha20poly1305::{
+    aead::{Aead, KeyInit},
+    XChaCha20Poly1305, XNonce,
+};
+use chrono::Utc;
+use rand::{rngs::OsRng, RngCore};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+use crate::models::{KeySlot, KeySlotKind};
+
+pub const BLOB_MAGIC: &[u8; 8] = b"ANOBLOB1";
+const NONCE_LEN: usize = 24;
+const KEY_LEN: usize = 32;
+const SALT_LEN: usize = 16;
+
+#[derive(Debug, Error)]
+pub enum CryptoError {
+    #[error("Erro na derivação de chave Argon2id: {0}")]
+    Kdf(String),
+    #[error("Senha ou chave incorreta, ou arquivo corrompido.")]
+    DecryptionFailed,
+    #[error("Erro ao cifrar dados.")]
+    EncryptionFailed,
+    #[error("Formato binário inválido: {0}")]
+    InvalidFormat(String),
+}
+
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+pub struct Dek([u8; KEY_LEN]);
+
+impl Dek {
+    pub fn generate() -> Self {
+        let mut key = [0u8; KEY_LEN];
+        OsRng.fill_bytes(&mut key);
+        Self(key)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
+        if bytes.len() != KEY_LEN {
+            return Err(CryptoError::InvalidFormat("DEK com tamanho inválido".into()));
+        }
+        let mut key = [0u8; KEY_LEN];
+        key.copy_from_slice(bytes);
+        Ok(Self(key))
+    }
+
+    pub fn as_bytes(&self) -> &[u8; KEY_LEN] {
+        &self.0
+    }
+}
+
+fn derive_kek(secret: &[u8], salt: &[u8]) -> Result<[u8; KEY_LEN], CryptoError> {
+    // 32 MiB, 3 iterations, 1 lane: strong Argon2id while keeping unlock snappy on Windows & Android
+    let params = Params::new(32 * 1024, 3, 1, Some(KEY_LEN))
+        .map_err(|e| CryptoError::Kdf(e.to_string()))?;
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut out = [0u8; KEY_LEN];
+    argon2
+        .hash_password_into(secret, salt, &mut out)
+        .map_err(|e| CryptoError::Kdf(e.to_string()))?;
+    Ok(out)
+}
+
+pub fn generate_recovery_key() -> String {
+    // 160 bits of entropy formatted as ANOTE-XXXX-XXXX-XXXX-XXXX-XXXX
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut raw = [0u8; 24];
+    OsRng.fill_bytes(&mut raw);
+    let chars: Vec<char> = raw
+        .iter()
+        .map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char)
+        .collect();
+    let groups: Vec<String> = chars
+        .chunks(4)
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect();
+    format!("ANOTE-{}", groups.join("-"))
+}
+
+pub fn normalize_recovery_key(input: &str) -> String {
+    input
+        .trim()
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect()
+}
+
+pub fn create_key_slot(
+    dek: &Dek,
+    secret: &str,
+    kind: KeySlotKind,
+    label: String,
+) -> Result<KeySlot, CryptoError> {
+    create_key_slot_bytes(dek, secret.as_bytes(), kind, label)
+}
+
+pub fn create_key_slot_bytes(
+    dek: &Dek,
+    secret_bytes: &[u8],
+    kind: KeySlotKind,
+    label: String,
+) -> Result<KeySlot, CryptoError> {
+    let mut salt = [0u8; SALT_LEN];
+    OsRng.fill_bytes(&mut salt);
+
+    let mut kek = derive_kek(secret_bytes, &salt)?;
+    let cipher = XChaCha20Poly1305::new((&kek).into());
+    kek.zeroize();
+
+    let mut nonce_bytes = [0u8; NONCE_LEN];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let nonce = XNonce::from_slice(&nonce_bytes);
+
+    let wrapped = cipher
+        .encrypt(nonce, dek.as_bytes().as_slice())
+        .map_err(|_| CryptoError::EncryptionFailed)?;
+
+    Ok(KeySlot {
+        id: Uuid::new_v4().to_string(),
+        kind,
+        label,
+        salt_b64: B64.encode(salt),
+        nonce_b64: B64.encode(nonce_bytes),
+        wrapped_dek_b64: B64.encode(wrapped),
+        created_at: Utc::now().to_rfc3339(),
+        requires_password: false,
+        credential_id_b64: None,
+        hmac_salt_b64: None,
+        device_name: None,
+    })
+}
+
+pub fn try_unwrap_key_slot(slot: &KeySlot, secret: &str) -> Result<Dek, CryptoError> {
+    try_unwrap_key_slot_bytes(slot, secret.as_bytes())
+}
+
+pub fn try_unwrap_key_slot_bytes(slot: &KeySlot, secret_bytes: &[u8]) -> Result<Dek, CryptoError> {
+    let salt = B64
+        .decode(&slot.salt_b64)
+        .map_err(|e| CryptoError::InvalidFormat(e.to_string()))?;
+    let nonce_bytes = B64
+        .decode(&slot.nonce_b64)
+        .map_err(|e| CryptoError::InvalidFormat(e.to_string()))?;
+    let wrapped = B64
+        .decode(&slot.wrapped_dek_b64)
+        .map_err(|e| CryptoError::InvalidFormat(e.to_string()))?;
+
+    if nonce_bytes.len() != NONCE_LEN {
+        return Err(CryptoError::InvalidFormat("Nonce inválido no KeySlot".into()));
+    }
+
+    let mut kek = derive_kek(secret_bytes, &salt)?;
+    let cipher = XChaCha20Poly1305::new((&kek).into());
+    kek.zeroize();
+
+    let nonce = XNonce::from_slice(&nonce_bytes);
+    let mut dek_bytes = cipher
+        .decrypt(nonce, wrapped.as_slice())
+        .map_err(|_| CryptoError::DecryptionFailed)?;
+
+    let dek = Dek::from_bytes(&dek_bytes);
+    dek_bytes.zeroize();
+    dek
+}
+
+/// Derives a domain-separated 32-byte secret from a keyfile (alone or combined with master password).
+pub fn derive_keyfile_secret(keyfile_bytes: &[u8], password: Option<&str>) -> [u8; KEY_LEN] {
+    let mut file_hasher = Sha256::new();
+    file_hasher.update(keyfile_bytes);
+    let file_digest = file_hasher.finalize();
+
+    let mut hasher = Sha256::new();
+    match password {
+        Some(pwd) => {
+            hasher.update(b"ANOTE_KEYFILE_PLUS_PASSWORD_V1\0");
+            hasher.update(file_digest);
+            hasher.update(b"\0");
+            hasher.update(pwd.as_bytes());
+        }
+        None => {
+            hasher.update(b"ANOTE_KEYFILE_ONLY_V1\0");
+            hasher.update(file_digest);
+        }
+    }
+    let out = hasher.finalize();
+    let mut key = [0u8; KEY_LEN];
+    key.copy_from_slice(&out);
+    key
+}
+
+/// Generates a fresh 256-bit `.skey` file payload for Keyfile authentication.
+pub fn generate_keyfile_content() -> Vec<u8> {
+    let mut raw = [0u8; 32];
+    OsRng.fill_bytes(&mut raw);
+    let json = serde_json::json!({
+        "magic": "ANOTE_KEYFILE_V1",
+        "version": 1,
+        "createdAt": Utc::now().to_rfc3339(),
+        "keyB64": B64.encode(raw),
+    });
+    raw.zeroize();
+    serde_json::to_vec_pretty(&json).unwrap_or_default()
+}
+
+pub fn generate_random_32() -> [u8; 32] {
+    let mut buf = [0u8; 32];
+    OsRng.fill_bytes(&mut buf);
+    buf
+}
+
+pub fn encrypt_payload_bytes(dek: &Dek, plaintext: &[u8]) -> Result<(String, String), CryptoError> {
+    let cipher = XChaCha20Poly1305::new(dek.as_bytes().into());
+    let mut nonce_bytes = [0u8; NONCE_LEN];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let nonce = XNonce::from_slice(&nonce_bytes);
+
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext)
+        .map_err(|_| CryptoError::EncryptionFailed)?;
+
+    Ok((B64.encode(nonce_bytes), B64.encode(ciphertext)))
+}
+
+pub fn decrypt_payload_bytes(
+    dek: &Dek,
+    nonce_b64: &str,
+    ciphertext_b64: &str,
+) -> Result<Vec<u8>, CryptoError> {
+    let nonce_bytes = B64
+        .decode(nonce_b64)
+        .map_err(|e| CryptoError::InvalidFormat(e.to_string()))?;
+    let ciphertext = B64
+        .decode(ciphertext_b64)
+        .map_err(|e| CryptoError::InvalidFormat(e.to_string()))?;
+
+    if nonce_bytes.len() != NONCE_LEN {
+        return Err(CryptoError::InvalidFormat("Nonce com tamanho inválido".into()));
+    }
+
+    let cipher = XChaCha20Poly1305::new(dek.as_bytes().into());
+    let nonce = XNonce::from_slice(&nonce_bytes);
+
+    cipher
+        .decrypt(nonce, ciphertext.as_slice())
+        .map_err(|_| CryptoError::DecryptionFailed)
+}
+
+pub fn encrypt_blob(dek: &Dek, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    let cipher = XChaCha20Poly1305::new(dek.as_bytes().into());
+    let mut nonce_bytes = [0u8; NONCE_LEN];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let nonce = XNonce::from_slice(&nonce_bytes);
+
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext)
+        .map_err(|_| CryptoError::EncryptionFailed)?;
+
+    let mut out = Vec::with_capacity(BLOB_MAGIC.len() + NONCE_LEN + ciphertext.len());
+    out.extend_from_slice(BLOB_MAGIC);
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ciphertext);
+    Ok(out)
+}
+
+pub fn decrypt_blob(dek: &Dek, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    let header_len = BLOB_MAGIC.len() + NONCE_LEN;
+    if data.len() < header_len || &data[..BLOB_MAGIC.len()] != BLOB_MAGIC {
+        return Err(CryptoError::InvalidFormat(
+            "Cabeçalho de anexo criptografado inválido".into(),
+        ));
+    }
+    let nonce = XNonce::from_slice(&data[BLOB_MAGIC.len()..header_len]);
+    let ciphertext = &data[header_len..];
+
+    let cipher = XChaCha20Poly1305::new(dek.as_bytes().into());
+    cipher
+        .decrypt(nonce, ciphertext)
+        .map_err(|_| CryptoError::DecryptionFailed)
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hex::encode(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_password_and_recovery_key() {
+        let dek = Dek::generate();
+        let pass_slot = create_key_slot(
+            &dek,
+            "MinhaSenhaForte123!",
+            KeySlotKind::Password,
+            "Senha Mestra".into(),
+        )
+        .unwrap();
+        let rec_key = generate_recovery_key();
+        let rec_slot = create_key_slot(
+            &dek,
+            &rec_key,
+            KeySlotKind::RecoveryKey,
+            "Chave de Recuperação".into(),
+        )
+        .unwrap();
+
+        let dek_from_pass = try_unwrap_key_slot(&pass_slot, "MinhaSenhaForte123!").unwrap();
+        assert_eq!(dek.as_bytes(), dek_from_pass.as_bytes());
+
+        let dek_from_rec = try_unwrap_key_slot(&rec_slot, &rec_key).unwrap();
+        assert_eq!(dek.as_bytes(), dek_from_rec.as_bytes());
+
+        assert!(try_unwrap_key_slot(&pass_slot, "SenhaErrada").is_err());
+    }
+
+    #[test]
+    fn roundtrip_payload_and_blob_tamper_detection() {
+        let dek = Dek::generate();
+        let secret_msg = b"Nota confidencial do Anote e Note";
+        let (nonce, ct) = encrypt_payload_bytes(&dek, secret_msg).unwrap();
+        let plain = decrypt_payload_bytes(&dek, &nonce, &ct).unwrap();
+        assert_eq!(plain, secret_msg);
+
+        let mut blob = encrypt_blob(&dek, b"PNG_IMAGE_BYTES").unwrap();
+        assert_eq!(decrypt_blob(&dek, &blob).unwrap(), b"PNG_IMAGE_BYTES");
+
+        // Tamper last byte
+        let last = blob.len() - 1;
+        blob[last] ^= 0xFF;
+        assert!(decrypt_blob(&dek, &blob).is_err());
+    }
+
+    #[test]
+    fn roundtrip_keyfile_standalone_and_with_password() {
+        let dek = Dek::generate();
+        let keyfile = generate_keyfile_content();
+
+        // Standalone keyfile slot
+        let solo_secret = derive_keyfile_secret(&keyfile, None);
+        let solo_slot = create_key_slot_bytes(
+            &dek,
+            &solo_secret,
+            KeySlotKind::Keyfile,
+            "Pendrive Chave".into(),
+        )
+        .unwrap();
+        let unwrapped_solo = try_unwrap_key_slot_bytes(&solo_slot, &solo_secret).unwrap();
+        assert_eq!(dek.as_bytes(), unwrapped_solo.as_bytes());
+
+        // 2FA Keyfile + Password slot
+        let combo_secret = derive_keyfile_secret(&keyfile, Some("SenhaSecreta!99"));
+        let mut combo_slot = create_key_slot_bytes(
+            &dek,
+            &combo_secret,
+            KeySlotKind::Keyfile,
+            "Chave + Senha".into(),
+        )
+        .unwrap();
+        combo_slot.requires_password = true;
+
+        let unwrapped_combo = try_unwrap_key_slot_bytes(&combo_slot, &combo_secret).unwrap();
+        assert_eq!(dek.as_bytes(), unwrapped_combo.as_bytes());
+
+        // Wrong password or standalone secret must fail on 2FA slot
+        assert!(try_unwrap_key_slot_bytes(&combo_slot, &solo_secret).is_err());
+        let wrong_combo = derive_keyfile_secret(&keyfile, Some("SenhaErrada"));
+        assert!(try_unwrap_key_slot_bytes(&combo_slot, &wrong_combo).is_err());
+    }
+}

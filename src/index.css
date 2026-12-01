@@ -1,0 +1,194 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --app-font-family: "Segoe UI", Inter, system-ui, sans-serif;
+  --app-font-size: 14px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--app-font-family);
+  }
+}
+
+html.sticky-window,
+html.sticky-window body,
+html.sticky-window #root {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+.note-typography {
+  font-family: var(--app-font-family);
+  font-size: var(--app-font-size);
+}
+
+.writing-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+}
+
+.tiptap-sticky .ProseMirror {
+  min-height: 110px !important;
+}
+
+/* Tactile Post-it Clássico paper corner fold */
+.postit-fold {
+  position: relative;
+}
+.postit-fold::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  background: linear-gradient(135deg, rgba(0, 0, 0, 0.11) 50%, rgba(255, 255, 255, 0.45) 50%);
+  pointer-events: none;
+  border-top-left-radius: 3px;
+}
+
+/* Subtle warm cork/paper desk background for Classic theme */
+.desk-classic {
+  background-color: #f3eee4;
+  background-image: radial-gradient(rgba(120, 113, 108, 0.12) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.desk-minimal {
+  background-color: #f8fafc;
+}
+
+.desk-modern {
+  background: radial-gradient(circle at 12% 14%, #1e293b 0%, #0b1120 60%, #17153b 100%);
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.28);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 108, 0.48);
+}
+
+/* TipTap Rich Editor & Checklist Styles */
+.tiptap-editor .ProseMirror {
+  outline: none;
+  min-height: 200px;
+  line-height: 1.55;
+  user-select: text;
+}
+
+.tiptap-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  opacity: 0.45;
+  pointer-events: none;
+  height: 0;
+}
+
+.tiptap-editor .ProseMirror h1,
+.note-preview h1 {
+  font-size: 1.3em;
+  font-weight: 700;
+  margin: 0.35em 0 0.2em;
+}
+.tiptap-editor .ProseMirror h2,
+.note-preview h2 {
+  font-size: 1.12em;
+  font-weight: 700;
+  margin: 0.3em 0 0.15em;
+}
+.tiptap-editor .ProseMirror ul:not([data-type="taskList"]),
+.note-preview ul:not([data-type="taskList"]) {
+  list-style-type: disc;
+  padding-left: 1.35rem;
+  margin: 0.25rem 0;
+}
+.tiptap-editor .ProseMirror ol,
+.note-preview ol {
+  list-style-type: decimal;
+  padding-left: 1.35rem;
+  margin: 0.25rem 0;
+}
+.tiptap-editor .ProseMirror code,
+.note-preview code {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.88em;
+  background: rgba(0, 0, 0, 0.08);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+}
+.tiptap-editor .ProseMirror pre,
+.note-preview pre {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.85em;
+  background: rgba(0, 0, 0, 0.09);
+  padding: 0.65rem 0.8rem;
+  border-radius: 6px;
+  overflow-x: auto;
+  margin: 0.4rem 0;
+}
+.tiptap-editor .ProseMirror a,
+.note-preview a {
+  text-decoration: underline;
+  font-weight: 500;
+}
+
+/* Task list (Checklists) */
+.tiptap-editor ul[data-type="taskList"],
+.note-preview ul[data-type="taskList"] {
+  list-style: none;
+  padding: 0;
+  margin: 0.35rem 0;
+}
+.tiptap-editor ul[data-type="taskList"] li,
+.note-preview ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+.tiptap-editor ul[data-type="taskList"] li > label,
+.note-preview ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  margin-top: 0.2rem;
+  user-select: none;
+}
+.tiptap-editor ul[data-type="taskList"] li > label input[type="checkbox"],
+.note-preview ul[data-type="taskList"] li > label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #16a34a;
+  cursor: pointer;
+}
+.tiptap-editor ul[data-type="taskList"] li > div,
+.note-preview ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+}
+.tiptap-editor ul[data-type="taskList"] li[data-checked="true"] > div,
+.note-preview ul[data-type="taskList"] li[data-checked="true"] > div {
+  text-decoration: line-through;
+  opacity: 0.58;
+}
+.tiptap-editor .ProseMirror img {
+  max-width: 100%;
+  border-radius: 6px;
+  margin: 0.4rem 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}

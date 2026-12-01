@@ -1,0 +1,22 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Dependencies
+node_modules/
+dist/
+
+# Tauri / Rust
+src-tauri/target/
+
+# Local vaults / backups / keyfiles / secrets
+*.snote
+*.sblob
+*.sbackup
+*.skey
+.env
+.env.*
+.DS_Store
+Thumbs.db

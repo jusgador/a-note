@@ -1,0 +1,1088 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Archive,
+  Cloud,
+  FolderOpen,
+  HardDriveDownload,
+  Lock,
+  LockOpen,
+  PictureInPicture2,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  StickyNote,
+  Tag,
+  Trash2,
+} from "lucide-react";
+import { api, clearAllBlobCache, clearBlobCacheForVault } from "./api";
+import { NoteCard } from "./components/NoteCard";
+import { NoteEditorModal } from "./components/NoteEditorModal";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
+import {
+  CreateVaultModal,
+  ImportBackupModal,
+  OpenExistingVaultModal,
+  RecoveryKeyModal,
+  UnlockVaultView,
+} from "./components/VaultModals";
+import {
+  applyGlobalTypography,
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type Note,
+  type SaveSettingsResponse,
+  type VaultSummary,
+} from "./types";
+
+type NavSection = "notes" | "archived" | "trash";
+
+export default function App() {
+  const [vaults, setVaults] = useState<VaultSummary[]>([]);
+  const [activeVaultId, setActiveVaultId] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [defaultDir, setDefaultDir] = useState<string>("");
+
+  const [section, setSection] = useState<NavSection>("notes");
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+
+  const [editingNote, setEditingNote] = useState<Note | null>(null);
+  const [openStickyIds, setOpenStickyIds] = useState<string[]>([]);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [showCreateVault, setShowCreateVault] = useState(false);
+  const [showOpenVault, setShowOpenVault] = useState(false);
+  const [showImportBackup, setShowImportBackup] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const cloudSyncInFlightRef = useRef(false);
+  const syncOnSaveTimerRef = useRef<number | null>(null);
+  const [pendingRecovery, setPendingRecovery] = useState<{
+    vaultName: string;
+    recoveryKey: string;
+  } | null>(null);
+
+  const activeVault = useMemo(
+    () => vaults.find((v) => v.id === activeVaultId) ?? null,
+    [vaults, activeVaultId]
+  );
+
+  const refreshVaults = useCallback(async (preferredId?: string | null) => {
+    const list = await api.listVaults();
+    setVaults(list);
+    if (preferredId !== undefined) {
+      setActiveVaultId(preferredId);
+      return;
+    }
+    setActiveVaultId((curr) => {
+      if (curr && list.some((v) => v.id === curr)) return curr;
+      return list[0]?.id ?? null;
+    });
+  }, []);
+
+  const loadNotes = useCallback(async (vaultId: string) => {
+    try {
+      const list = await api.listNotes(vaultId);
+      setNotes(list);
+    } catch {
+      setNotes([]);
+    }
+  }, []);
+
+  // Initial bootstrap
+  useEffect(() => {
+    (async () => {
+      try {
+        const [dir, savedSettings, list, lastActive, openIds] = await Promise.all([
+          api.getDefaultVaultsDir(),
+          api.getSettings(),
+          api.listVaults(),
+          api.getActiveVaultId(),
+          api.listOpenStickyIds(),
+        ]);
+        setDefaultDir(dir);
+        setSettings(savedSettings);
+        applyGlobalTypography(savedSettings);
+        setVaults(list);
+        setOpenStickyIds(openIds);
+        const initialId =
+          lastActive && list.some((v) => v.id === lastActive)
+            ? lastActive
+            : list[0]?.id ?? null;
+        setActiveVaultId(initialId);
+      } catch (err) {
+        console.error("Erro ao inicializar app:", err);
+      }
+    })();
+  }, []);
+
+  // Keep global typography synced with settings
+  useEffect(() => {
+    applyGlobalTypography(settings);
+  }, [settings.fontFamily, settings.fontSize]);
+
+  // Auto-hide toast
+  useEffect(() => {
+    if (!toastMsg) return;
+    const t = window.setTimeout(() => setToastMsg(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [toastMsg]);
+
+  // Load notes whenever active unlocked vault changes
+  useEffect(() => {
+    if (activeVault && activeVault.unlocked) {
+      void loadNotes(activeVault.id);
+    } else {
+      setNotes([]);
+    }
+  }, [activeVault?.id, activeVault?.unlocked, loadNotes]);
+
+  const createNewNote = useCallback(() => {
+    if (!activeVault || !activeVault.unlocked) return;
+    const now = new Date().toISOString();
+    const blank: Note = {
+      id: "",
+      title: "",
+      contentHtml: "",
+      plainText: "",
+      color: "yellow",
+      tags: selectedTag ? [selectedTag] : [],
+      pinned: false,
+      archived: false,
+      deletedAt: null,
+      attachments: [],
+      createdAt: now,
+      updatedAt: now,
+      revision: 0,
+    };
+    setEditingNote(blank);
+  }, [activeVault, selectedTag]);
+
+  const runBackgroundCloudSync = useCallback(
+    async (vid: string) => {
+      if (cloudSyncInFlightRef.current) return;
+      cloudSyncInFlightRef.current = true;
+      setCloudSyncing(true);
+      try {
+        await api.cloudSyncVault(vid);
+        await refreshVaults(vid);
+      } catch {
+        // Silent in background; manual button surfaces detailed errors
+      } finally {
+        cloudSyncInFlightRef.current = false;
+        setCloudSyncing(false);
+      }
+    },
+    [refreshVaults]
+  );
+
+  const scheduleCloudSyncOnSave = useCallback(
+    (vid: string) => {
+      if (
+        !activeVault ||
+        activeVault.id !== vid ||
+        !activeVault.unlocked ||
+        !activeVault.cloudSync ||
+        activeVault.cloudSync.syncOnSave === false
+      ) {
+        return;
+      }
+      if (syncOnSaveTimerRef.current !== null) {
+        window.clearTimeout(syncOnSaveTimerRef.current);
+      }
+      syncOnSaveTimerRef.current = window.setTimeout(() => {
+        syncOnSaveTimerRef.current = null;
+        void runBackgroundCloudSync(vid);
+      }, 3000);
+    },
+    [activeVault, runBackgroundCloudSync]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (syncOnSaveTimerRef.current !== null) {
+        window.clearTimeout(syncOnSaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Tray, global shortcut & real-time multi-window sync events
+  useEffect(() => {
+    let unlistenNew: (() => void) | undefined;
+    let unlistenLock: (() => void) | undefined;
+    let unlistenNeedUnlock: (() => void) | undefined;
+    let unlistenNoteUpd: (() => void) | undefined;
+    let unlistenNoteDel: (() => void) | undefined;
+    let unlistenSettings: (() => void) | undefined;
+    let unlistenStickyList: (() => void) | undefined;
+    let unlistenVaultLocked: (() => void) | undefined;
+    let unlistenMainOpen: (() => void) | undefined;
+    let unlistenReloaded: (() => void) | undefined;
+
+    api
+      .onTrayEvent("tray:new-note", () => {
+        createNewNote();
+      })
+      .then((fn) => (unlistenNew = fn));
+
+    api
+      .onTrayEvent("tray:locked-all", () => {
+        clearAllBlobCache();
+        setEditingNote(null);
+        setNotes([]);
+        void refreshVaults();
+        void api.listOpenStickyIds().then(setOpenStickyIds);
+      })
+      .then((fn) => (unlistenLock = fn));
+
+    api
+      .onTrayEvent("shortcut:need-unlock", () => {
+        setToastMsg("Destrave um cofre primeiro para criar uma nota rápida flutuante.");
+      })
+      .then((fn) => (unlistenNeedUnlock = fn));
+
+    api
+      .onNoteUpdated((ev) => {
+        if (ev.vaultId !== activeVaultId) return;
+        setNotes((prev) => {
+          const exists = prev.some((n) => n.id === ev.note.id);
+          if (exists) {
+            return prev.map((n) =>
+              n.id === ev.note.id && ev.note.revision >= n.revision ? ev.note : n
+            );
+          }
+          return [ev.note, ...prev];
+        });
+        void refreshVaults(ev.vaultId);
+        scheduleCloudSyncOnSave(ev.vaultId);
+      })
+      .then((fn) => (unlistenNoteUpd = fn));
+
+    api
+      .onNoteDeleted((ev) => {
+        if (ev.vaultId !== activeVaultId) return;
+        setNotes((prev) => prev.filter((n) => n.id !== ev.noteId));
+        setEditingNote((curr) => (curr && curr.id === ev.noteId ? null : curr));
+        void refreshVaults(ev.vaultId);
+        scheduleCloudSyncOnSave(ev.vaultId);
+      })
+      .then((fn) => (unlistenNoteDel = fn));
+
+    api
+      .onSettingsUpdated((next) => {
+        setSettings(next);
+        applyGlobalTypography(next);
+      })
+      .then((fn) => (unlistenSettings = fn));
+
+    api
+      .onStickyListChanged(() => {
+        void api.listOpenStickyIds().then(setOpenStickyIds);
+      })
+      .then((fn) => (unlistenStickyList = fn));
+
+    api
+      .onVaultLocked((vid) => {
+        clearBlobCacheForVault(vid);
+        if (vid === activeVaultId) {
+          setEditingNote(null);
+          setNotes([]);
+        }
+        void refreshVaults();
+      })
+      .then((fn) => (unlistenVaultLocked = fn));
+
+    api
+      .onMainOpenNote(async ({ vaultId, noteId }) => {
+        setActiveVaultId(vaultId);
+        try {
+          const n = await api.getNote(vaultId, noteId);
+          setEditingNote(n);
+        } catch {
+          // Vault may be locked
+        }
+      })
+      .then((fn) => (unlistenMainOpen = fn));
+
+    api
+      .onVaultNotesReloaded((ev) => {
+        if (ev.vaultId === activeVaultId) {
+          void loadNotes(ev.vaultId);
+        }
+        void refreshVaults();
+        const originLabel =
+          ev.source === "google-drive"
+            ? "Google Drive"
+            : ev.source === "onedrive"
+            ? "OneDrive"
+            : "Pasta sincronizada";
+        const parts: string[] = [];
+        if (ev.notesAdded > 0) parts.push(`+${ev.notesAdded} nova(s)`);
+        if (ev.notesUpdated > 0) parts.push(`${ev.notesUpdated} atualizada(s)`);
+        if (ev.conflictsCreated > 0) parts.push(`${ev.conflictsCreated} conflito(s) preservado(s)`);
+        if (parts.length > 0) {
+          setToastMsg(`Merge automático (${originLabel}): ${parts.join(", ")}.`);
+        }
+      })
+      .then((fn) => (unlistenReloaded = fn));
+
+    return () => {
+      unlistenNew?.();
+      unlistenLock?.();
+      unlistenNeedUnlock?.();
+      unlistenNoteUpd?.();
+      unlistenNoteDel?.();
+      unlistenSettings?.();
+      unlistenStickyList?.();
+      unlistenVaultLocked?.();
+      unlistenMainOpen?.();
+      unlistenReloaded?.();
+    };
+  }, [createNewNote, refreshVaults, loadNotes, activeVaultId, scheduleCloudSyncOnSave]);
+
+  // Periodic background cloud sync using user-configured interval (seconds / minutes)
+  useEffect(() => {
+    const syncCfg = activeVault?.cloudSync;
+    if (!activeVault?.unlocked || !syncCfg) return;
+    const secs = syncCfg.syncIntervalSeconds ?? (syncCfg.autoSync ? 300 : 0);
+    if (secs <= 0) return;
+    const intervalMs = Math.max(10, secs) * 1000;
+    const vid = activeVault.id;
+    const timer = window.setInterval(() => {
+      void runBackgroundCloudSync(vid);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [
+    activeVault?.id,
+    activeVault?.unlocked,
+    activeVault?.cloudSync?.autoSync,
+    activeVault?.cloudSync?.syncIntervalSeconds,
+    runBackgroundCloudSync,
+  ]);
+
+  // Auto-lock timer by inactivity
+  useEffect(() => {
+    if (!settings.autoLockMinutes || settings.autoLockMinutes <= 0) return;
+    const hasUnlockedEncrypted = vaults.some((v) => v.encrypted && v.unlocked);
+    if (!hasUnlockedEncrypted) return;
+
+    let timerId: number;
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(async () => {
+        await api.lockAllVaults();
+        clearAllBlobCache();
+        setEditingNote(null);
+        setNotes([]);
+        await refreshVaults();
+      }, settings.autoLockMinutes * 60 * 1000);
+    };
+
+    const events = ["mousemove", "keydown", "mousedown", "wheel"];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [settings.autoLockMinutes, vaults, refreshVaults]);
+
+  const handleSaveNote = async (note: Note): Promise<Note> => {
+    if (!activeVault) throw new Error("Nenhum cofre ativo");
+    const saved = await api.saveNote(activeVault.id, note);
+    setNotes((prev) => {
+      const exists = prev.some((n) => n.id === saved.id);
+      if (exists) return prev.map((n) => (n.id === saved.id ? saved : n));
+      return [saved, ...prev];
+    });
+    void refreshVaults(activeVault.id);
+    return saved;
+  };
+
+  const handleTogglePin = async (note: Note) => {
+    await handleSaveNote({ ...note, pinned: !note.pinned });
+  };
+
+  const handleToggleArchive = async (note: Note) => {
+    await handleSaveNote({ ...note, archived: !note.archived, pinned: false });
+  };
+
+  const handleMoveToTrash = async (note: Note) => {
+    if (!note.id) return;
+    await handleSaveNote({
+      ...note,
+      deletedAt: new Date().toISOString(),
+      pinned: false,
+      archived: false,
+    });
+  };
+
+  const handleRestore = async (note: Note) => {
+    await handleSaveNote({ ...note, deletedAt: null });
+  };
+
+  const handleDeletePermanent = async (note: Note) => {
+    if (!activeVault) return;
+    await api.deleteNotePermanently(activeVault.id, note.id);
+    setNotes((prev) => prev.filter((n) => n.id !== note.id));
+    void refreshVaults(activeVault.id);
+  };
+
+  const handleEmptyTrash = async () => {
+    if (!activeVault) return;
+    await api.emptyTrash(activeVault.id);
+    setNotes((prev) => prev.filter((n) => !n.deletedAt));
+    void refreshVaults(activeVault.id);
+  };
+
+  const handleDetachSticky = async (note: Note) => {
+    if (!activeVault || !note.id) return;
+    try {
+      await api.openStickyNote(activeVault.id, note.id);
+      const ids = await api.listOpenStickyIds();
+      setOpenStickyIds(ids);
+    } catch (err) {
+      setToastMsg(`Não foi possível abrir o Post-it flutuante: ${String(err)}`);
+    }
+  };
+
+  const handleQuickFloatingNote = async () => {
+    if (!activeVault || !activeVault.unlocked) return;
+    try {
+      await api.createQuickStickyNote(activeVault.id);
+      const ids = await api.listOpenStickyIds();
+      setOpenStickyIds(ids);
+    } catch (err) {
+      setToastMsg(`Erro ao criar Post-it flutuante: ${String(err)}`);
+    }
+  };
+
+  const handleLockCurrent = async () => {
+    if (!activeVault) return;
+    await api.lockVault(activeVault.id);
+    clearBlobCacheForVault(activeVault.id);
+    setEditingNote(null);
+    setNotes([]);
+    await refreshVaults(activeVault.id);
+  };
+
+  const handleCloudSyncNow = async () => {
+    if (
+      !activeVault ||
+      !activeVault.unlocked ||
+      !activeVault.cloudSync ||
+      cloudSyncInFlightRef.current
+    ) {
+      return;
+    }
+    cloudSyncInFlightRef.current = true;
+    setCloudSyncing(true);
+    try {
+      const rep = await api.cloudSyncVault(activeVault.id);
+      await loadNotes(activeVault.id);
+      await refreshVaults(activeVault.id);
+      setToastMsg(rep.message);
+    } catch (err) {
+      setToastMsg(`Erro na sincronização: ${String(err)}`);
+    } finally {
+      cloudSyncInFlightRef.current = false;
+      setCloudSyncing(false);
+    }
+  };
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    notes
+      .filter((n) => !n.deletedAt)
+      .forEach((n) => n.tags.forEach((t) => set.add(t)));
+    return Array.from(set).sort();
+  }, [notes]);
+
+  const filteredNotes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return notes.filter((n) => {
+      if (section === "trash" && !n.deletedAt) return false;
+      if (section === "archived" && (n.deletedAt || !n.archived)) return false;
+      if (section === "notes" && (n.deletedAt || n.archived)) return false;
+      if (selectedTag && !n.tags.includes(selectedTag)) return false;
+      if (!q) return true;
+      return (
+        n.title.toLowerCase().includes(q) ||
+        n.plainText.toLowerCase().includes(q) ||
+        n.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [notes, section, selectedTag, search]);
+
+  const pinnedNotes = useMemo(
+    () => (section === "notes" ? filteredNotes.filter((n) => n.pinned) : []),
+    [filteredNotes, section]
+  );
+  const regularNotes = useMemo(
+    () => (section === "notes" ? filteredNotes.filter((n) => !n.pinned) : filteredNotes),
+    [filteredNotes, section]
+  );
+
+  const theme = settings.theme;
+  const isModern = theme === "modern";
+  const deskClass =
+    theme === "classic" ? "desk-classic" : theme === "minimal" ? "desk-minimal" : "desk-modern";
+
+  const sidebarClass =
+    theme === "classic"
+      ? "bg-[#faf7f2] border-r border-[#e2dacb] text-[#292524]"
+      : theme === "minimal"
+      ? "bg-white border-r border-slate-200 text-slate-800"
+      : "bg-slate-950/60 backdrop-blur-xl border-r border-white/10 text-slate-100";
+
+  const topbarClass =
+    theme === "classic"
+      ? "bg-[#faf7f2]/90 border-b border-[#e2dacb] text-[#292524]"
+      : theme === "minimal"
+      ? "bg-white/90 border-b border-slate-200 text-slate-800"
+      : "bg-slate-950/40 backdrop-blur-md border-b border-white/10 text-slate-100";
+
+  return (
+    <div className={`h-screen w-screen flex overflow-hidden ${deskClass}`}>
+      {/* Left Sidebar: Multi-Vaults + Navigation + Tags */}
+      <aside className={`w-60 shrink-0 flex flex-col ${sidebarClass}`}>
+        {/* Brand */}
+        <div className="px-4 py-3.5 flex items-center justify-between border-b border-current/10">
+          <div className="flex items-center gap-2">
+            <span className="w-7 h-7 rounded-md bg-[#facc15] border border-[#ca8a04]/60 shadow-sm flex items-center justify-center text-[#422006] font-black text-sm">
+              A
+            </span>
+            <div>
+              <div className="font-bold text-sm leading-none">Anote e Note</div>
+              <div className="text-[10px] opacity-60 mt-0.5">Post-it Criptografado</div>
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              setSettingsTab("appearance");
+              setShowSettings(true);
+            }}
+            title="Configurações, Nuvem, Backup e Chaves"
+            className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Vaults Section */}
+        <div className="p-3 space-y-1.5 border-b border-current/10">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider opacity-60">
+              Cofres ({vaults.length})
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setShowImportBackup(true)}
+                title="Restaurar backup único (.sbackup)"
+                className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
+              >
+                <HardDriveDownload className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setShowOpenVault(true)}
+                title="Abrir cofre existente (Drive/OneDrive/Local)"
+                className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setShowCreateVault(true)}
+                title="Criar novo cofre"
+                className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1 max-h-40 overflow-y-auto">
+            {vaults.map((v) => {
+              const active = v.id === activeVaultId;
+              return (
+                <button
+                  key={v.id}
+                  onClick={() => {
+                    setActiveVaultId(v.id);
+                    setSelectedTag(null);
+                    setSection("notes");
+                  }}
+                  className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 text-xs transition ${
+                    active
+                      ? isModern
+                        ? "bg-cyan-500/20 text-cyan-200 font-semibold border border-cyan-400/25"
+                        : "bg-[#fef08a] text-[#422006] font-bold shadow-sm border border-[#eab308]/50"
+                      : "hover:bg-black/5 opacity-85"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    {v.encrypted ? (
+                      v.unlocked ? (
+                        <LockOpen className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                      )
+                    ) : (
+                      <StickyNote className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                    )}
+                    <span className="truncate">{v.name}</span>
+                  </span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    {v.cloudSync && (
+                      <span
+                        title={`Sincronizado com ${
+                          v.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
+                        }`}
+                      >
+                        <Cloud className="w-3 h-3 text-sky-600" />
+                      </span>
+                    )}
+                    {v.noteCount !== null && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/10">
+                        {v.noteCount}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+            {vaults.length === 0 && (
+              <div className="text-xs opacity-60 px-1 py-2">Nenhum cofre ainda.</div>
+            )}
+          </div>
+        </div>
+
+        {/* Navigation Views */}
+        <div className="p-3 space-y-1">
+          {(
+            [
+              { id: "notes", label: "Notas", icon: StickyNote },
+              { id: "archived", label: "Arquivadas", icon: Archive },
+              { id: "trash", label: "Lixeira", icon: Trash2 },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id && !selectedTag;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setSection(item.id);
+                  setSelectedTag(null);
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-xs font-medium transition ${
+                  active
+                    ? isModern
+                      ? "bg-white/15 text-white"
+                      : "bg-black/10 font-bold"
+                    : "hover:bg-black/5 opacity-80"
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tags list */}
+        {allTags.length > 0 && (
+          <div className="px-3 pt-1 pb-3 flex-1 overflow-y-auto space-y-1">
+            <div className="px-1 text-[11px] font-bold uppercase tracking-wider opacity-60">
+              Tags
+            </div>
+            {allTags.map((tag) => {
+              const active = selectedTag === tag;
+              return (
+                <button
+                  key={tag}
+                  onClick={() => {
+                    setSection("notes");
+                    setSelectedTag(active ? null : tag);
+                  }}
+                  className={`w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs transition ${
+                    active
+                      ? isModern
+                        ? "bg-indigo-500/25 text-indigo-200 font-semibold"
+                        : "bg-amber-200/80 text-[#422006] font-bold"
+                      : "hover:bg-black/5 opacity-80"
+                  }`}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  <span className="truncate">#{tag}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 flex flex-col min-w-0">
+        {/* Topbar */}
+        <header className={`px-5 py-3 flex items-center justify-between gap-3 ${topbarClass}`}>
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por título, conteúdo ou #tag..."
+              disabled={!activeVault || !activeVault.unlocked}
+              className={`w-full pl-9 pr-3 py-1.5 rounded-lg text-xs focus:outline-none focus:ring-2 ${
+                isModern
+                  ? "bg-white/10 border border-white/15 text-white placeholder:text-slate-400 focus:ring-cyan-400"
+                  : "bg-white border border-[#d6cfc2] text-[#292524] placeholder:text-[#a8a29e] focus:ring-amber-400"
+              }`}
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            {activeVault?.unlocked && activeVault.cloudSync && (
+              <button
+                onClick={() => void handleCloudSyncNow()}
+                disabled={cloudSyncing}
+                title={`Sincronizar agora com ${
+                  activeVault.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
+                } (${activeVault.cloudSync.remoteFolderName})`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50 ${
+                  isModern
+                    ? "bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/25"
+                    : "bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-300/60"
+                }`}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? "animate-spin" : ""}`} />
+                {cloudSyncing ? "Sincronizando..." : "Nuvem"}
+              </button>
+            )}
+
+            {activeVault?.encrypted && activeVault.unlocked && (
+              <button
+                onClick={() => void handleLockCurrent()}
+                title="Trancar cofre atual (limpa chave da RAM)"
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                  isModern
+                    ? "bg-white/10 hover:bg-white/15 text-slate-200"
+                    : "bg-black/5 hover:bg-black/10"
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                Trancar
+              </button>
+            )}
+
+            {activeVault?.unlocked && section !== "trash" && (
+              <>
+                <button
+                  onClick={() => void handleQuickFloatingNote()}
+                  title="Criar nota rápida em janela Post-it flutuante"
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
+                    isModern
+                      ? "bg-white/10 hover:bg-white/15 text-slate-100 border border-white/10"
+                      : "bg-black/5 hover:bg-black/10"
+                  }`}
+                >
+                  <PictureInPicture2 className="w-3.5 h-3.5" />
+                  Flutuante
+                </button>
+                <button
+                  onClick={createNewNote}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition ${
+                    isModern
+                      ? "bg-gradient-to-r from-cyan-500 to-indigo-500 text-white"
+                      : "bg-[#eab308] hover:bg-[#ca8a04] text-[#422006]"
+                  }`}
+                >
+                  <Plus className="w-4 h-4" />
+                  Novo Post-it
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+
+        {/* Workspace Body */}
+        {!activeVault ? (
+          <div className="flex-1 flex items-center justify-center p-6">
+            <div className="max-w-md w-full bg-[#fef08a] text-[#422006] border border-[#eab308]/70 rounded-md p-6 shadow-postit postit-fold space-y-4">
+              <h1 className="text-xl font-black">Bem-vindo ao Anote e Note!</h1>
+              <p className="text-sm leading-relaxed opacity-90">
+                Crie seu primeiro cofre de post-its (criptografado com senha + chave de recuperação,
+                ou aberto sem senha) — na sua pasta local ou direto no Google Drive / OneDrive.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  onClick={() => setShowCreateVault(true)}
+                  className="px-4 py-2 rounded-lg bg-[#422006] text-[#fef08a] text-xs font-bold hover:bg-[#291403] flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  Criar Primeiro Cofre
+                </button>
+                <button
+                  onClick={() => setShowOpenVault(true)}
+                  className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  Abrir Cofre Existente
+                </button>
+                <button
+                  onClick={() => setShowImportBackup(true)}
+                  className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <HardDriveDownload className="w-4 h-4" />
+                  Restaurar .sbackup
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : !activeVault.unlocked ? (
+          <UnlockVaultView
+            vault={activeVault}
+            isModern={isModern}
+            onUnlocked={(updated) => {
+              void refreshVaults(updated.id);
+              void loadNotes(updated.id);
+            }}
+          />
+        ) : (
+          <div className="flex-1 overflow-y-auto p-5 space-y-6">
+            {/* Trash banner */}
+            {section === "trash" && (
+              <div
+                className={`p-3 rounded-lg flex items-center justify-between text-xs border ${
+                  isModern
+                    ? "bg-rose-500/15 border-rose-400/25 text-rose-200"
+                    : "bg-rose-50 border-rose-200 text-rose-900"
+                }`}
+              >
+                <span>Notas na lixeira podem ser restauradas ou excluídas definitivamente.</span>
+                {regularNotes.length > 0 && (
+                  <button
+                    onClick={() => void handleEmptyTrash()}
+                    className="px-3 py-1 rounded bg-rose-600 text-white font-bold hover:bg-rose-700"
+                  >
+                    Esvaziar Lixeira
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Quick composer bar in Notes view */}
+            {section === "notes" && (
+              <button
+                onClick={createNewNote}
+                className={`w-full max-w-xl mx-auto flex items-center justify-between px-4 py-3 rounded-lg border text-xs transition ${
+                  isModern
+                    ? "bg-white/10 border-white/15 text-slate-300 hover:bg-white/15"
+                    : theme === "classic"
+                    ? "bg-[#fffef5] border-[#d6cfc2] text-[#78716c] shadow-sm hover:shadow-md"
+                    : "bg-white border-slate-200 text-slate-500 shadow-sm hover:border-slate-300"
+                }`}
+              >
+                <span>Criar uma nota rápida, checklist ou colar um print...</span>
+                <span className="px-2 py-0.5 rounded bg-amber-300/60 text-[#422006] font-bold">
+                  + Post-it
+                </span>
+              </button>
+            )}
+
+            {/* Pinned Notes */}
+            {pinnedNotes.length > 0 && (
+              <section className="space-y-2.5">
+                <h2
+                  className={`text-[11px] font-bold uppercase tracking-wider ${
+                    isModern ? "text-slate-400" : "text-[#78716c]"
+                  }`}
+                >
+                  Fixadas
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
+                  {pinnedNotes.map((n, i) => (
+                    <NoteCard
+                      key={n.id}
+                      vaultId={activeVault.id}
+                      note={n}
+                      theme={theme}
+                      customColors={settings.customColors}
+                      index={i}
+                      inTrash={false}
+                      isFloatingOpen={openStickyIds.includes(n.id)}
+                      onOpen={setEditingNote}
+                      onDetachSticky={(note) => void handleDetachSticky(note)}
+                      onTogglePin={(note) => void handleTogglePin(note)}
+                      onToggleArchive={(note) => void handleToggleArchive(note)}
+                      onMoveToTrash={(note) => void handleMoveToTrash(note)}
+                      onRestore={(note) => void handleRestore(note)}
+                      onDeletePermanent={(note) => void handleDeletePermanent(note)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Regular / Archived / Trash Notes */}
+            {regularNotes.length > 0 ? (
+              <section className="space-y-2.5">
+                {pinnedNotes.length > 0 && (
+                  <h2
+                    className={`text-[11px] font-bold uppercase tracking-wider ${
+                      isModern ? "text-slate-400" : "text-[#78716c]"
+                    }`}
+                  >
+                    Outras Notas
+                  </h2>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
+                  {regularNotes.map((n, i) => (
+                    <NoteCard
+                      key={n.id}
+                      vaultId={activeVault.id}
+                      note={n}
+                      theme={theme}
+                      customColors={settings.customColors}
+                      index={i + pinnedNotes.length}
+                      inTrash={section === "trash"}
+                      isFloatingOpen={openStickyIds.includes(n.id)}
+                      onOpen={setEditingNote}
+                      onDetachSticky={(note) => void handleDetachSticky(note)}
+                      onTogglePin={(note) => void handleTogglePin(note)}
+                      onToggleArchive={(note) => void handleToggleArchive(note)}
+                      onMoveToTrash={(note) => void handleMoveToTrash(note)}
+                      onRestore={(note) => void handleRestore(note)}
+                      onDeletePermanent={(note) => void handleDeletePermanent(note)}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : (
+              pinnedNotes.length === 0 && (
+                <div
+                  className={`text-center py-16 text-sm ${
+                    isModern ? "text-slate-400" : "text-[#78716c]"
+                  }`}
+                >
+                  {search.trim()
+                    ? "Nenhuma nota encontrada para esta busca."
+                    : section === "trash"
+                    ? "A lixeira está vazia."
+                    : section === "archived"
+                    ? "Nenhuma nota arquivada."
+                    : "Este cofre ainda não tem notas. Clique em '+ Novo Post-it' para começar!"}
+                </div>
+              )
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Modals */}
+      {editingNote && activeVault && (
+        <NoteEditorModal
+          vaultId={activeVault.id}
+          encrypted={activeVault.encrypted}
+          note={editingNote}
+          theme={theme}
+          customColors={settings.customColors}
+          onSave={handleSaveNote}
+          onDetachSticky={handleDetachSticky}
+          onClose={() => setEditingNote(null)}
+          onMoveToTrash={(n) => void handleMoveToTrash(n)}
+        />
+      )}
+
+      {showCreateVault && (
+        <CreateVaultModal
+          defaultDir={defaultDir}
+          onClose={() => setShowCreateVault(false)}
+          onCreated={(res) => {
+            setShowCreateVault(false);
+            void refreshVaults(res.summary.id);
+            void loadNotes(res.summary.id);
+            if (res.recoveryKey) {
+              setPendingRecovery({
+                vaultName: res.summary.name,
+                recoveryKey: res.recoveryKey,
+              });
+            }
+          }}
+        />
+      )}
+
+      {showOpenVault && (
+        <OpenExistingVaultModal
+          onClose={() => setShowOpenVault(false)}
+          onOpened={(summary) => {
+            setShowOpenVault(false);
+            void refreshVaults(summary.id);
+            if (summary.unlocked) void loadNotes(summary.id);
+          }}
+        />
+      )}
+
+      {pendingRecovery && (
+        <RecoveryKeyModal
+          vaultName={pendingRecovery.vaultName}
+          recoveryKey={pendingRecovery.recoveryKey}
+          onConfirm={() => setPendingRecovery(null)}
+        />
+      )}
+
+      {showImportBackup && (
+        <ImportBackupModal
+          defaultDir={defaultDir}
+          onClose={() => setShowImportBackup(false)}
+          onRestored={(rep) => {
+            setShowImportBackup(false);
+            void refreshVaults(rep.summary.id);
+            if (rep.summary.unlocked) void loadNotes(rep.summary.id);
+            setToastMsg(
+              `Backup "${rep.summary.name}" restaurado (${rep.blobCount} anexo(s)) em ${rep.restoredPath}.`
+            );
+          }}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          settings={settings}
+          activeVault={activeVault}
+          initialTab={settingsTab}
+          onSaveSettings={async (next): Promise<SaveSettingsResponse> => {
+            const res = await api.saveSettings(next);
+            setSettings(res.settings);
+            applyGlobalTypography(res.settings);
+            return res;
+          }}
+          onEncryptionEnabled={(vaultName, recoveryKey) => {
+            setShowSettings(false);
+            if (activeVault) void refreshVaults(activeVault.id);
+            setPendingRecovery({ vaultName, recoveryKey });
+          }}
+          onVaultsChanged={(preferredId) => {
+            void refreshVaults(preferredId);
+            const targetId = preferredId ?? activeVault?.id;
+            if (targetId) void loadNotes(targetId);
+          }}
+          onOpenImportBackupModal={() => {
+            setShowSettings(false);
+            setShowImportBackup(true);
+          }}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {toastMsg && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm px-4 py-2.5 rounded-lg bg-[#422006] text-[#fef08a] text-xs font-medium shadow-xl border border-[#eab308]/40">
+          {toastMsg}
+        </div>
+      )}
+    </div>
+  );
+}

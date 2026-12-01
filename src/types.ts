@@ -1,0 +1,529 @@
+import type React from "react";
+
+export type ThemePreset = "classic" | "minimal" | "modern";
+
+export type NoteColorId =
+  | "yellow"
+  | "mint"
+  | "pink"
+  | "sky"
+  | "lavender"
+  | "peach"
+  | "cream"
+  | "slate";
+
+export interface CustomColor {
+  id: string;
+  label: string;
+  hex: string;
+}
+
+export interface AttachmentMeta {
+  id: string;
+  hash: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  isImage: boolean;
+  createdAt: string;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  contentHtml: string;
+  plainText: string;
+  color: NoteColorId | string;
+  tags: string[];
+  pinned: boolean;
+  archived: boolean;
+  deletedAt: string | null;
+  attachments: AttachmentMeta[];
+  createdAt: string;
+  updatedAt: string;
+  revision: number;
+}
+
+export type KeySlotKind =
+  | "password"
+  | "recoveryKey"
+  | "keyfile"
+  | "windowsHello"
+  | "fido2Hmac";
+
+export interface KeySlotInfo {
+  id: string;
+  kind: KeySlotKind;
+  label: string;
+  createdAt: string;
+  requiresPassword: boolean;
+  deviceName: string | null;
+}
+
+export type CloudProvider = "googleDrive" | "oneDrive";
+
+export interface CloudSyncConfig {
+  provider: CloudProvider;
+  remoteFolderId: string;
+  remoteFolderName: string;
+  autoSync: boolean;
+  syncIntervalSeconds?: number;
+  syncOnSave?: boolean;
+  lastSyncedAt: string | null;
+  lastSyncStatus: string | null;
+  remoteVaultFileId: string | null;
+}
+
+export interface OAuthClientSettings {
+  googleClientId: string;
+  googleClientSecret: string;
+  onedriveClientId: string;
+}
+
+export interface CloudAccountStatus {
+  provider: CloudProvider;
+  connected: boolean;
+  accountEmail: string | null;
+  accountName: string | null;
+  hasClientId: boolean;
+}
+
+export interface CloudFolderInfo {
+  id: string;
+  name: string;
+  hasVaultFile: boolean;
+}
+
+export interface CloudSyncReport {
+  vaultId: string;
+  provider: CloudProvider;
+  mergedNotesAdded: number;
+  mergedNotesUpdated: number;
+  conflictsCreated: number;
+  blobsUploaded: number;
+  blobsDownloaded: number;
+  uploadedVault: boolean;
+  syncedAt: string;
+  message: string;
+}
+
+export interface SyncMergeReport {
+  vaultId: string;
+  source: string;
+  notesAdded: number;
+  notesUpdated: number;
+  conflictsCreated: number;
+  syncedAt: string;
+}
+
+export interface BackupManifest {
+  magic: string;
+  version: number;
+  vaultId: string;
+  vaultName: string;
+  encrypted: boolean;
+  createdAt: string;
+  vaultSha256: string;
+  blobHashes: string[];
+}
+
+export interface BackupExportReport {
+  backupPath: string;
+  vaultName: string;
+  encrypted: boolean;
+  blobCount: number;
+  totalBytes: number;
+  createdAt: string;
+}
+
+export interface BackupImportReport {
+  summary: VaultSummary;
+  blobCount: number;
+  restoredPath: string;
+}
+
+export interface AuthCapabilities {
+  windowsHelloAvailable: boolean;
+  fido2Available: boolean;
+  deviceName: string;
+}
+
+export interface VaultNotesReloadedEvent {
+  vaultId: string;
+  source: string;
+  notesAdded: number;
+  notesUpdated: number;
+  conflictsCreated: number;
+}
+
+export interface VaultSummary {
+  id: string;
+  name: string;
+  path: string;
+  encrypted: boolean;
+  unlocked: boolean;
+  existsOnDisk: boolean;
+  noteCount: number | null;
+  keySlotKinds: KeySlotKind[];
+  keySlots?: KeySlotInfo[];
+  cloudSync?: CloudSyncConfig | null;
+}
+
+export interface CreateVaultResponse {
+  summary: VaultSummary;
+  recoveryKey: string | null;
+}
+
+export interface DockSettings {
+  defaultSide: "left" | "right";
+  hoverDelayMs: number;
+  peekWidthPx: number;
+  defaultOpacity: number;
+}
+
+export interface ShortcutConfig {
+  toggleBoard: string;
+  toggleBoardEnabled: boolean;
+  quickNote: string;
+  quickNoteEnabled: boolean;
+  lockAll: string;
+  lockAllEnabled: boolean;
+}
+
+export interface ShortcutActionStatus {
+  action: "toggleBoard" | "quickNote" | "lockAll" | string;
+  accelerator: string;
+  enabled: boolean;
+  registered: boolean;
+  conflict: string | null;
+}
+
+export interface AppSettings {
+  theme: ThemePreset;
+  minimizeToTray: boolean;
+  autoLockMinutes: number;
+  fontFamily: "sans" | "hand" | "mono";
+  fontSize: number;
+  shortcuts: ShortcutConfig;
+  customColors: CustomColor[];
+  dock: DockSettings;
+  autostart: boolean;
+  restoreStickiesOnLaunch: boolean;
+  oauth: OAuthClientSettings;
+}
+
+export interface SaveSettingsResponse {
+  settings: AppSettings;
+  shortcutStatuses: ShortcutActionStatus[];
+  autostartError: string | null;
+}
+
+export interface StickyWindowState {
+  vaultId: string;
+  noteId: string;
+  x: number | null;
+  y: number | null;
+  width: number;
+  height: number;
+  alwaysOnTop: boolean;
+  dockedEdge: "left" | "right" | null;
+  dockLockedOpen: boolean;
+  opacity: number;
+  isOpen: boolean;
+}
+
+export interface NoteUpdatedEvent {
+  vaultId: string;
+  note: Note;
+}
+
+export interface NoteDeletedEvent {
+  vaultId: string;
+  noteId: string;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: "classic",
+  minimizeToTray: true,
+  autoLockMinutes: 15,
+  fontFamily: "sans",
+  fontSize: 14,
+  shortcuts: {
+    toggleBoard: "Ctrl+Alt+A",
+    toggleBoardEnabled: true,
+    quickNote: "Ctrl+Alt+N",
+    quickNoteEnabled: true,
+    lockAll: "Ctrl+Alt+L",
+    lockAllEnabled: true,
+  },
+  customColors: [],
+  dock: {
+    defaultSide: "right",
+    hoverDelayMs: 180,
+    peekWidthPx: 20,
+    defaultOpacity: 1.0,
+  },
+  autostart: false,
+  restoreStickiesOnLaunch: true,
+  oauth: {
+    googleClientId: "",
+    googleClientSecret: "",
+    onedriveClientId: "",
+  },
+};
+
+export interface NoteColorStyle {
+  id: NoteColorId;
+  label: string;
+  swatch: string;
+  classicBg: string;
+  classicBorder: string;
+  classicHeader: string;
+  classicText: string;
+  minimalBg: string;
+  minimalBorder: string;
+  modernBg: string;
+  modernBorder: string;
+}
+
+export const NOTE_COLORS: NoteColorStyle[] = [
+  {
+    id: "yellow",
+    label: "Amarelo Clássico",
+    swatch: "#fef08a",
+    classicBg: "bg-[#fef08a]",
+    classicBorder: "border-[#eab308]/60",
+    classicHeader: "bg-[#fde047]/70",
+    classicText: "text-[#422006]",
+    minimalBg: "bg-amber-50/70",
+    minimalBorder: "border-amber-200",
+    modernBg: "bg-amber-400/15",
+    modernBorder: "border-amber-300/25",
+  },
+  {
+    id: "mint",
+    label: "Menta",
+    swatch: "#bbf7d0",
+    classicBg: "bg-[#bbf7d0]",
+    classicBorder: "border-[#22c55e]/50",
+    classicHeader: "bg-[#86efac]/70",
+    classicText: "text-[#14532d]",
+    minimalBg: "bg-emerald-50/70",
+    minimalBorder: "border-emerald-200",
+    modernBg: "bg-emerald-400/15",
+    modernBorder: "border-emerald-300/25",
+  },
+  {
+    id: "pink",
+    label: "Rosa",
+    swatch: "#fecdd3",
+    classicBg: "bg-[#fecdd3]",
+    classicBorder: "border-[#f43f5e]/45",
+    classicHeader: "bg-[#fda4af]/70",
+    classicText: "text-[#881337]",
+    minimalBg: "bg-rose-50/70",
+    minimalBorder: "border-rose-200",
+    modernBg: "bg-rose-400/15",
+    modernBorder: "border-rose-300/25",
+  },
+  {
+    id: "sky",
+    label: "Azul Céu",
+    swatch: "#bae6fd",
+    classicBg: "bg-[#bae6fd]",
+    classicBorder: "border-[#0ea5e9]/45",
+    classicHeader: "bg-[#7dd3fc]/70",
+    classicText: "text-[#0c4a6e]",
+    minimalBg: "bg-sky-50/70",
+    minimalBorder: "border-sky-200",
+    modernBg: "bg-sky-400/15",
+    modernBorder: "border-sky-300/25",
+  },
+  {
+    id: "lavender",
+    label: "Lavanda",
+    swatch: "#ddd6fe",
+    classicBg: "bg-[#ddd6fe]",
+    classicBorder: "border-[#8b5cf6]/45",
+    classicHeader: "bg-[#c4b5fd]/70",
+    classicText: "text-[#3b0764]",
+    minimalBg: "bg-violet-50/70",
+    minimalBorder: "border-violet-200",
+    modernBg: "bg-violet-400/15",
+    modernBorder: "border-violet-300/25",
+  },
+  {
+    id: "peach",
+    label: "Pêssego",
+    swatch: "#fed7aa",
+    classicBg: "bg-[#fed7aa]",
+    classicBorder: "border-[#f97316]/45",
+    classicHeader: "bg-[#fdba74]/70",
+    classicText: "text-[#7c2d12]",
+    minimalBg: "bg-orange-50/70",
+    minimalBorder: "border-orange-200",
+    modernBg: "bg-orange-400/15",
+    modernBorder: "border-orange-300/25",
+  },
+  {
+    id: "cream",
+    label: "Papel Creme",
+    swatch: "#fffbeb",
+    classicBg: "bg-[#fffef5]",
+    classicBorder: "border-[#d6d3d1]",
+    classicHeader: "bg-[#f5f5f4]",
+    classicText: "text-[#292524]",
+    minimalBg: "bg-white",
+    minimalBorder: "border-slate-200",
+    modernBg: "bg-white/10",
+    modernBorder: "border-white/15",
+  },
+  {
+    id: "slate",
+    label: "Grafite",
+    swatch: "#cbd5e1",
+    classicBg: "bg-[#e2e8f0]",
+    classicBorder: "border-[#94a3b8]/70",
+    classicHeader: "bg-[#cbd5e1]/80",
+    classicText: "text-[#0f172a]",
+    minimalBg: "bg-slate-100",
+    minimalBorder: "border-slate-300",
+    modernBg: "bg-slate-500/20",
+    modernBorder: "border-slate-400/25",
+  },
+];
+
+export function getColorStyle(colorId: string): NoteColorStyle {
+  return NOTE_COLORS.find((c) => c.id === colorId) ?? NOTE_COLORS[0];
+}
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function isLightColor(r: number, g: number, b: number): boolean {
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.58;
+}
+
+export interface ResolvedNoteAppearance {
+  isCustom: boolean;
+  swatch: string;
+  cardClass: string;
+  headerClass: string;
+  cardStyle?: React.CSSProperties;
+  headerStyle?: React.CSSProperties;
+}
+
+export function resolveNoteAppearance(
+  colorId: string,
+  customColors: CustomColor[] | undefined,
+  theme: ThemePreset,
+  mode: "card" | "modal" | "sticky" = "card"
+): ResolvedNoteAppearance {
+  const builtIn = NOTE_COLORS.find((c) => c.id === colorId);
+  if (builtIn) {
+    if (theme === "classic") {
+      return {
+        isCustom: false,
+        swatch: builtIn.swatch,
+        cardClass: `${builtIn.classicBg} ${builtIn.classicBorder} ${builtIn.classicText}`,
+        headerClass: builtIn.classicHeader,
+      };
+    }
+    if (theme === "minimal") {
+      return {
+        isCustom: false,
+        swatch: builtIn.swatch,
+        cardClass: `${builtIn.minimalBg} ${builtIn.minimalBorder} text-slate-900`,
+        headerClass: "bg-black/[0.03]",
+      };
+    }
+    // modern
+    return {
+      isCustom: false,
+      swatch: builtIn.swatch,
+      cardClass:
+        mode === "card"
+          ? `${builtIn.modernBg} ${builtIn.modernBorder} text-slate-100 backdrop-blur-md`
+          : `bg-slate-900/95 ${builtIn.modernBorder} text-slate-100 backdrop-blur-xl`,
+      headerClass: builtIn.modernBg,
+    };
+  }
+
+  const custom = customColors?.find((c) => c.id === colorId);
+  const rawHex = custom?.hex ?? (colorId.startsWith("#") ? colorId : "#fef08a");
+  const rgb = parseHexRgb(rawHex) ?? [254, 240, 138];
+  const [r, g, b] = rgb;
+  const light = isLightColor(r, g, b);
+
+  if (theme === "classic") {
+    const dr = Math.max(0, Math.round(r * 0.88));
+    const dg = Math.max(0, Math.round(g * 0.88));
+    const db = Math.max(0, Math.round(b * 0.88));
+    return {
+      isCustom: true,
+      swatch: rawHex,
+      cardClass: light ? "text-[#1c1917]" : "text-slate-50",
+      headerClass: "",
+      cardStyle: {
+        backgroundColor: rawHex,
+        borderColor: `rgba(${dr}, ${dg}, ${db}, 0.72)`,
+      },
+      headerStyle: {
+        backgroundColor: `rgba(${dr}, ${dg}, ${db}, 0.55)`,
+      },
+    };
+  }
+
+  if (theme === "minimal") {
+    return {
+      isCustom: true,
+      swatch: rawHex,
+      cardClass: "text-slate-900",
+      headerClass: "",
+      cardStyle: {
+        backgroundColor: `rgba(${r}, ${g}, ${b}, 0.24)`,
+        borderColor: `rgba(${r}, ${g}, ${b}, 0.55)`,
+      },
+      headerStyle: {
+        backgroundColor: `rgba(${r}, ${g}, ${b}, 0.35)`,
+      },
+    };
+  }
+
+  // modern
+  return {
+    isCustom: true,
+    swatch: rawHex,
+    cardClass: "text-slate-100 backdrop-blur-xl",
+    headerClass: "",
+    cardStyle: {
+      backgroundColor:
+        mode === "card" ? `rgba(${r}, ${g}, ${b}, 0.22)` : "rgba(15, 23, 42, 0.94)",
+      borderColor: `rgba(${r}, ${g}, ${b}, 0.45)`,
+    },
+    headerStyle: {
+      backgroundColor: `rgba(${r}, ${g}, ${b}, 0.32)`,
+    },
+  };
+}
+
+export function applyGlobalTypography(settings: AppSettings) {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  const familyMap: Record<AppSettings["fontFamily"], string> = {
+    sans: '"Segoe UI", Inter, system-ui, sans-serif',
+    hand: '"Segoe Print", "Comic Sans MS", cursive',
+    mono: '"Cascadia Code", Consolas, monospace',
+  };
+  root.style.setProperty("--app-font-family", familyMap[settings.fontFamily] ?? familyMap.sans);
+  const clampedSize = Math.min(22, Math.max(11, Number(settings.fontSize) || 14));
+  root.style.setProperty("--app-font-size", `${clampedSize}px`);
+}

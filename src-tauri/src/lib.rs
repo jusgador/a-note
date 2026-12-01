@@ -1,0 +1,221 @@
+mod backup;
+mod cloud;
+mod commands;
+mod crypto;
+mod dpapi;
+mod keyslots;
+mod models;
+mod shortcuts;
+mod sticky;
+mod vault;
+mod watcher;
+
+use std::sync::Mutex;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager, WindowEvent,
+};
+
+use commands::AppState;
+use vault::VaultManager;
+use watcher::VaultWatcherManager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let manager = VaultManager::load();
+    let initial_shortcuts = manager.registry.settings.shortcuts.clone();
+    let initial_minimize_to_tray = manager.registry.settings.minimize_to_tray;
+    let initial_unlocked_dirs: Vec<(String, std::path::PathBuf)> = manager
+        .unlocked
+        .keys()
+        .filter_map(|id| manager.get_vault_dir(id).ok().map(|p| (id.clone(), p)))
+        .collect();
+
+    let state = AppState {
+        manager: Mutex::new(manager),
+        shortcut_statuses: Mutex::new(vec![]),
+        watcher: VaultWatcherManager::default(),
+    };
+
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init());
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                Some(vec!["--autostart"]),
+            ));
+    }
+
+    builder
+        .manage(state)
+        .setup(move |app| {
+            let open_item =
+                MenuItem::with_id(app, "open", "Abrir Anote e Note", true, None::<&str>)?;
+            let new_note_item =
+                MenuItem::with_id(app, "new_note", "Nova Nota Rápida Flutuante", true, None::<&str>)?;
+            let lock_all_item =
+                MenuItem::with_id(app, "lock_all", "Trancar Cofres", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+
+            let menu = Menu::with_items(
+                app,
+                &[&open_item, &new_note_item, &lock_all_item, &quit_item],
+            )?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("Anote e Note")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => shortcuts::show_main_window(app),
+                    "new_note" => {
+                        let handle = app.clone();
+                        std::thread::spawn(move || {
+                            shortcuts::trigger_quick_floating_note(&handle);
+                        });
+                    }
+                    "lock_all" => {
+                        let handle = app.clone();
+                        std::thread::spawn(move || {
+                            shortcuts::trigger_lock_all_vaults(&handle);
+                        });
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        shortcuts::show_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+
+            let _tray = tray_builder.build(app)?;
+
+            // Register configured global shortcuts
+            let _ = shortcuts::apply_global_shortcuts(app.handle(), &initial_shortcuts);
+
+            // If started via Windows autostart and minimize_to_tray is enabled, keep board hidden in tray
+            let started_via_autostart = std::env::args().any(|a| a == "--autostart");
+            if started_via_autostart && initial_minimize_to_tray {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.hide();
+                }
+            }
+
+            // Start watching all initially unlocked vaults (e.g., passwordless vaults in synced folders)
+            if let Some(st) = app.try_state::<AppState>() {
+                for (vid, dir) in initial_unlocked_dirs {
+                    st.watcher.watch_vault(app.handle().clone(), vid, dir);
+                }
+            }
+
+            // Restore any open floating Post-its from currently unlocked vaults off the main thread
+            sticky::restore_all_unlocked_stickies_async(app.handle().clone());
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let label = window.label().to_string();
+                if label == "main" {
+                    let minimize_to_tray = window
+                        .app_handle()
+                        .try_state::<AppState>()
+                        .and_then(|st| {
+                            st.manager
+                                .lock()
+                                .ok()
+                                .map(|m| m.registry.settings.minimize_to_tray)
+                        })
+                        .unwrap_or(true);
+
+                    if minimize_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                } else if let Some(note_id) = label.strip_prefix("sticky-") {
+                    // Explicit Alt+F4 or OS close on a sticky window marks it closed
+                    if let Some(st) = window.app_handle().try_state::<AppState>() {
+                        if let Ok(mut mgr) = st.manager.lock() {
+                            let _ = mgr.set_sticky_open_flag(note_id, false);
+                        }
+                    }
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_default_vaults_dir,
+            commands::list_vaults,
+            commands::get_active_vault_id,
+            commands::create_vault,
+            commands::open_existing_vault,
+            commands::remove_vault,
+            commands::unlock_vault,
+            commands::lock_vault,
+            commands::lock_all_vaults,
+            commands::list_notes,
+            commands::get_note,
+            commands::save_note,
+            commands::create_quick_sticky_note,
+            commands::delete_note_permanently,
+            commands::empty_trash,
+            commands::save_blob,
+            commands::read_blob,
+            commands::enable_vault_encryption,
+            commands::change_vault_password,
+            commands::get_settings,
+            commands::save_settings,
+            commands::get_shortcut_statuses,
+            commands::check_shortcut_availability,
+            commands::open_sticky_note,
+            commands::close_sticky_note,
+            commands::get_sticky_state,
+            commands::list_open_sticky_ids,
+            commands::update_sticky_state,
+            commands::set_sticky_dock_expanded,
+            commands::save_sticky_geometry,
+            commands::focus_main_note,
+            // Phase 3: Backup, Auto-Merge, Key Slots & Cloud OAuth Sync
+            commands::export_vault_backup,
+            commands::inspect_vault_backup,
+            commands::import_vault_backup,
+            commands::sync_vault_folder_now,
+            commands::get_auth_capabilities,
+            commands::list_vault_key_slots,
+            commands::generate_keyfile,
+            commands::add_keyfile_slot,
+            commands::unlock_vault_with_keyfile,
+            commands::enroll_windows_hello_slot,
+            commands::unlock_vault_with_windows_hello,
+            commands::enroll_fido2_slot,
+            commands::unlock_vault_with_fido2,
+            commands::remove_vault_key_slot,
+            commands::cloud_get_account_statuses,
+            commands::cloud_connect_account,
+            commands::cloud_disconnect_account,
+            commands::cloud_list_folders,
+            commands::cloud_create_folder,
+            commands::cloud_link_vault,
+            commands::cloud_update_sync_options,
+            commands::cloud_unlink_vault,
+            commands::cloud_sync_vault,
+            commands::cloud_import_vault,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Erro ao iniciar o Anote e Note");
+}
