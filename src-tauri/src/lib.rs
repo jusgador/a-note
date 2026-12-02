@@ -189,19 +189,19 @@ pub fn run() {
             // Register configured global shortcuts
             let _ = shortcuts::apply_global_shortcuts(app.handle(), &initial_shortcuts);
 
-            // If started via Windows autostart and minimize_to_tray is enabled, keep board hidden/hibernated in tray
+            // Create the main window on demand: when launched via Windows --autostart with
+            // minimize_to_tray + hibernate_in_tray enabled, skip instantiating WebView2 completely
+            // so the app starts directly in the tray (~4-10 MB RAM, zero WebView2 boot overhead).
             let started_via_autostart = std::env::args().any(|a| a == "--autostart");
-            if started_via_autostart && initial_minimize_to_tray {
-                if let Some(main_win) = app.get_webview_window("main") {
-                    let _ = main_win.hide();
-                    if initial_hibernate_in_tray {
-                        let handle = app.handle().clone();
-                        std::thread::spawn(move || {
-                            if let Some(w) = handle.get_webview_window("main") {
-                                let _ = w.destroy();
-                            }
-                        });
-                    }
+            let start_hibernated =
+                started_via_autostart && initial_minimize_to_tray && initial_hibernate_in_tray;
+            let start_hidden =
+                started_via_autostart && initial_minimize_to_tray && !initial_hibernate_in_tray;
+
+            if !start_hibernated {
+                if let Some(mut cfg) = app.config().app.windows.first().cloned() {
+                    cfg.visible = !start_hidden;
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
                 }
             }
 
@@ -214,6 +214,13 @@ pub fn run() {
 
             // Restore any open floating Post-its from currently unlocked vaults off the main thread
             sticky::restore_all_unlocked_stickies_async(app.handle().clone());
+        }
+
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            if let Some(cfg) = app.config().app.windows.first().cloned() {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
+            }
         }
 
         Ok(())
