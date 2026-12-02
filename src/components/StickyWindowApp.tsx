@@ -118,6 +118,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   const showColorMenuRef = useRef<boolean>(false);
   const showOpacityMenuRef = useRef<boolean>(false);
   const isFileDialogOpenRef = useRef<boolean>(false);
+  const closingRef = useRef<boolean>(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -695,12 +696,33 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     activeSaveLoopRef.current !== null ||
     localEditSeqRef.current !== lastSavedSeqRef.current;
 
-  const handleCloseSticky = async () => {
-    if (hasPendingLocalChanges() && editorRef.current) {
+  const handleCloseSticky = useCallback(async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    const hasPending =
+      saveTimerRef.current !== null ||
+      activeSaveLoopRef.current !== null ||
+      localEditSeqRef.current !== lastSavedSeqRef.current;
+    if (hasPending && editorRef.current) {
       await persistNow(editorRef.current);
     }
     await api.closeStickyNote(noteId);
-  };
+  }, [noteId, persistNow]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.key !== "Escape") return;
+      if (isCollapsedRef.current) return;
+      e.preventDefault();
+      if (loadError) {
+        void api.closeStickyNote(noteId);
+      } else {
+        void handleCloseSticky();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleCloseSticky, loadError, noteId]);
 
   const handleExpandToMainBoard = async () => {
     if (hasPendingLocalChanges() && editorRef.current) {
@@ -1078,8 +1100,8 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             type="button"
             onClick={() => void handleCloseSticky()}
             title={t(
-              "Fechar Post-it flutuante (a nota continua salva no mural)",
-              "Close floating sticky note (note stays saved on the board)"
+              "Fechar Post-it flutuante (Esc) — a nota continua salva no mural",
+              "Close floating sticky note (Esc) — note stays saved on the board"
             )}
             className="p-1 rounded opacity-75 hover:opacity-100 hover:bg-rose-500/25 transition"
           >

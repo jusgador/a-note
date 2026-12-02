@@ -6,6 +6,7 @@ import {
   Globe,
   KeyRound,
   Keyboard,
+  Monitor,
   Palette,
   PanelRight,
   Plus,
@@ -32,7 +33,7 @@ import {
   type VaultSummary,
 } from "../types";
 
-export type SettingsTab = "appearance" | "dock" | "shortcuts" | "cloud" | "security";
+export type SettingsTab = "appearance" | "dock" | "startup" | "shortcuts" | "cloud" | "security";
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -112,7 +113,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const { t, colorLabel, setPreviewLanguage } = useI18n();
   const safeInitialTab: SettingsTab =
-    isMobile && (initialTab === "dock" || initialTab === "shortcuts") ? "appearance" : initialTab;
+    isMobile && (initialTab === "dock" || initialTab === "startup" || initialTab === "shortcuts")
+      ? "appearance"
+      : initialTab;
   const [tab, setTab] = useState<SettingsTab>(safeInitialTab);
   const [draft, setDraft] = useState<AppSettings>({
     ...DEFAULT_SETTINGS,
@@ -179,7 +182,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         return;
       }
       if (res.autostartError) {
-        setTab("dock");
+        setTab("startup");
         setSaveFeedback(res.autostartError);
         return;
       }
@@ -350,8 +353,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     {
       id: "dock",
       label: t("Post-its & Borda", "Stickies & Edge Dock"),
-      desc: t("Ancoragem e Windows", "Docking & startup"),
+      desc: t("Ancoragem e opacidade", "Docking & opacity"),
       icon: PanelRight,
+    },
+    {
+      id: "startup",
+      label: t("Inicialização & Bandeja", "Startup & Tray"),
+      desc: t("Windows, bandeja e RAM", "Windows, tray & memory"),
+      icon: Monitor,
     },
     {
       id: "shortcuts",
@@ -374,7 +383,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   ];
 
   const visibleTabs = isMobile
-    ? tabs.filter((item) => item.id !== "dock" && item.id !== "shortcuts")
+    ? tabs.filter((item) => item.id !== "dock" && item.id !== "startup" && item.id !== "shortcuts")
     : tabs;
 
   return (
@@ -664,10 +673,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </>
           )}
 
-          {/* TAB 2: STIKI EDGE DOCKING & WINDOWS AUTOSTART */}
+          {/* TAB 2: STIKI EDGE DOCKING */}
           {tab === "dock" && (
-            <>
-              <section className="space-y-3">
+            <section className="space-y-3">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
                   <PanelRight className="w-4 h-4 text-amber-700" />
                   {t("Ancoragem na Borda da Tela (Estilo Stiki)", "Screen Edge Docking (Stiki Style)")}
@@ -805,12 +813,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </section>
+          )}
 
-              {/* Windows Autostart & Restore */}
-              <section className="space-y-2.5 pt-1 border-t border-[#e5dfd3]">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-[#57534e]">
-                  {t("Inicialização & Bandeja do Windows", "Windows Startup & System Tray")}
-                </h3>
+          {/* TAB 3: WINDOWS STARTUP & SYSTEM TRAY */}
+          {tab === "startup" && (
+            <section className="space-y-2.5">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
+                <Monitor className="w-4 h-4 text-amber-700" />
+                {t("Inicialização & Bandeja do Windows", "Windows Startup & System Tray")}
+              </h3>
 
                 <label className="flex items-center justify-between p-3 rounded-lg bg-white border border-[#d6cfc2] cursor-pointer">
                   <div>
@@ -907,11 +918,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-4 h-4 shrink-0 accent-amber-600"
                   />
                 </label>
-              </section>
-            </>
+            </section>
           )}
 
-          {/* TAB 3: GLOBAL SHORTCUTS WITH INTERACTIVE RECORDER & CONFLICT DETECTION */}
+          {/* TAB 4: GLOBAL SHORTCUTS WITH INTERACTIVE RECORDER & CONFLICT DETECTION */}
           {tab === "shortcuts" && (
             <section className="space-y-3">
               <div className="flex items-center justify-between">

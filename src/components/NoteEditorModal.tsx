@@ -94,6 +94,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const lastSavedSeqRef = useRef(0);
   const pendingRemoteNoteRef = useRef<Note | null>(null);
   const scheduleSaveRef = useRef<() => void>(() => {});
+  const closingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
@@ -296,7 +297,9 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     };
   }, [vaultId, applyRemoteNote]);
 
-  const handleClose = async () => {
+  const handleClose = useCallback(async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     const hasPending =
       saveTimerRef.current !== null ||
       activeSaveLoopRef.current !== null ||
@@ -305,7 +308,17 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       await persistNow();
     }
     onClose();
-  };
+  }, [persistNow, onClose]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.key !== "Escape") return;
+      e.preventDefault();
+      void handleClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleClose]);
 
   const handleFilesAdded = async (files: FileList | File[]) => {
     const arr = Array.from(files);
@@ -512,7 +525,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           </button>
           <button
             onClick={() => void handleClose()}
-            title={t("Fechar (salva automaticamente)", "Close (auto-saves)")}
+            title={t("Fechar (Esc) — salva automaticamente", "Close (Esc) — auto-saves")}
             className="p-1.5 rounded-lg hover:bg-black/10"
           >
             <X className="w-4 h-4" />
