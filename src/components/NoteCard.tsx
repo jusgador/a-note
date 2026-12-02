@@ -23,6 +23,12 @@ interface NoteCardProps {
   index: number;
   inTrash: boolean;
   isFloatingOpen: boolean;
+  isDragSource?: boolean;
+  isOverlay?: boolean;
+  overlayActionBadge?: {
+    label: string;
+    tone: "trash" | "archive" | "restore";
+  } | null;
   onOpen: (note: Note) => void;
   onDetachSticky: (note: Note) => void;
   onTogglePin: (note: Note) => void;
@@ -31,6 +37,7 @@ interface NoteCardProps {
   onRestore: (note: Note) => void;
   onDeletePermanent: (note: Note) => void;
   onContextMenu?: (e: React.MouseEvent, note: Note) => void;
+  onDragPointerDown?: (e: React.PointerEvent<HTMLDivElement>, note: Note) => void;
 }
 
 export const NoteCard: React.FC<NoteCardProps> = ({
@@ -41,6 +48,9 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   index,
   inTrash,
   isFloatingOpen,
+  isDragSource = false,
+  isOverlay = false,
+  overlayActionBadge = null,
   onOpen,
   onDetachSticky,
   onTogglePin,
@@ -49,6 +59,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   onRestore,
   onDeletePermanent,
   onContextMenu,
+  onDragPointerDown,
 }) => {
   const appearance = resolveNoteAppearance(note.color, customColors, theme, "card");
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
@@ -91,18 +102,105 @@ export const NoteCard: React.FC<NoteCardProps> = ({
       ? "rounded-xl shadow-sm hover:shadow-md"
       : "rounded-xl shadow-lg hover:bg-white/[0.13]";
 
+  const placeholderBorderClass =
+    theme === "modern"
+      ? "border-cyan-400/50 bg-cyan-500/10"
+      : theme === "minimal"
+      ? "border-slate-400/70 bg-slate-200/50"
+      : "border-amber-600/45 bg-amber-900/[0.06]";
+
+  const badgeToneClass =
+    overlayActionBadge?.tone === "trash"
+      ? "bg-rose-600 text-white border-rose-400/60"
+      : overlayActionBadge?.tone === "archive"
+      ? "bg-amber-600 text-white border-amber-300/60"
+      : "bg-emerald-600 text-white border-emerald-300/60";
+
+  if (isDragSource && !isOverlay) {
+    return (
+      <div
+        data-note-card-id={note.id}
+        data-note-pinned={note.pinned ? "true" : "false"}
+        className={`relative border-2 border-dashed rounded-lg select-none transition-all duration-150 overflow-hidden ${placeholderBorderClass}`}
+      >
+        {/* Invisible mirror to preserve exact card height in the grid */}
+        <div className="invisible pointer-events-none flex flex-col">
+          {theme === "classic" && <div className="h-2 w-full" />}
+          {thumbUrl && <div className="w-full h-36" />}
+          <div className="p-3.5 space-y-2 flex-1 note-typography">
+            <div className="flex items-start justify-between gap-2">
+              {note.title ? (
+                <h3 className="font-bold text-[1.02em] leading-snug break-words">{note.title}</h3>
+              ) : (
+                <span className="text-xs italic">Sem título</span>
+              )}
+            </div>
+            {note.contentHtml && (
+              <div
+                className="note-preview text-[0.92em] leading-relaxed max-h-44 overflow-hidden break-words"
+                dangerouslySetInnerHTML={{ __html: note.contentHtml }}
+              />
+            )}
+            {(note.tags.length > 0 || note.attachments.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1 pt-1">
+                {note.tags.map((tag) => (
+                  <span key={tag} className="text-[11px] px-1.5 py-0.5 rounded font-medium">
+                    #{tag}
+                  </span>
+                ))}
+                {note.attachments.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded">
+                    1 anexo
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="px-2.5 py-1.5 h-[30px]" />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      onClick={() => onOpen(note)}
+      data-note-card-id={isOverlay ? undefined : note.id}
+      data-note-pinned={isOverlay ? undefined : note.pinned ? "true" : "false"}
+      onPointerDown={
+        !isOverlay && onDragPointerDown ? (e) => onDragPointerDown(e, note) : undefined
+      }
+      onClick={isOverlay ? undefined : () => onOpen(note)}
       onContextMenu={(e) => {
-        if (!onContextMenu) return;
+        if (isOverlay || !onContextMenu) return;
         e.preventDefault();
         e.stopPropagation();
         onContextMenu(e, note);
       }}
       style={appearance.cardStyle}
-      className={`group relative border cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:rotate-0 flex flex-col overflow-hidden ${appearance.cardClass} ${shapeClass} ${rotationClass}`}
+      className={`group relative border select-none flex flex-col overflow-hidden ${appearance.cardClass} ${
+        isOverlay
+          ? `${
+              theme === "classic" ? "postit-fold rounded-sm" : "rounded-xl"
+            } note-drag-overlay pointer-events-none ring-2 ring-black/15`
+          : `cursor-grab active:cursor-grabbing transition-all duration-150 hover:-translate-y-0.5 hover:rotate-0 ${shapeClass} ${rotationClass}`
+      }`}
     >
+      {/* Floating action indicator when dragging over a sidebar target */}
+      {isOverlay && overlayActionBadge && (
+        <div
+          className={`absolute top-2 right-2 z-20 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-md flex items-center gap-1.5 ${badgeToneClass}`}
+        >
+          {overlayActionBadge.tone === "trash" ? (
+            <Trash2 className="w-3 h-3" />
+          ) : overlayActionBadge.tone === "archive" ? (
+            <Archive className="w-3 h-3" />
+          ) : (
+            <RotateCcw className="w-3 h-3" />
+          )}
+          <span>{overlayActionBadge.label}</span>
+        </div>
+      )}
+
       {/* Classic top adhesive tape strip */}
       {theme === "classic" && (
         <div
@@ -117,7 +215,8 @@ export const NoteCard: React.FC<NoteCardProps> = ({
           <img
             src={thumbUrl}
             alt={firstImage?.filename}
-            className="w-full h-36 object-cover"
+            draggable={false}
+            className="w-full h-36 object-cover pointer-events-none"
           />
         </div>
       )}
@@ -199,7 +298,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
             month: "short",
           })}
         </span>
-        <div className="flex items-center gap-1">
+        <div data-no-drag="true" className="flex items-center gap-1">
           {inTrash ? (
             <>
               <button

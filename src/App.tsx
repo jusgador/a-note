@@ -44,6 +44,50 @@ import {
 
 type NavSection = "notes" | "archived" | "trash";
 
+interface ActiveDrag {
+  note: Note;
+  originSection: NavSection;
+  initialPinned: boolean;
+  previewPinned: boolean;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  initialLeft: number;
+  initialTop: number;
+  hoveredSidebarTarget: NavSection | null;
+}
+
+interface PendingDrag {
+  note: Note;
+  originSection: NavSection;
+  startX: number;
+  startY: number;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  pointerId: number;
+  holdTimer: number | null;
+}
+
+function getSidebarDropBadge(
+  origin: NavSection,
+  target: NavSection
+): { label: string; tone: "trash" | "archive" | "restore" } {
+  if (target === "trash") {
+    return { label: "Mover para lixeira", tone: "trash" };
+  }
+  if (target === "archived") {
+    return {
+      label: origin === "trash" ? "Restaurar e arquivar" : "Arquivar nota",
+      tone: "archive",
+    };
+  }
+  return {
+    label: origin === "trash" ? "Restaurar nota" : "Desarquivar",
+    tone: "restore",
+  };
+}
+
 export default function App() {
   const [vaults, setVaults] = useState<VaultSummary[]>([]);
   const [activeVaultId, setActiveVaultId] = useState<string | null>(null);
@@ -76,6 +120,20 @@ export default function App() {
     vaultName: string;
     recoveryKey: string;
   } | null>(null);
+
+  // Drag-and-drop state & refs (pointer-based for smooth WebView2 compatibility)
+  const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
+  const [dragPreviewNotes, setDragPreviewNotes] = useState<Note[] | null>(null);
+  const boardScrollRef = useRef<HTMLDivElement | null>(null);
+  const dragOverlayRef = useRef<HTMLDivElement | null>(null);
+  const activeDragRef = useRef<ActiveDrag | null>(null);
+  const pendingDragRef = useRef<PendingDrag | null>(null);
+  const dragPreviewNotesRef = useRef<Note[] | null>(null);
+  const originalNotesRef = useRef<Note[] | null>(null);
+  const lastSwapRef = useRef<{ id: string; x: number; y: number } | null>(null);
+  const suppressClickUntilRef = useRef<number>(0);
+  const pointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const autoScrollRafRef = useRef<number | null>(null);
 
   const activeVault = useMemo(
     () => vaults.find((v) => v.id === activeVaultId) ?? null,
@@ -719,6 +777,452 @@ export default function App() {
     }
   };
 
+  const handleOpenNote = useCallback((note: Note) => {
+    if (Date.now() < suppressClickUntilRef.current) return;
+    setEditingNote(note);
+  }, []);
+
+  // Keep latest state/callbacks accessible inside window pointer listeners without stale closures
+  const dragContextRef = useRef({
+    notes,
+    section,
+    activeVault,
+    handleSaveNote,
+    handleMoveToTrash,
+    scheduleCloudSyncOnSave,
+  });
+  dragContextRef.current = {
+    notes,
+    section,
+    activeVault,
+    handleSaveNote,
+    handleMoveToTrash,
+    scheduleCloudSyncOnSave,
+  };
+
+  const stopAutoScroll = useCallback(() => {
+    if (autoScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(autoScrollRafRef.current);
+      autoScrollRafRef.current = null;
+    }
+  }, []);
+
+  const clearPendingDrag = useCallback(() => {
+    const pending = pendingDragRef.current;
+    if (pending) {
+      if (pending.holdTimer !== null) {
+        window.clearTimeout(pending.holdTimer);
+      }
+      pendingDragRef.current = null;
+    }
+  }, []);
+
+  const startAutoScroll = useCallback(() => {
+    stopAutoScroll();
+    const tick = () => {
+      if (!activeDragRef.current) {
+        autoScrollRafRef.current = null;
+        return;
+      }
+      const container = boardScrollRef.current;
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        const { x, y } = pointerPosRef.current;
+        if (x >= rect.left && x <= rect.right) {
+          const edge = 56;
+          if (y < rect.top + edge && y > rect.top - 40) {
+            const intensity = Math.max(0.2, (rect.top + edge - y) / edge);
+            container.scrollTop -= Math.round(14 * intensity);
+          } else if (y > rect.bottom - edge && y < rect.bottom + 40) {
+            const intensity = Math.max(0.2, (y - (rect.bottom - edge)) / edge);
+            container.scrollTop += Math.round(14 * intensity);
+          }
+        }
+      }
+      autoScrollRafRef.current = window.requestAnimationFrame(tick);
+    };
+    autoScrollRafRef.current = window.requestAnimationFrame(tick);
+  }, [stopAutoScroll]);
+
+  const activateDrag = useCallback(
+    (pending: PendingDrag, clientX: number, clientY: number) => {
+      clearPendingDrag();
+      const currentNotes = dragContextRef.current.notes;
+      originalNotesRef.current = currentNotes;
+      dragPreviewNotesRef.current = currentNotes;
+      setDragPreviewNotes(currentNotes);
+      lastSwapRef.current = null;
+      pointerPosRef.current = { x: clientX, y: clientY };
+
+      const drag: ActiveDrag = {
+        note: pending.note,
+        originSection: pending.originSection,
+        initialPinned: pending.note.pinned,
+        previewPinned: pending.note.pinned,
+        offsetX: pending.offsetX,
+        offsetY: pending.offsetY,
+        width: Math.min(Math.max(pending.width, 200), 320),
+        initialLeft: clientX - pending.offsetX,
+        initialTop: clientY - pending.offsetY,
+        hoveredSidebarTarget: null,
+      };
+      activeDragRef.current = drag;
+      setActiveDrag(drag);
+      setContextMenu(null);
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "grabbing";
+      startAutoScroll();
+    },
+    [clearPendingDrag, startAutoScroll]
+  );
+
+  const updateDragAtPoint = useCallback((clientX: number, clientY: number) => {
+    const drag = activeDragRef.current;
+    if (!drag) return;
+
+    pointerPosRef.current = { x: clientX, y: clientY };
+
+    if (dragOverlayRef.current) {
+      const left = clientX - drag.offsetX;
+      const top = clientY - drag.offsetY;
+      dragOverlayRef.current.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+    }
+
+    // 1. Check sidebar drop targets first (Arquivadas, Lixeira, Notas)
+    let hitSidebar: NavSection | null = null;
+    const sidebarTargets = document.querySelectorAll<HTMLElement>("[data-sidebar-drop]");
+    for (const el of sidebarTargets) {
+      const rect = el.getBoundingClientRect();
+      const pad = 4;
+      if (
+        clientX >= rect.left - pad &&
+        clientX <= rect.right + pad &&
+        clientY >= rect.top - pad &&
+        clientY <= rect.bottom + pad
+      ) {
+        const target = el.dataset.sidebarDrop as NavSection | undefined;
+        if (target && target !== drag.originSection) {
+          hitSidebar = target;
+        }
+        break;
+      }
+    }
+
+    if (hitSidebar !== drag.hoveredSidebarTarget) {
+      drag.hoveredSidebarTarget = hitSidebar;
+      setActiveDrag({ ...drag });
+    }
+
+    if (hitSidebar) {
+      return;
+    }
+
+    // 2. Check grid cards for live reordering
+    const preview = dragPreviewNotesRef.current;
+    if (!preview) return;
+
+    const cardEls = document.querySelectorAll<HTMLElement>("[data-note-card-id]");
+    let hitCardId: string | null = null;
+    for (const el of cardEls) {
+      const rect = el.getBoundingClientRect();
+      if (
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        hitCardId = el.dataset.noteCardId ?? null;
+        break;
+      }
+    }
+
+    if (hitCardId && hitCardId !== drag.note.id) {
+      const lastSwap = lastSwapRef.current;
+      if (
+        lastSwap &&
+        lastSwap.id === hitCardId &&
+        Math.hypot(clientX - lastSwap.x, clientY - lastSwap.y) < 28
+      ) {
+        return;
+      }
+
+      const fromIdx = preview.findIndex((n) => n.id === drag.note.id);
+      const toIdx = preview.findIndex((n) => n.id === hitCardId);
+      if (fromIdx !== -1 && toIdx !== -1 && fromIdx !== toIdx) {
+        const next = [...preview];
+        const [moved] = next.splice(fromIdx, 1);
+        const targetNote = preview[toIdx];
+        if (drag.originSection === "notes" && moved.pinned !== targetNote.pinned) {
+          next.splice(toIdx, 0, { ...moved, pinned: targetNote.pinned });
+          drag.previewPinned = targetNote.pinned;
+          setActiveDrag({ ...drag });
+        } else {
+          next.splice(toIdx, 0, moved);
+        }
+        dragPreviewNotesRef.current = next;
+        setDragPreviewNotes(next);
+        lastSwapRef.current = { id: hitCardId, x: clientX, y: clientY };
+      }
+      return;
+    }
+
+    // 3. Allow dropping into empty space of the Pinned or Regular section to pin/unpin
+    if (!hitCardId && drag.originSection === "notes") {
+      const sections = document.querySelectorAll<HTMLElement>("[data-drop-section]");
+      for (const el of sections) {
+        const rect = el.getBoundingClientRect();
+        if (
+          clientX >= rect.left &&
+          clientX <= rect.right &&
+          clientY >= rect.top &&
+          clientY <= rect.bottom
+        ) {
+          const secKind = el.dataset.dropSection;
+          if (secKind === "pinned" && !drag.previewPinned) {
+            const fromIdx = preview.findIndex((n) => n.id === drag.note.id);
+            if (fromIdx !== -1) {
+              const next = [...preview];
+              const [moved] = next.splice(fromIdx, 1);
+              let lastPinnedIdx = -1;
+              next.forEach((n, idx) => {
+                if (!n.deletedAt && !n.archived && n.pinned) lastPinnedIdx = idx;
+              });
+              next.splice(lastPinnedIdx + 1, 0, { ...moved, pinned: true });
+              drag.previewPinned = true;
+              dragPreviewNotesRef.current = next;
+              setDragPreviewNotes(next);
+              setActiveDrag({ ...drag });
+            }
+          } else if (secKind === "regular" && drag.previewPinned) {
+            const fromIdx = preview.findIndex((n) => n.id === drag.note.id);
+            if (fromIdx !== -1) {
+              const next = [...preview];
+              const [moved] = next.splice(fromIdx, 1);
+              const firstRegularIdx = next.findIndex(
+                (n) => !n.deletedAt && !n.archived && !n.pinned
+              );
+              const insertAt = firstRegularIdx === -1 ? next.length : firstRegularIdx;
+              next.splice(insertAt, 0, { ...moved, pinned: false });
+              drag.previewPinned = false;
+              dragPreviewNotesRef.current = next;
+              setDragPreviewNotes(next);
+              setActiveDrag({ ...drag });
+            }
+          }
+          break;
+        }
+      }
+    }
+  }, []);
+
+  const finishDrag = useCallback(
+    (cancelled: boolean) => {
+      clearPendingDrag();
+      stopAutoScroll();
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+
+      const drag = activeDragRef.current;
+      if (!drag) return;
+
+      const finalNotes = dragPreviewNotesRef.current;
+      const origNotes = originalNotesRef.current;
+
+      activeDragRef.current = null;
+      dragPreviewNotesRef.current = null;
+      originalNotesRef.current = null;
+      lastSwapRef.current = null;
+      suppressClickUntilRef.current = Date.now() + 280;
+
+      setActiveDrag(null);
+      setDragPreviewNotes(null);
+
+      if (cancelled) return;
+
+      const ctx = dragContextRef.current;
+
+      // Sidebar drop actions: Lixeira / Arquivadas / Notas
+      if (drag.hoveredSidebarTarget) {
+        const target = drag.hoveredSidebarTarget;
+        if (target === "trash") {
+          void ctx
+            .handleMoveToTrash(drag.note)
+            .then(() => setToastMsg("Nota movida para a lixeira."))
+            .catch(() => setToastMsg("Não foi possível mover a nota para a lixeira."));
+        } else if (target === "archived") {
+          const updated: Note = {
+            ...drag.note,
+            deletedAt: null,
+            archived: true,
+            pinned: false,
+          };
+          void ctx
+            .handleSaveNote(updated)
+            .then(() =>
+              setToastMsg(
+                drag.originSection === "trash"
+                  ? "Nota restaurada e arquivada."
+                  : "Nota arquivada."
+              )
+            )
+            .catch(() => setToastMsg("Não foi possível arquivar a nota."));
+        } else if (target === "notes") {
+          const updated: Note = {
+            ...drag.note,
+            deletedAt: null,
+            archived: false,
+          };
+          void ctx
+            .handleSaveNote(updated)
+            .then(() =>
+              setToastMsg(
+                drag.originSection === "trash"
+                  ? "Nota restaurada da lixeira."
+                  : "Nota desarquivada."
+              )
+            )
+            .catch(() => setToastMsg("Não foi possível mover a nota para Notas."));
+        }
+        return;
+      }
+
+      // Board reorder persistence
+      if (!finalNotes || !origNotes || !ctx.activeVault) return;
+      const orderChanged =
+        finalNotes.length === origNotes.length &&
+        finalNotes.some((n, idx) => n.id !== origNotes[idx].id);
+      const pinChanged = drag.previewPinned !== drag.initialPinned;
+
+      if (!orderChanged && !pinChanged) return;
+
+      const vaultId = ctx.activeVault.id;
+      const orderedIds = finalNotes.map((n) => n.id);
+      const pinChange = pinChanged
+        ? { noteId: drag.note.id, pinned: drag.previewPinned }
+        : undefined;
+
+      // Optimistic UI update before persisting
+      setNotes(finalNotes);
+
+      void api
+        .reorderNotes(vaultId, orderedIds, pinChange)
+        .then((persisted) => {
+          setNotes(persisted);
+          ctx.scheduleCloudSyncOnSave(vaultId);
+        })
+        .catch((err) => {
+          console.error("Erro ao reordenar notas:", err);
+          setNotes(origNotes);
+          setToastMsg("Não foi possível salvar a nova ordem das notas.");
+        });
+    },
+    [clearPendingDrag, stopAutoScroll]
+  );
+
+  // Global listeners while a drag is pending or active
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const pending = pendingDragRef.current;
+      if (pending && e.pointerId === pending.pointerId) {
+        const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY);
+        if (dist >= 6) {
+          activateDrag(pending, e.clientX, e.clientY);
+          updateDragAtPoint(e.clientX, e.clientY);
+        }
+        return;
+      }
+      if (activeDragRef.current) {
+        updateDragAtPoint(e.clientX, e.clientY);
+      }
+    };
+
+    const onPointerUp = () => {
+      if (pendingDragRef.current || activeDragRef.current) {
+        finishDrag(false);
+      }
+    };
+
+    const onPointerCancel = () => {
+      if (pendingDragRef.current || activeDragRef.current) {
+        finishDrag(true);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && (pendingDragRef.current || activeDragRef.current)) {
+        finishDrag(true);
+      }
+    };
+
+    const onWindowBlur = () => {
+      if (pendingDragRef.current || activeDragRef.current) {
+        finishDrag(true);
+      }
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onWindowBlur);
+
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onWindowBlur);
+      clearPendingDrag();
+      stopAutoScroll();
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    };
+  }, [activateDrag, updateDragAtPoint, finishDrag, clearPendingDrag, stopAutoScroll]);
+
+  // Cancel any active drag if the vault locks or switches
+  useEffect(() => {
+    if (!activeVault?.unlocked) {
+      finishDrag(true);
+    }
+  }, [activeVault?.id, activeVault?.unlocked, finishDrag]);
+
+  const handleNoteDragPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, note: Note) => {
+      if (e.button !== 0 || !activeVault?.unlocked) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest("button, a, input, [data-no-drag='true']")) {
+        return;
+      }
+
+      clearPendingDrag();
+      const cardRect = e.currentTarget.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const offsetX = Math.min(Math.max(startX - cardRect.left, 16), cardRect.width - 16);
+      const offsetY = Math.min(Math.max(startY - cardRect.top, 12), Math.min(cardRect.height - 12, 80));
+
+      const pending: PendingDrag = {
+        note,
+        originSection: section,
+        startX,
+        startY,
+        offsetX,
+        offsetY,
+        width: cardRect.width,
+        pointerId: e.pointerId,
+        holdTimer: window.setTimeout(() => {
+          if (pendingDragRef.current === pending) {
+            activateDrag(pending, pending.startX, pending.startY);
+          }
+        }, 220),
+      };
+      pendingDragRef.current = pending;
+    },
+    [activeVault?.unlocked, section, clearPendingDrag, activateDrag]
+  );
+
+  const displayedNotes = dragPreviewNotes ?? notes;
+
   const allTags = useMemo(() => {
     const set = new Set<string>();
     notes
@@ -729,7 +1233,7 @@ export default function App() {
 
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return notes.filter((n) => {
+    return displayedNotes.filter((n) => {
       if (section === "trash" && !n.deletedAt) return false;
       if (section === "archived" && (n.deletedAt || !n.archived)) return false;
       if (section === "notes" && (n.deletedAt || n.archived)) return false;
@@ -741,7 +1245,7 @@ export default function App() {
         n.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [notes, section, selectedTag, search]);
+  }, [displayedNotes, section, selectedTag, search]);
 
   const pinnedNotes = useMemo(
     () => (section === "notes" ? filteredNotes.filter((n) => n.pinned) : []),
@@ -906,7 +1410,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Navigation Views */}
+        {/* Navigation Views (also act as drag-and-drop targets) */}
         <div className="p-3 space-y-1">
           {(
             [
@@ -917,23 +1421,88 @@ export default function App() {
           ).map((item) => {
             const Icon = item.icon;
             const active = section === item.id && !selectedTag;
+            const isValidDrop = activeDrag !== null && activeDrag.originSection !== item.id;
+            const isDropHover = activeDrag?.hoveredSidebarTarget === item.id;
+
+            let dropStyleClass = "";
+            if (isDropHover) {
+              if (item.id === "trash") {
+                dropStyleClass = isModern
+                  ? "bg-rose-500/30 text-rose-100 border border-rose-400 ring-2 ring-rose-400/50 scale-[1.03] font-bold shadow-md"
+                  : "bg-rose-100 text-rose-800 border border-rose-400 ring-2 ring-rose-300 scale-[1.03] font-bold shadow-sm";
+              } else if (item.id === "archived") {
+                dropStyleClass = isModern
+                  ? "bg-amber-500/30 text-amber-100 border border-amber-400 ring-2 ring-amber-400/50 scale-[1.03] font-bold shadow-md"
+                  : "bg-amber-100 text-amber-900 border border-amber-400 ring-2 ring-amber-300 scale-[1.03] font-bold shadow-sm";
+              } else {
+                dropStyleClass = isModern
+                  ? "bg-emerald-500/30 text-emerald-100 border border-emerald-400 ring-2 ring-emerald-400/50 scale-[1.03] font-bold shadow-md"
+                  : "bg-emerald-100 text-emerald-900 border border-emerald-400 ring-2 ring-emerald-300 scale-[1.03] font-bold shadow-sm";
+              }
+            } else if (isValidDrop) {
+              if (item.id === "trash") {
+                dropStyleClass = isModern
+                  ? "border border-dashed border-rose-400/45 bg-rose-500/10 text-rose-200 opacity-100"
+                  : "border border-dashed border-rose-400/60 bg-rose-50/80 text-rose-800 opacity-100";
+              } else if (item.id === "archived") {
+                dropStyleClass = isModern
+                  ? "border border-dashed border-amber-400/45 bg-amber-500/10 text-amber-200 opacity-100"
+                  : "border border-dashed border-amber-500/60 bg-amber-50/80 text-amber-900 opacity-100";
+              } else {
+                dropStyleClass = isModern
+                  ? "border border-dashed border-emerald-400/45 bg-emerald-500/10 text-emerald-200 opacity-100"
+                  : "border border-dashed border-emerald-500/60 bg-emerald-50/80 text-emerald-900 opacity-100";
+              }
+            }
+
+            const dropActionShortLabel =
+              item.id === "trash"
+                ? "Lixeira"
+                : item.id === "archived"
+                ? "Arquivar"
+                : activeDrag?.originSection === "trash"
+                ? "Restaurar"
+                : "Mover";
+
             return (
               <button
                 key={item.id}
+                data-sidebar-drop={item.id}
                 onClick={() => {
                   setSection(item.id);
                   setSelectedTag(null);
                 }}
-                className={`w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-xs font-medium transition ${
-                  active
+                className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium transition-all duration-150 ${
+                  isDropHover || isValidDrop
+                    ? dropStyleClass
+                    : active
                     ? isModern
-                      ? "bg-white/15 text-white"
-                      : "bg-black/10 font-bold"
-                    : "hover:bg-black/5 opacity-80"
+                      ? "bg-white/15 text-white border border-transparent"
+                      : "bg-black/10 font-bold border border-transparent"
+                    : "hover:bg-black/5 opacity-80 border border-transparent"
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span>{item.label}</span>
+                <span className="flex items-center gap-2.5">
+                  <Icon
+                    className={`w-4 h-4 transition-transform ${isDropHover ? "scale-125" : ""}`}
+                  />
+                  <span>{item.label}</span>
+                </span>
+                {isValidDrop && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                      isDropHover
+                        ? item.id === "trash"
+                          ? "bg-rose-600 text-white"
+                          : item.id === "archived"
+                          ? "bg-amber-600 text-white"
+                          : "bg-emerald-600 text-white"
+                        : "opacity-65"
+                    }`}
+                  >
+                    {isDropHover ? "Soltar" : dropActionShortLabel}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1100,6 +1669,7 @@ export default function App() {
           />
         ) : (
           <div
+            ref={boardScrollRef}
             onContextMenu={openBoardContextMenu}
             className="flex-1 overflow-y-auto p-5 space-y-6"
           >
@@ -1145,7 +1715,7 @@ export default function App() {
 
             {/* Pinned Notes */}
             {pinnedNotes.length > 0 && (
-              <section className="space-y-2.5">
+              <section data-drop-section="pinned" className="space-y-2.5">
                 <h2
                   className={`text-[11px] font-bold uppercase tracking-wider ${
                     isModern ? "text-slate-400" : "text-[#78716c]"
@@ -1164,7 +1734,8 @@ export default function App() {
                       index={i}
                       inTrash={false}
                       isFloatingOpen={openStickyIds.includes(n.id)}
-                      onOpen={setEditingNote}
+                      isDragSource={activeDrag?.note.id === n.id}
+                      onOpen={handleOpenNote}
                       onDetachSticky={(note) => void handleDetachSticky(note)}
                       onTogglePin={(note) => void handleTogglePin(note)}
                       onToggleArchive={(note) => void handleToggleArchive(note)}
@@ -1172,6 +1743,7 @@ export default function App() {
                       onRestore={(note) => void handleRestore(note)}
                       onDeletePermanent={(note) => void handleDeletePermanent(note)}
                       onContextMenu={(e, note) => openNoteContextMenu(e, note, false)}
+                      onDragPointerDown={handleNoteDragPointerDown}
                     />
                   ))}
                 </div>
@@ -1180,7 +1752,7 @@ export default function App() {
 
             {/* Regular / Archived / Trash Notes */}
             {regularNotes.length > 0 ? (
-              <section className="space-y-2.5">
+              <section data-drop-section="regular" className="space-y-2.5">
                 {pinnedNotes.length > 0 && (
                   <h2
                     className={`text-[11px] font-bold uppercase tracking-wider ${
@@ -1201,7 +1773,8 @@ export default function App() {
                       index={i + pinnedNotes.length}
                       inTrash={section === "trash"}
                       isFloatingOpen={openStickyIds.includes(n.id)}
-                      onOpen={setEditingNote}
+                      isDragSource={activeDrag?.note.id === n.id}
+                      onOpen={handleOpenNote}
                       onDetachSticky={(note) => void handleDetachSticky(note)}
                       onTogglePin={(note) => void handleTogglePin(note)}
                       onToggleArchive={(note) => void handleToggleArchive(note)}
@@ -1211,6 +1784,7 @@ export default function App() {
                       onContextMenu={(e, note) =>
                         openNoteContextMenu(e, note, section === "trash")
                       }
+                      onDragPointerDown={handleNoteDragPointerDown}
                     />
                   ))}
                 </div>
@@ -1391,6 +1965,51 @@ export default function App() {
           entries={contextMenu.entries}
           onClose={() => setContextMenu(null)}
         />
+      )}
+
+      {/* Floating dragged note preview */}
+      {activeDrag && activeVault && (
+        <div
+          ref={dragOverlayRef}
+          style={{
+            width: activeDrag.width,
+            transform: `translate3d(${pointerPosRef.current.x - activeDrag.offsetX}px, ${
+              pointerPosRef.current.y - activeDrag.offsetY
+            }px, 0)`,
+          }}
+          className="fixed top-0 left-0 z-50 pointer-events-none"
+        >
+          <div
+            className={`transition-transform duration-150 ${
+              activeDrag.hoveredSidebarTarget
+                ? "scale-[0.84] -rotate-2 opacity-95"
+                : "scale-[1.03] rotate-[1.2deg]"
+            }`}
+          >
+            <NoteCard
+              vaultId={activeVault.id}
+              note={activeDrag.note}
+              theme={theme}
+              customColors={settings.customColors}
+              index={0}
+              inTrash={activeDrag.originSection === "trash"}
+              isFloatingOpen={openStickyIds.includes(activeDrag.note.id)}
+              isOverlay
+              overlayActionBadge={
+                activeDrag.hoveredSidebarTarget
+                  ? getSidebarDropBadge(activeDrag.originSection, activeDrag.hoveredSidebarTarget)
+                  : null
+              }
+              onOpen={() => {}}
+              onDetachSticky={() => {}}
+              onTogglePin={() => {}}
+              onToggleArchive={() => {}}
+              onMoveToTrash={() => {}}
+              onRestore={() => {}}
+              onDeletePermanent={() => {}}
+            />
+          </div>
+        </div>
       )}
 
       {toastMsg && (

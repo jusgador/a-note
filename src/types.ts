@@ -42,6 +42,7 @@ export interface Note {
   createdAt: string;
   updatedAt: string;
   revision: number;
+  sortOrder?: number | null;
 }
 
 export type KeySlotKind =

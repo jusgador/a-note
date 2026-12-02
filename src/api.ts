@@ -104,6 +104,17 @@ export const api = {
   listNotes: (vaultId: string) => invoke<Note[]>("list_notes", { vaultId }),
   getNote: (vaultId: string, noteId: string) => invoke<Note>("get_note", { vaultId, noteId }),
   saveNote: (vaultId: string, note: Note) => invoke<Note>("save_note", { vaultId, note }),
+  reorderNotes: (
+    vaultId: string,
+    orderedIds: string[],
+    pinChange?: { noteId: string; pinned: boolean }
+  ) =>
+    invoke<Note[]>("reorder_notes", {
+      vaultId,
+      orderedIds,
+      pinnedNoteId: pinChange ? pinChange.noteId : null,
+      pinnedValue: pinChange ? pinChange.pinned : null,
+    }),
   createQuickStickyNote: (vaultId?: string | null) =>
     invoke<Note>("create_quick_sticky_note", { vaultId: vaultId ?? null }),
   deleteNotePermanently: (vaultId: string, noteId: string) =>

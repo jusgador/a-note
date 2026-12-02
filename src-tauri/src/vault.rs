@@ -194,6 +194,7 @@ impl VaultManager {
             created_at: now.clone(),
             updated_at: now.clone(),
             revision: 1,
+            sort_order: None,
         };
 
         let payload = VaultPayload {
@@ -885,6 +886,7 @@ impl VaultManager {
             created_at: now.clone(),
             updated_at: now,
             revision: 0,
+            sort_order: None,
         };
         self.save_note(vault_id, note)
     }
@@ -903,9 +905,18 @@ impl VaultManager {
         }
 
         if let Some(existing) = uv.payload.notes.iter_mut().find(|n| n.id == note.id) {
+            if note.sort_order.is_none() {
+                note.sort_order = existing.sort_order;
+            }
             note.revision = existing.revision + 1;
             *existing = note.clone();
         } else {
+            if note.sort_order.is_none() {
+                if let Some(min_order) = uv.payload.notes.iter().filter_map(|n| n.sort_order).min()
+                {
+                    note.sort_order = Some(min_order - 1);
+                }
+            }
             note.revision = 1;
             uv.payload.notes.insert(0, note.clone());
         }
@@ -913,6 +924,79 @@ impl VaultManager {
         uv.payload.updated_at = now;
         persist_unlocked_vault(&vault_path, uv)?;
         Ok(note)
+    }
+
+    pub fn reorder_notes(
+        &mut self,
+        vault_id: &str,
+        ordered_ids: Vec<String>,
+        pin_change: Option<(String, bool)>,
+    ) -> Result<Vec<Note>, VaultError> {
+        let vault_path = self.get_vault_path(vault_id)?;
+        let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+
+        let mut changed = false;
+
+        if let Some((ref target_id, new_pinned)) = pin_change {
+            if let Some(note) = uv.payload.notes.iter_mut().find(|n| &n.id == target_id) {
+                if note.pinned != new_pinned {
+                    note.pinned = new_pinned;
+                    note.revision += 1;
+                    changed = true;
+                }
+            }
+        }
+
+        // Deduplicate requested IDs and keep only those present in the vault
+        let mut seen = std::collections::HashSet::new();
+        let mut valid_ids: Vec<String> = Vec::new();
+        for id in ordered_ids {
+            if seen.insert(id.clone()) && uv.payload.notes.iter().any(|n| n.id == id) {
+                valid_ids.push(id);
+            }
+        }
+
+        if !valid_ids.is_empty() {
+            let valid_set: std::collections::HashSet<&str> =
+                valid_ids.iter().map(|s| s.as_str()).collect();
+            let slots: Vec<usize> = uv
+                .payload
+                .notes
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, n)| valid_set.contains(n.id.as_str()).then_some(idx))
+                .collect();
+
+            if slots.len() == valid_ids.len() {
+                let mut by_id: HashMap<String, Note> = HashMap::with_capacity(valid_ids.len());
+                for &slot_idx in &slots {
+                    let n = uv.payload.notes[slot_idx].clone();
+                    by_id.insert(n.id.clone(), n);
+                }
+                for (slot_idx, id) in slots.into_iter().zip(valid_ids.into_iter()) {
+                    if uv.payload.notes[slot_idx].id != id {
+                        changed = true;
+                    }
+                    if let Some(note) = by_id.remove(&id) {
+                        uv.payload.notes[slot_idx] = note;
+                    }
+                }
+            }
+        }
+
+        if changed {
+            for (idx, note) in uv.payload.notes.iter_mut().enumerate() {
+                let next_order = Some(idx as i64);
+                if note.sort_order != next_order {
+                    note.sort_order = next_order;
+                    note.revision += 1;
+                }
+            }
+            uv.payload.updated_at = Utc::now().to_rfc3339();
+            persist_unlocked_vault(&vault_path, uv)?;
+        }
+
+        Ok(uv.payload.notes.clone())
     }
 
     pub fn delete_note_permanently(
@@ -1260,7 +1344,12 @@ pub fn merge_payloads_detailed(
     }
 
     let mut notes: Vec<Note> = by_id.into_values().collect();
-    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    notes.sort_by(|a, b| match (a.sort_order, b.sort_order) {
+        (Some(oa), Some(ob)) => oa.cmp(&ob).then_with(|| b.updated_at.cmp(&a.updated_at)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => b.updated_at.cmp(&a.updated_at),
+    });
     let payload = VaultPayload {
         version: VAULT_SCHEMA_VERSION,
         vault_id: local.vault_id.clone(),
@@ -1486,6 +1575,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: updated.into(),
             revision: rev,
+            sort_order: None,
         }
     }
 
@@ -1558,5 +1648,32 @@ mod tests {
         assert!(base.join("meu_documento.txt").exists());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn merge_payloads_preserves_custom_sort_order() {
+        let mut n1 = sample_note("n1", "Primeira", "<p>a</p>", 2, "2026-06-01T08:00:00Z");
+        n1.sort_order = Some(0);
+        let mut n2 = sample_note("n2", "Segunda", "<p>b</p>", 2, "2026-06-01T12:00:00Z");
+        n2.sort_order = Some(1);
+        let mut n3 = sample_note("n3", "Terceira", "<p>c</p>", 2, "2026-06-01T15:00:00Z");
+        n3.sort_order = Some(2);
+
+        let local = VaultPayload {
+            version: VAULT_SCHEMA_VERSION,
+            vault_id: "v1".into(),
+            updated_at: "2026-06-01T15:00:00Z".into(),
+            notes: vec![n1.clone(), n2.clone(), n3.clone()],
+        };
+        let remote = VaultPayload {
+            version: VAULT_SCHEMA_VERSION,
+            vault_id: "v1".into(),
+            updated_at: "2026-06-01T15:00:00Z".into(),
+            notes: vec![n3, n2, n1],
+        };
+
+        let (merged, _stats) = merge_payloads_detailed(&local, &remote);
+        let ids: Vec<&str> = merged.notes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, vec!["n1", "n2", "n3"]);
     }
 }

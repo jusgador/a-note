@@ -279,6 +279,38 @@ pub async fn save_note(
 }
 
 #[tauri::command]
+pub async fn reorder_notes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vault_id: String,
+    ordered_ids: Vec<String>,
+    pinned_note_id: Option<String>,
+    pinned_value: Option<bool>,
+) -> Result<Vec<Note>, String> {
+    let pin_change = pinned_note_id.zip(pinned_value);
+    let notes = {
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        mgr.reorder_notes(&vault_id, ordered_ids, pin_change.clone())
+            .map_err(err_str)?
+    };
+
+    // If a note's pinned state changed during drag, notify any open sticky window for it
+    if let Some((ref nid, _)) = pin_change {
+        if let Some(updated) = notes.iter().find(|n| &n.id == nid) {
+            let _ = app.emit(
+                "note:updated",
+                NoteUpdatedEvent {
+                    vault_id: vault_id.clone(),
+                    note: updated.clone(),
+                },
+            );
+        }
+    }
+
+    Ok(notes)
+}
+
+#[tauri::command]
 pub async fn create_quick_sticky_note(
     app: AppHandle,
     state: State<'_, AppState>,

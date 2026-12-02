@@ -180,6 +180,7 @@ pub fn run() {
             commands::list_notes,
             commands::get_note,
             commands::save_note,
+            commands::reorder_notes,
             commands::create_quick_sticky_note,
             commands::delete_note_permanently,
             commands::empty_trash,
