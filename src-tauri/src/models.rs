@@ -304,6 +304,10 @@ fn default_theme() -> String {
     "classic".to_string()
 }
 
+fn default_language() -> String {
+    "auto".to_string()
+}
+
 fn default_font_family() -> String {
     "sans".to_string()
 }
@@ -427,6 +431,8 @@ pub struct ShortcutActionStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_true")]
@@ -454,6 +460,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            language: default_language(),
             theme: default_theme(),
             minimize_to_tray: true,
             auto_lock_minutes: default_auto_lock_minutes(),

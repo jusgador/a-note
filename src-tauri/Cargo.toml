@@ -1,12 +1,12 @@
 [package]
-name = "anote-e-note"
+name = "a-note"
 version = "0.1.0"
-description = "Aplicativo pessoal, leve e criptografado de notas estilo Post-it Clássico"
+description = "Personal, lightweight, encrypted sticky-notes app"
 authors = ["Ricardo"]
 edition = "2021"
 
 [lib]
-name = "anote_e_note_lib"
+name = "a_note_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

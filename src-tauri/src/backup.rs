@@ -128,7 +128,11 @@ pub fn inspect_sbackup(backup_path: &Path) -> Result<BackupManifest, VaultError>
     let manifest: BackupManifest = serde_json::from_slice(&raw)?;
     if manifest.magic != BACKUP_MAGIC {
         return Err(VaultError::Invalid(
-            "Assinatura do backup inválida (não é um arquivo .sbackup do Anote e Note).".into(),
+            crate::i18n::tr(
+                "Assinatura do backup inválida (não é um arquivo .sbackup do A Note).",
+                "Invalid backup signature (not a valid A Note .sbackup archive).",
+            )
+            .into(),
         ));
     }
     Ok(manifest)

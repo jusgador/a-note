@@ -29,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { api, fileToBase64, getBlobDataUrl, isTauriRuntime } from "../api";
+import { useI18n } from "../i18n";
 import {
   applyGlobalTypography,
   DEFAULT_SETTINGS,
@@ -61,6 +62,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   noteId,
   initialCollapsed,
 }) => {
+  const { t, locale, colorLabel } = useI18n();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [stickyState, setStickyState] = useState<StickyWindowState>({
     vaultId,
@@ -171,6 +173,13 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     }, 450);
   }, [persistNow]);
 
+  const editorPlaceholder = t(
+    "Anote aqui... (Ctrl+V para colar prints)",
+    "Write here... (Ctrl+V to paste screenshots)"
+  );
+  const editorPlaceholderRef = useRef(editorPlaceholder);
+  editorPlaceholderRef.current = editorPlaceholder;
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -181,7 +190,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       TaskItem.configure({ nested: true }),
       Link.configure({ openOnClick: true }),
       Placeholder.configure({
-        placeholder: "Anote aqui... (Ctrl+V para colar prints)",
+        placeholder: () => editorPlaceholderRef.current,
       }),
     ],
     content: "",
@@ -195,6 +204,17 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+
+  useEffect(() => {
+    editorPlaceholderRef.current = editorPlaceholder;
+    if (editor && !editor.isDestroyed) {
+      try {
+        editor.view.dispatch(editor.state.tr);
+      } catch {
+        // Editor view not mounted yet
+      }
+    }
+  }, [editor, editorPlaceholder]);
 
   // Initial load of note, settings, and sticky state
   useEffect(() => {
@@ -600,7 +620,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     for (const file of arr) {
       const b64 = await fileToBase64(file);
       const mime = file.type || "application/octet-stream";
-      const name = file.name || `print-${Date.now()}.png`;
+      const name = file.name || `${t("print", "screenshot")}-${Date.now()}.png`;
       const meta = await api.saveBlob(vaultId, name, mime, b64);
       added.push(meta);
       if (meta.isImage) {
@@ -646,12 +666,14 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   if (loadError) {
     return (
       <div className="h-screen w-screen flex flex-col items-center justify-center p-4 bg-[#fef08a] text-[#422006] border border-[#eab308] rounded-md text-xs text-center gap-2">
-        <p className="font-semibold">Cofre trancado ou nota indisponível.</p>
+        <p className="font-semibold">
+          {t("Cofre trancado ou nota indisponível.", "Vault locked or note unavailable.")}
+        </p>
         <button
           onClick={() => void api.closeStickyNote(noteId)}
           className="px-3 py-1 rounded bg-[#422006] text-[#fef08a] font-bold"
         >
-          Fechar
+          {t("Fechar", "Close")}
         </button>
       </div>
     );
@@ -664,7 +686,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
         onMouseEnter={handleCollapsedMouseEnter}
         onMouseLeave={handleCollapsedMouseLeave}
         onClick={expandDocked}
-        title={`${title || "Post-it"} — Passe o mouse ou clique para abrir`}
+        title={`${title || t("Post-it", "Sticky Note")} — ${t(
+          "Passe o mouse ou clique para abrir",
+          "Hover or click to open"
+        )}`}
         style={{
           opacity: Math.max(0.75, stickyState.opacity),
           ...appearance.cardStyle,
@@ -679,10 +704,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       >
         <div
           className="w-1.5 h-1.5 rounded-full bg-current opacity-55 shrink-0"
-          title="Post-it ancorado na borda"
+          title={t("Post-it ancorado na borda", "Sticky note docked to edge")}
         />
         <span className="writing-vertical text-[10px] font-bold tracking-wide truncate max-h-[75%] opacity-85">
-          {title.trim() || "Post-it"}
+          {title.trim() || t("Post-it", "Sticky Note")}
         </span>
         <div className="w-1 h-4 rounded-full bg-current opacity-35 shrink-0" />
       </div>
@@ -759,10 +784,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           className="flex items-center gap-1 min-w-0 opacity-75"
           title={
             saveState === "saving"
-              ? "Salvando..."
+              ? t("Salvando...", "Saving...")
               : saveState === "dirty"
-              ? "Alterações pendentes..."
-              : "Arraste para mover o Post-it"
+              ? t("Alterações pendentes...", "Pending changes...")
+              : t("Arraste para mover o Post-it", "Drag to move sticky note")
           }
         >
           <GripHorizontal className="w-3.5 h-3.5 shrink-0" />
@@ -773,7 +798,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           />
           {!stickyState.dockedEdge && (
             <span className="text-[10px] font-semibold truncate hidden min-[340px]:inline">
-              {saveState === "saving" ? "Salvando..." : "Post-it"}
+              {saveState === "saving" ? t("Salvando...", "Saving...") : t("Post-it", "Sticky")}
             </span>
           )}
         </div>
@@ -788,8 +813,11 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             onClick={handleToggleAlwaysOnTop}
             title={
               stickyState.alwaysOnTop
-                ? "Sempre no topo: ATIVO (clique para desativar)"
-                : "Manter sempre no topo (Always on Top)"
+                ? t(
+                    "Sempre no topo: ATIVO (clique para desativar)",
+                    "Always on top: ON (click to turn off)"
+                  )
+                : t("Manter sempre no topo (Always on Top)", "Keep always on top")
             }
             className={`px-1.5 py-1 rounded transition inline-flex items-center gap-0.5 text-[10px] font-semibold ${
               stickyState.alwaysOnTop || stickyState.dockedEdge
@@ -802,7 +830,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
                 stickyState.alwaysOnTop || stickyState.dockedEdge ? "fill-current" : ""
               }`}
             />
-            <span className="hidden min-[290px]:inline">Topo</span>
+            <span className="hidden min-[290px]:inline">{t("Topo", "Top")}</span>
           </button>
 
           {/* Dock to screen edge (Stiki mode) */}
@@ -811,10 +839,13 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             onClick={handleToggleDock}
             title={
               stickyState.dockedEdge
-                ? "Desancorar da borda (voltar ao modo livre)"
-                : `Ancorar na borda ${
-                    settings.dock.defaultSide === "left" ? "esquerda" : "direita"
-                  } (estilo Stiki)`
+                ? t(
+                    "Desancorar da borda (voltar ao modo livre)",
+                    "Undock from edge (return to free mode)"
+                  )
+                : settings.dock.defaultSide === "left"
+                ? t("Ancorar na borda esquerda (estilo Stiki)", "Dock to left edge (Stiki style)")
+                : t("Ancorar na borda direita (estilo Stiki)", "Dock to right edge (Stiki style)")
             }
             className={`px-1.5 py-1 rounded transition inline-flex items-center gap-0.5 text-[10px] font-semibold ${
               stickyState.dockedEdge
@@ -827,7 +858,9 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             ) : (
               <PanelRight className="w-3 h-3 shrink-0" />
             )}
-            {!stickyState.dockedEdge && <span className="hidden min-[300px]:inline">Borda</span>}
+            {!stickyState.dockedEdge && (
+              <span className="hidden min-[300px]:inline">{t("Borda", "Dock")}</span>
+            )}
           </button>
 
           {/* Extra Dock Controls: flip edge + lock open */}
@@ -836,7 +869,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
               <button
                 type="button"
                 onClick={handleFlipDockSide}
-                title="Trocar lado da borda (Esquerda ↔ Direita)"
+                title={t(
+                  "Trocar lado da borda (Esquerda ↔ Direita)",
+                  "Switch dock side (Left ↔ Right)"
+                )}
                 className="p-1 rounded opacity-75 hover:opacity-100 hover:bg-black/10 transition"
               >
                 <ArrowLeftRight className="w-3 h-3" />
@@ -846,8 +882,11 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
                 onClick={handleToggleDockLockOpen}
                 title={
                   stickyState.dockLockedOpen
-                    ? "Destravar (recolhe ao sair com o mouse)"
-                    : "Travar aberto na borda"
+                    ? t(
+                        "Destravar (recolhe ao sair com o mouse)",
+                        "Unlock (collapses when mouse leaves)"
+                      )
+                    : t("Travar aberto na borda", "Lock open at edge")
                 }
                 className={`p-1 rounded transition ${
                   stickyState.dockLockedOpen
@@ -871,7 +910,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
               setShowOpacityMenu((v) => !v);
               setShowColorMenu(false);
             }}
-            title={`Opacidade (${Math.round(stickyState.opacity * 100)}%)`}
+            title={`${t("Opacidade", "Opacity")} (${Math.round(stickyState.opacity * 100)}%)`}
             className={`p-1 rounded transition ${
               showOpacityMenu ? "bg-black/20 opacity-100" : "opacity-70 hover:opacity-100 hover:bg-black/10"
             }`}
@@ -886,7 +925,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
               setShowColorMenu((v) => !v);
               setShowOpacityMenu(false);
             }}
-            title="Cor do Post-it"
+            title={t("Cor do Post-it", "Sticky note color")}
             className={`p-1 rounded transition ${
               showColorMenu ? "bg-black/20 opacity-100" : "opacity-70 hover:opacity-100 hover:bg-black/10"
             }`}
@@ -898,7 +937,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           <button
             type="button"
             onClick={() => setShowToolbar((v) => !v)}
-            title="Formatação rápida"
+            title={t("Formatação rápida", "Quick formatting")}
             className={`p-1 rounded transition ${
               showToolbar ? "bg-black/20 opacity-100" : "opacity-70 hover:opacity-100 hover:bg-black/10"
             }`}
@@ -910,7 +949,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           <button
             type="button"
             onClick={() => void handleExpandToMainBoard()}
-            title="Expandir no mural principal (fecha este Post-it flutuante)"
+            title={t(
+              "Expandir no mural principal (fecha este Post-it flutuante)",
+              "Open in main board (closes this floating sticky note)"
+            )}
             className="p-1 rounded opacity-70 hover:opacity-100 hover:bg-black/10 transition"
           >
             <Maximize2 className="w-3 h-3" />
@@ -920,7 +962,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           <button
             type="button"
             onClick={() => void handleCloseSticky()}
-            title="Fechar Post-it flutuante (a nota continua salva no mural)"
+            title={t(
+              "Fechar Post-it flutuante (a nota continua salva no mural)",
+              "Close floating sticky note (note stays saved on the board)"
+            )}
             className="p-1 rounded opacity-75 hover:opacity-100 hover:bg-rose-500/25 transition"
           >
             <X className="w-3.5 h-3.5" />
@@ -931,7 +976,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       {/* Inline Opacity Drawer */}
       {showOpacityMenu && (
         <div className="px-3 py-2 border-b border-black/10 bg-black/[0.06] flex items-center gap-2 text-[11px]">
-          <span className="font-semibold shrink-0">Opacidade</span>
+          <span className="font-semibold shrink-0">{t("Opacidade", "Opacity")}</span>
           <input
             type="range"
             min={35}
@@ -955,7 +1000,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             <button
               key={c.id}
               type="button"
-              title={c.label}
+              title={colorLabel(c.id, c.label)}
               onClick={() => {
                 setColorId(c.id);
                 setShowColorMenu(false);
@@ -997,7 +1042,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleBold().run()}
             className={`p-1 rounded ${editor.isActive("bold") ? "bg-black/15" : "hover:bg-black/10"}`}
-            title="Negrito"
+            title={t("Negrito", "Bold")}
           >
             <Bold className="w-3.5 h-3.5" />
           </button>
@@ -1005,7 +1050,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleItalic().run()}
             className={`p-1 rounded ${editor.isActive("italic") ? "bg-black/15" : "hover:bg-black/10"}`}
-            title="Itálico"
+            title={t("Itálico", "Italic")}
           >
             <Italic className="w-3.5 h-3.5" />
           </button>
@@ -1015,7 +1060,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             className={`p-1 rounded ${
               editor.isActive("underline") ? "bg-black/15" : "hover:bg-black/10"
             }`}
-            title="Sublinhado"
+            title={t("Sublinhado", "Underline")}
           >
             <UnderlineIcon className="w-3.5 h-3.5" />
           </button>
@@ -1025,7 +1070,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             className={`p-1 rounded ${
               editor.isActive("taskList") ? "bg-black/15" : "hover:bg-black/10"
             }`}
-            title="Checklist"
+            title={t("Checklist", "Checklist")}
           >
             <CheckSquare className="w-3.5 h-3.5" />
           </button>
@@ -1035,7 +1080,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             className={`p-1 rounded ${
               editor.isActive("bulletList") ? "bg-black/15" : "hover:bg-black/10"
             }`}
-            title="Lista"
+            title={t("Lista", "Bullet list")}
           >
             <List className="w-3.5 h-3.5" />
           </button>
@@ -1046,7 +1091,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
               imageInputRef.current?.click();
             }}
             className="p-1 rounded hover:bg-black/10"
-            title="Anexar imagem"
+            title={t("Anexar imagem", "Attach image")}
           >
             <ImagePlus className="w-3.5 h-3.5" />
           </button>
@@ -1067,7 +1112,9 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       {/* Post-it Body */}
       <div className="flex-1 overflow-y-auto px-3.5 py-2.5 space-y-2 note-typography">
         {!loaded ? (
-          <div className="text-xs opacity-60 py-4 text-center">Carregando nota...</div>
+          <div className="text-xs opacity-60 py-4 text-center">
+            {t("Carregando nota...", "Loading note...")}
+          </div>
         ) : (
           <>
             <input
@@ -1077,7 +1124,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
                 setTitle(e.target.value);
                 scheduleSave();
               }}
-              placeholder="Título..."
+              placeholder={t("Título...", "Title...")}
               className="w-full bg-transparent font-bold text-[1.05em] focus:outline-none placeholder:opacity-45 select-text"
             />
             <div className="tiptap-editor tiptap-sticky">

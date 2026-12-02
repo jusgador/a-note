@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cloud,
+  Globe,
   KeyRound,
   Keyboard,
   Palette,
@@ -16,11 +17,13 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { detectSystemLang, useI18n } from "../i18n";
 import { CloudBackupTab } from "./CloudBackupTab";
 import { SecurityKeysTab } from "./SecurityKeysTab";
 import {
   DEFAULT_SETTINGS,
   NOTE_COLORS,
+  type AppLanguage,
   type AppSettings,
   type CustomColor,
   type SaveSettingsResponse,
@@ -105,6 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenImportBackupModal,
   onClose,
 }) => {
+  const { t, colorLabel, setPreviewLanguage } = useI18n();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<AppSettings>({
     ...DEFAULT_SETTINGS,
@@ -114,6 +118,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...(settings.oauth ?? {}),
     },
   });
+
+  useEffect(() => {
+    return () => {
+      setPreviewLanguage(null);
+    };
+  }, [setPreviewLanguage]);
+
+  const handleClose = () => {
+    setPreviewLanguage(null);
+    onClose();
+  };
 
   // Custom color builder
   const [newColorHex, setNewColorHex] = useState("#d9f99d");
@@ -152,7 +167,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (hasShortcutConflict) {
         setTab("shortcuts");
         setSaveFeedback(
-          "Preferências salvas, mas há conflito em um ou mais atalhos globais. Veja o aviso abaixo."
+          t(
+            "Preferências salvas, mas há conflito em um ou mais atalhos globais. Veja o aviso abaixo.",
+            "Settings saved, but one or more global shortcuts have a conflict. See details below."
+          )
         );
         return;
       }
@@ -161,9 +179,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setSaveFeedback(res.autostartError);
         return;
       }
+      setPreviewLanguage(null);
       onClose();
     } catch (err) {
-      setSaveFeedback(`Erro ao salvar preferências: ${String(err)}`);
+      setSaveFeedback(`${t("Erro ao salvar preferências", "Error saving settings")}: ${String(err)}`);
     } finally {
       setSaving(false);
     }
@@ -173,7 +192,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setColorErr(null);
     const hex = normalizeHex(newColorHex);
     if (!hex) {
-      setColorErr("Informe uma cor HEX válida (ex: #d9f99d).");
+      setColorErr(
+        t("Informe uma cor HEX válida (ex: #d9f99d).", "Enter a valid HEX color (e.g. #d9f99d).")
+      );
       return;
     }
     const label = newColorLabel.trim() || hex.toUpperCase();
@@ -231,16 +252,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const systemLangLabel = detectSystemLang() === "pt" ? "Português (Brasil)" : "English";
+
+  const languages: { id: AppLanguage; label: string; desc: string }[] = [
+    {
+      id: "auto",
+      label: t("Automático (Sistema)", "Automatic (System)"),
+      desc: t(`Detectado: ${systemLangLabel}`, `Detected: ${systemLangLabel}`),
+    },
+    {
+      id: "pt-BR",
+      label: "Português (Brasil)",
+      desc: t("Interface sempre em português", "Always use Portuguese"),
+    },
+    {
+      id: "en",
+      label: "English",
+      desc: t("Interface sempre em inglês", "Always use English"),
+    },
+  ];
+
   const themes: { id: ThemePreset; label: string; desc: string }[] = [
-    { id: "classic", label: "Post-it Clássico", desc: "Papel tátil, dobra no canto e cores vivas" },
-    { id: "minimal", label: "Minimalista", desc: "Limpo, neutro e sem distrações" },
-    { id: "modern", label: "Moderno (Vidro)", desc: "Escuro translúcido estilo Windows 11" },
+    {
+      id: "classic",
+      label: t("Post-it Clássico", "Classic Post-it"),
+      desc: t("Papel tátil, dobra no canto e cores vivas", "Tactile paper, folded corner, and vibrant colors"),
+    },
+    {
+      id: "minimal",
+      label: t("Minimalista", "Minimalist"),
+      desc: t("Limpo, neutro e sem distrações", "Clean, neutral, and distraction-free"),
+    },
+    {
+      id: "modern",
+      label: t("Moderno (Vidro)", "Modern (Glass)"),
+      desc: t("Escuro translúcido estilo Windows 11", "Translucent dark Windows 11 style"),
+    },
   ];
 
   const fonts: { id: AppSettings["fontFamily"]; label: string; sampleClass: string }[] = [
-    { id: "sans", label: "Padrão (Sans)", sampleClass: "font-sans" },
-    { id: "hand", label: "Manuscrita (Post-it)", sampleClass: "font-hand" },
-    { id: "mono", label: "Monoespaçada", sampleClass: "font-mono" },
+    { id: "sans", label: t("Padrão (Sans)", "Default (Sans)"), sampleClass: "font-sans" },
+    { id: "hand", label: t("Manuscrita (Post-it)", "Handwritten (Sticky)"), sampleClass: "font-hand" },
+    { id: "mono", label: t("Monoespaçada", "Monospace"), sampleClass: "font-mono" },
   ];
 
   const shortcutItems: {
@@ -252,35 +305,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     {
       key: "toggleBoard",
       enabledKey: "toggleBoardEnabled",
-      title: "Abrir / Ocultar Mural",
-      desc: "Alterna a janela principal do Anote e Note de qualquer lugar do Windows",
+      title: t("Abrir / Ocultar Mural", "Show / Hide Board"),
+      desc: t(
+        "Alterna a janela principal do A Note de qualquer lugar do Windows",
+        "Toggles the main A Note window from anywhere in Windows"
+      ),
     },
     {
       key: "quickNote",
       enabledKey: "quickNoteEnabled",
-      title: "Nova Nota Rápida Flutuante",
-      desc: "Cria e abre imediatamente um novo Post-it flutuante pronto para digitar",
+      title: t("Nova Nota Rápida Flutuante", "New Quick Floating Note"),
+      desc: t(
+        "Cria e abre imediatamente um novo Post-it flutuante pronto para digitar",
+        "Immediately creates and opens a new floating sticky note ready for typing"
+      ),
     },
     {
       key: "lockAll",
       enabledKey: "lockAllEnabled",
-      title: "Trancar Todos os Cofres",
-      desc: "Limpa chaves da RAM e oculta imediatamente os Post-its dos cofres cifrados",
+      title: t("Trancar Todos os Cofres", "Lock All Vaults"),
+      desc: t(
+        "Limpa chaves da RAM e oculta imediatamente os Post-its dos cofres cifrados",
+        "Clears keys from RAM and immediately hides sticky notes from encrypted vaults"
+      ),
     },
   ];
 
   const tabs: { id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] =
     [
-      { id: "appearance", label: "Aparência & Cores", icon: Palette },
-      { id: "dock", label: "Post-its & Borda", icon: PanelRight },
-      { id: "shortcuts", label: "Atalhos Globais", icon: Keyboard },
-      { id: "cloud", label: "Nuvem & Backup", icon: Cloud },
-      { id: "security", label: "Segurança & Chaves", icon: ShieldCheck },
+      { id: "appearance", label: t("Aparência & Idioma", "Appearance & Language"), icon: Palette },
+      { id: "dock", label: t("Post-its & Borda", "Stickies & Edge Dock"), icon: PanelRight },
+      { id: "shortcuts", label: t("Atalhos Globais", "Global Shortcuts"), icon: Keyboard },
+      { id: "cloud", label: t("Nuvem & Backup", "Cloud & Backup"), icon: Cloud },
+      { id: "security", label: t("Segurança & Chaves", "Security & Keys"), icon: ShieldCheck },
     ];
 
   return (
     <div
-      onClick={onClose}
+      onClick={handleClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
     >
       <div
@@ -291,9 +353,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50 text-[#422006]">
           <div className="flex items-center gap-2 font-bold">
             <Settings className="w-5 h-5" />
-            <span>Personalização, Atalhos & Segurança</span>
+            <span>{t("Configurações, Atalhos & Segurança", "Settings, Shortcuts & Security")}</span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-md hover:bg-black/10">
+          <button onClick={handleClose} className="p-1 rounded-md hover:bg-black/10">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -336,28 +398,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {/* TAB 1: APPEARANCE, TYPOGRAPHY & CUSTOM COLORS */}
+          {/* TAB 1: LANGUAGE, APPEARANCE, TYPOGRAPHY & CUSTOM COLORS */}
           {tab === "appearance" && (
             <>
+              {/* Language Selector */}
               <section className="space-y-2.5">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
-                  <Palette className="w-4 h-4 text-amber-700" />
-                  Estilo Visual
+                  <Globe className="w-4 h-4 text-amber-700" />
+                  {t("Idioma / Language", "Language / Idioma")}
                 </h3>
                 <div className="grid grid-cols-3 gap-2">
-                  {themes.map((t) => (
+                  {languages.map((opt) => (
                     <button
-                      key={t.id}
+                      key={opt.id}
                       type="button"
-                      onClick={() => setDraft({ ...draft, theme: t.id })}
+                      onClick={() => {
+                        setDraft({ ...draft, language: opt.id });
+                        setPreviewLanguage(opt.id);
+                      }}
                       className={`p-3 rounded-lg border text-left transition ${
-                        draft.theme === t.id
+                        (draft.language ?? "auto") === opt.id
                           ? "bg-amber-100 border-amber-500 text-[#422006]"
                           : "bg-white border-[#d6cfc2] hover:bg-stone-50"
                       }`}
                     >
-                      <div className="text-xs font-bold">{t.label}</div>
-                      <div className="text-[11px] text-[#57534e] mt-0.5">{t.desc}</div>
+                      <div className="text-xs font-bold">{opt.label}</div>
+                      <div className="text-[11px] text-[#57534e] mt-0.5">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="space-y-2.5 pt-1 border-t border-[#e5dfd3]">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
+                  <Palette className="w-4 h-4 text-amber-700" />
+                  {t("Estilo Visual", "Visual Style")}
+                </h3>
+                <div className="grid grid-cols-3 gap-2">
+                  {themes.map((th) => (
+                    <button
+                      key={th.id}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, theme: th.id })}
+                      className={`p-3 rounded-lg border text-left transition ${
+                        draft.theme === th.id
+                          ? "bg-amber-100 border-amber-500 text-[#422006]"
+                          : "bg-white border-[#d6cfc2] hover:bg-stone-50"
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{th.label}</div>
+                      <div className="text-[11px] text-[#57534e] mt-0.5">{th.desc}</div>
                     </button>
                   ))}
                 </div>
@@ -367,7 +457,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <section className="space-y-3 pt-1 border-t border-[#e5dfd3]">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
                   <Type className="w-4 h-4 text-amber-700" />
-                  Tipografia Global
+                  {t("Tipografia Global", "Global Typography")}
                 </h3>
                 <div className="grid grid-cols-3 gap-2">
                   {fonts.map((f) => (
@@ -389,7 +479,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="p-3 rounded-lg bg-white border border-[#d6cfc2] space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold">Tamanho base do texto nas notas</span>
+                    <span className="font-semibold">
+                      {t("Tamanho base do texto nas notas", "Base text size in notes")}
+                    </span>
                     <span className="font-mono font-bold text-amber-800">{draft.fontSize}px</span>
                   </div>
                   <input
@@ -413,7 +505,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         : "font-sans"
                     }`}
                   >
-                    Prévia do texto nos Post-its e no mural ({draft.fontSize}px)
+                    {t(
+                      `Prévia do texto nos Post-its e no mural (${draft.fontSize}px)`,
+                      `Text preview on sticky notes and board (${draft.fontSize}px)`
+                    )}
                   </div>
                 </div>
               </section>
@@ -422,16 +517,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <section className="space-y-3 pt-1 border-t border-[#e5dfd3]">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
                   <Palette className="w-4 h-4 text-amber-700" />
-                  Paleta de Cores Personalizadas (HEX)
+                  {t("Paleta de Cores Personalizadas (HEX)", "Custom Color Palette (HEX)")}
                 </h3>
 
                 <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-3">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] text-[#78716c] mr-1">Cores padrão:</span>
+                    <span className="text-[11px] text-[#78716c] mr-1">
+                      {t("Cores padrão:", "Default colors:")}
+                    </span>
                     {NOTE_COLORS.map((c) => (
                       <span
                         key={c.id}
-                        title={c.label}
+                        title={colorLabel(c.id, c.label)}
                         style={{ backgroundColor: c.swatch }}
                         className="w-5 h-5 rounded-full border border-black/20 inline-block"
                       />
@@ -445,7 +542,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       value={normalizeHex(newColorHex) ?? "#d9f99d"}
                       onChange={(e) => setNewColorHex(e.target.value)}
                       className="w-9 h-8 rounded cursor-pointer border border-[#d6cfc2] bg-transparent p-0.5"
-                      title="Escolher cor"
+                      title={t("Escolher cor", "Pick color")}
                     />
                     <input
                       type="text"
@@ -458,7 +555,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="text"
                       value={newColorLabel}
                       onChange={(e) => setNewColorLabel(e.target.value)}
-                      placeholder="Nome da cor (ex: Lima)"
+                      placeholder={t("Nome da cor (ex: Lima)", "Color name (e.g. Lime)")}
                       className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-xs select-text"
                     />
                     <button
@@ -467,7 +564,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="px-3 py-1.5 rounded-md bg-amber-200 hover:bg-amber-300 text-[#422006] text-xs font-bold inline-flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Adicionar
+                      {t("Adicionar", "Add")}
                     </button>
                   </div>
                   {colorErr && <p className="text-xs text-rose-600">{colorErr}</p>}
@@ -489,7 +586,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRemoveCustomColor(c.id)}
-                            title="Remover cor personalizada"
+                            title={t("Remover cor personalizada", "Remove custom color")}
                             className="p-0.5 rounded hover:bg-rose-100 text-rose-600"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -499,8 +596,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   ) : (
                     <p className="text-[11px] text-[#78716c]">
-                      Nenhuma cor personalizada adicionada ainda. Cores criadas aqui aparecem no
-                      editor e nos Post-its flutuantes.
+                      {t(
+                        "Nenhuma cor personalizada adicionada ainda. Cores criadas aqui aparecem no editor e nos Post-its flutuantes.",
+                        "No custom colors added yet. Colors created here appear in the editor and floating sticky notes."
+                      )}
                     </p>
                   )}
                 </div>
@@ -514,16 +613,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <section className="space-y-3">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
                   <PanelRight className="w-4 h-4 text-amber-700" />
-                  Ancoragem na Borda da Tela (Estilo Stiki)
+                  {t("Ancoragem na Borda da Tela (Estilo Stiki)", "Screen Edge Docking (Stiki Style)")}
                 </h3>
 
                 <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-4">
                   {/* Default side */}
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-xs font-semibold">Lado padrão da borda</div>
+                      <div className="text-xs font-semibold">
+                        {t("Lado padrão da borda", "Default screen edge")}
+                      </div>
                       <div className="text-[11px] text-[#78716c]">
-                        Para qual lado o Post-it recolhe ao ativar a ancoragem
+                        {t(
+                          "Para qual lado o Post-it recolhe ao ativar a ancoragem",
+                          "Which side sticky notes snap to when edge docking is enabled"
+                        )}
                       </div>
                     </div>
                     <div className="inline-flex rounded-lg border border-[#d6cfc2] overflow-hidden text-xs">
@@ -538,7 +642,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : "bg-white hover:bg-stone-50"
                         }`}
                       >
-                        Esquerda
+                        {t("Esquerda", "Left")}
                       </button>
                       <button
                         type="button"
@@ -551,7 +655,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : "bg-white hover:bg-stone-50"
                         }`}
                       >
-                        Direita
+                        {t("Direita", "Right")}
                       </button>
                     </div>
                   </div>
@@ -559,7 +663,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Hover delay */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold">Atraso do hover para deslizar para fora</span>
+                      <span className="font-semibold">
+                        {t("Atraso do hover para deslizar para fora", "Hover delay before sliding out")}
+                      </span>
                       <span className="font-mono font-bold text-amber-800">
                         {draft.dock.hoverDelayMs} ms
                       </span>
@@ -579,14 +685,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="w-full accent-amber-600 cursor-pointer"
                     />
                     <p className="text-[11px] text-[#78716c]">
-                      Evita abrir a aba por acidente ao encostar o cursor na borda da tela.
+                      {t(
+                        "Evita abrir a aba por acidente ao encostar o cursor na borda da tela.",
+                        "Prevents accidentally opening the tab when brushing the cursor against the screen edge."
+                      )}
                     </p>
                   </div>
 
                   {/* Visible tab width */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold">Largura da aba recolhida na borda</span>
+                      <span className="font-semibold">
+                        {t("Largura da aba recolhida na borda", "Collapsed edge tab width")}
+                      </span>
                       <span className="font-mono font-bold text-amber-800">
                         {draft.dock.peekWidthPx} px
                       </span>
@@ -610,7 +721,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Default opacity */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold">Opacidade padrão de novos Post-its</span>
+                      <span className="font-semibold">
+                        {t("Opacidade padrão de novos Post-its", "Default opacity for new sticky notes")}
+                      </span>
                       <span className="font-mono font-bold text-amber-800">
                         {Math.round(draft.dock.defaultOpacity * 100)}%
                       </span>
@@ -639,14 +752,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* Windows Autostart & Restore */}
               <section className="space-y-2.5 pt-1 border-t border-[#e5dfd3]">
                 <h3 className="text-xs font-bold uppercase tracking-wide text-[#57534e]">
-                  Inicialização & Bandeja do Windows
+                  {t("Inicialização & Bandeja do Windows", "Windows Startup & System Tray")}
                 </h3>
 
                 <label className="flex items-center justify-between p-3 rounded-lg bg-white border border-[#d6cfc2] cursor-pointer">
                   <div>
-                    <div className="text-xs font-semibold">Iniciar com o Windows</div>
+                    <div className="text-xs font-semibold">
+                      {t("Iniciar com o Windows", "Launch at Windows startup")}
+                    </div>
                     <div className="text-[11px] text-[#78716c]">
-                      Abre automaticamente no login do Windows (inicia discreto na bandeja)
+                      {t(
+                        "Abre automaticamente no login do Windows (inicia discreto na bandeja)",
+                        "Starts automatically at Windows sign-in (quietly minimized to tray)"
+                      )}
                     </div>
                   </div>
                   <input
@@ -660,10 +778,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <label className="flex items-center justify-between p-3 rounded-lg bg-white border border-[#d6cfc2] cursor-pointer">
                   <div>
                     <div className="text-xs font-semibold">
-                      Restaurar Post-its abertos ao iniciar ou destravar cofre
+                      {t(
+                        "Restaurar Post-its abertos ao iniciar ou destravar cofre",
+                        "Restore open sticky notes on startup or vault unlock"
+                      )}
                     </div>
                     <div className="text-[11px] text-[#78716c]">
-                      Reabre suas notas flutuantes e abas na borda exatamente onde estavam
+                      {t(
+                        "Reabre suas notas flutuantes e abas na borda exatamente onde estavam",
+                        "Reopens your floating notes and edge-docked tabs right where they were"
+                      )}
                     </div>
                   </div>
                   <input
@@ -679,10 +803,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <label className="flex items-center justify-between p-3 rounded-lg bg-white border border-[#d6cfc2] cursor-pointer">
                   <div>
                     <div className="text-xs font-semibold">
-                      Minimizar para a bandeja ao fechar o mural
+                      {t(
+                        "Minimizar para a bandeja ao fechar o mural",
+                        "Minimize to system tray when closing the board"
+                      )}
                     </div>
                     <div className="text-[11px] text-[#78716c]">
-                      Mantém atalhos globais e Post-its ativos em segundo plano (System Tray)
+                      {t(
+                        "Mantém atalhos globais e Post-its ativos em segundo plano (System Tray)",
+                        "Keeps global shortcuts and sticky notes running in the background"
+                      )}
                     </div>
                   </div>
                   <input
@@ -702,7 +832,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
                   <KeyRound className="w-4 h-4 text-amber-700" />
-                  Atalhos Globais do Sistema
+                  {t("Atalhos Globais do Sistema", "Global System Shortcuts")}
                 </h3>
                 <button
                   type="button"
@@ -713,13 +843,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#57534e] hover:text-[#292524] px-2 py-1 rounded hover:bg-black/5"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  Restaurar padrões
+                  {t("Restaurar padrões", "Reset defaults")}
                 </button>
               </div>
 
               <p className="text-xs text-[#57534e]">
-                Clique no campo do atalho e pressione a combinação desejada (ex: <code>Ctrl+Alt+N</code>
-                ). Você pode desativar cada atalho individualmente.
+                {t(
+                  "Clique no campo do atalho e pressione a combinação desejada (ex: ",
+                  "Click a shortcut field and press your desired key combination (e.g. "
+                )}
+                <code>Ctrl+Alt+N</code>
+                {t(
+                  "). Você pode desativar cada atalho individualmente.",
+                  "). You can disable each shortcut individually."
+                )}
               </p>
 
               <div className="space-y-2.5">
@@ -763,12 +900,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }`}
                           >
                             {isRecording
-                              ? "Pressione teclas..."
-                              : accel || "Clique para gravar"}
+                              ? t("Pressione teclas...", "Press keys...")
+                              : accel || t("Clique para gravar", "Click to record")}
                           </button>
 
                           <label
-                            title={enabled ? "Desativar atalho" : "Ativar atalho"}
+                            title={enabled ? t("Desativar atalho", "Disable shortcut") : t("Ativar atalho", "Enable shortcut")}
                             className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer"
                           >
                             <input
@@ -785,7 +922,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               }
                               className="w-4 h-4 accent-amber-600"
                             />
-                            <span>{enabled ? "Ativo" : "Off"}</span>
+                            <span>{enabled ? t("Ativo", "On") : "Off"}</span>
                           </label>
                         </div>
                       </div>
@@ -801,7 +938,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           ) : status.registered ? (
                             <span className="text-emerald-700 flex items-center gap-1">
                               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                              Disponível e pronto para uso global
+                              {t("Disponível e pronto para uso global", "Available and active globally")}
                             </span>
                           ) : null}
                         </div>
@@ -840,17 +977,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Footer */}
         <div className="px-5 py-3 border-t border-[#e5dfd3] bg-[#f5f0e6] flex justify-end gap-2">
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="px-4 py-1.5 rounded-lg text-xs font-medium text-[#57534e] hover:bg-stone-200"
           >
-            Cancelar
+            {t("Cancelar", "Cancel")}
           </button>
           <button
             onClick={() => void handleSave()}
             disabled={saving}
             className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] disabled:opacity-60"
           >
-            {saving ? "Aplicando..." : "Salvar Preferências"}
+            {saving ? t("Aplicando...", "Applying...") : t("Salvar Preferências", "Save Settings")}
           </button>
         </div>
       </div>

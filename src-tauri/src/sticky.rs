@@ -125,7 +125,7 @@ fn spawn_sticky_window(
     );
 
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url_str.into()))
-        .title("Post-it — Anote e Note")
+        .title(crate::i18n::tr("Post-it — A Note", "Sticky Note — A Note"))
         .decorations(false)
         .transparent(true)
         .shadow(false)

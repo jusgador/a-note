@@ -1,6 +1,7 @@
 import type React from "react";
 
 export type ThemePreset = "classic" | "minimal" | "modern";
+export type AppLanguage = "auto" | "pt-BR" | "en";
 
 export type NoteColorId =
   | "yellow"
@@ -211,6 +212,7 @@ export interface ShortcutActionStatus {
 }
 
 export interface AppSettings {
+  language: AppLanguage;
   theme: ThemePreset;
   minimizeToTray: boolean;
   autoLockMinutes: number;
@@ -255,6 +257,7 @@ export interface NoteDeletedEvent {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  language: "auto",
   theme: "classic",
   minimizeToTray: true,
   autoLockMinutes: 15,

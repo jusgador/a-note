@@ -33,7 +33,7 @@ if not exist "node_modules" (
 )
 
 echo ============================================
-echo  Anote e Note - Gerando instalador Windows
+echo  A Note - Gerando instalador Windows
 echo ============================================
 echo.
 call pnpm tauri build

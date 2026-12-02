@@ -1,10 +1,10 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 
 #[cfg(target_os = "windows")]
-const DPAPI_ENTROPY: &[u8] = b"AnoteENote_DPAPI_Entropy_V1";
+const DPAPI_ENTROPY: &[u8] = b"ANote_DPAPI_Entropy_V1";
 
 /// Encrypts `plaintext` bound to the current Windows user via DPAPI (`CryptProtectData`),
-/// returning a base64-encoded blob safe to persist in `%APPDATA%\AnoteENote\`.
+/// returning a base64-encoded blob safe to persist in `%APPDATA%\ANote\`.
 #[cfg(target_os = "windows")]
 pub fn protect_bytes_b64(plaintext: &[u8]) -> Result<String, String> {
     use std::ptr::null_mut;
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn dpapi_roundtrip_protects_and_unprotects_secret() {
-        let secret = b"anote-e-note-secret-key-32-bytes!";
+        let secret = b"a-note-secret-key-32-bytes-test!!";
         let protected = protect_bytes_b64(secret).expect("DPAPI protect");
         assert_ne!(protected.as_bytes(), secret);
         let recovered = unprotect_bytes_b64(&protected).expect("DPAPI unprotect");

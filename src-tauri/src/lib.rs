@@ -3,6 +3,7 @@ mod cloud;
 mod commands;
 mod crypto;
 mod dpapi;
+mod i18n;
 mod keyslots;
 mod models;
 mod shortcuts;
@@ -14,12 +15,55 @@ use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, WindowEvent,
+    AppHandle, Manager, WindowEvent,
 };
 
 use commands::AppState;
 use vault::VaultManager;
 use watcher::VaultWatcherManager;
+
+pub const MAIN_TRAY_ID: &str = "main-tray";
+
+fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let open_item = MenuItem::with_id(
+        app,
+        "open",
+        i18n::tr("Abrir A Note", "Open A Note"),
+        true,
+        None::<&str>,
+    )?;
+    let new_note_item = MenuItem::with_id(
+        app,
+        "new_note",
+        i18n::tr("Nova Nota Rápida Flutuante", "New Quick Sticky Note"),
+        true,
+        None::<&str>,
+    )?;
+    let lock_all_item = MenuItem::with_id(
+        app,
+        "lock_all",
+        i18n::tr("Trancar Cofres", "Lock All Vaults"),
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(
+        app,
+        "quit",
+        i18n::tr("Sair", "Quit"),
+        true,
+        None::<&str>,
+    )?;
+
+    Menu::with_items(app, &[&open_item, &new_note_item, &lock_all_item, &quit_item])
+}
+
+pub fn refresh_tray_menu(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -33,6 +77,7 @@ pub fn run() {
     }
 
     let manager = VaultManager::load();
+    i18n::set_current_lang(&manager.registry.settings.language);
     let initial_shortcuts = manager.registry.settings.shortcuts.clone();
     let initial_minimize_to_tray = manager.registry.settings.minimize_to_tray;
     let initial_unlocked_dirs: Vec<(String, std::path::PathBuf)> = manager
@@ -63,22 +108,11 @@ pub fn run() {
     builder
         .manage(state)
         .setup(move |app| {
-            let open_item =
-                MenuItem::with_id(app, "open", "Abrir Anote e Note", true, None::<&str>)?;
-            let new_note_item =
-                MenuItem::with_id(app, "new_note", "Nova Nota Rápida Flutuante", true, None::<&str>)?;
-            let lock_all_item =
-                MenuItem::with_id(app, "lock_all", "Trancar Cofres", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+            let menu = build_tray_menu(app.handle())?;
 
-            let menu = Menu::with_items(
-                app,
-                &[&open_item, &new_note_item, &lock_all_item, &quit_item],
-            )?;
-
-            let mut tray_builder = TrayIconBuilder::new()
+            let mut tray_builder = TrayIconBuilder::with_id(MAIN_TRAY_ID)
                 .menu(&menu)
-                .tooltip("Anote e Note")
+                .tooltip("A Note")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => shortcuts::show_main_window(app),
                     "new_note" => {
@@ -228,5 +262,5 @@ pub fn run() {
             commands::cloud_import_vault,
         ])
         .run(tauri::generate_context!())
-        .expect("Erro ao iniciar o Anote e Note");
+        .expect("Failed to start A Note");
 }

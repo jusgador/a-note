@@ -76,14 +76,14 @@ impl VaultManager {
         dirs::document_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("Anote e Note")
+            .join("A Note")
     }
 
     fn registry_path() -> PathBuf {
         dirs::config_dir()
             .or_else(dirs::data_local_dir)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("AnoteENote")
+            .join("ANote")
             .join("registry.json")
     }
 
@@ -173,28 +173,51 @@ impl VaultManager {
         let vault_file = target_dir.join(VAULT_FILENAME);
         if vault_file.exists() {
             return Err(VaultError::Invalid(
-                "Já existe um arquivo vault.snote nesta pasta. Use 'Abrir Cofre Existente'.".into(),
+                crate::i18n::tr(
+                    "Já existe um arquivo vault.snote nesta pasta. Use 'Abrir Cofre Existente'.",
+                    "A vault.snote file already exists in this folder. Use 'Open Existing Vault'.",
+                )
+                .into(),
             ));
         }
 
         fs::create_dir_all(&target_dir)?;
 
         let now = Utc::now().to_rfc3339();
-        let welcome_note = Note {
-            id: Uuid::new_v4().to_string(),
-            title: format!("Bem-vindo ao cofre \"{}\"", trimmed_name),
-            content_html: "<p>Seu primeiro post-it no <strong>Anote e Note</strong>! ✨</p><ul data-type=\"taskList\"><li data-type=\"taskItem\" data-checked=\"true\"><label><input type=\"checkbox\" checked=\"checked\"><span></span></label><div><p>Cofre criado e pronto para uso</p></div></li><li data-type=\"taskItem\" data-checked=\"false\"><label><input type=\"checkbox\"><span></span></label><div><p>Cole um print (Ctrl+V) ou anexe um arquivo nesta nota</p></div></li><li data-type=\"taskItem\" data-checked=\"false\"><label><input type=\"checkbox\"><span></span></label><div><p>Experimente trocar a cor do post-it e adicionar #tags</p></div></li></ul>".to_string(),
-            plain_text: "Seu primeiro post-it no Anote e Note! Cofre criado e pronto para uso. Cole um print (Ctrl+V) ou anexe um arquivo nesta nota.".to_string(),
-            color: "yellow".to_string(),
-            tags: vec!["inicio".to_string()],
-            pinned: true,
-            archived: false,
-            deleted_at: None,
-            attachments: vec![],
-            created_at: now.clone(),
-            updated_at: now.clone(),
-            revision: 1,
-            sort_order: None,
+        let welcome_note = if crate::i18n::is_pt() {
+            Note {
+                id: Uuid::new_v4().to_string(),
+                title: format!("Bem-vindo ao cofre \"{}\"", trimmed_name),
+                content_html: "<p>Seu primeiro post-it no <strong>A Note</strong>! ✨</p><ul data-type=\"taskList\"><li data-type=\"taskItem\" data-checked=\"true\"><label><input type=\"checkbox\" checked=\"checked\"><span></span></label><div><p>Cofre criado e pronto para uso</p></div></li><li data-type=\"taskItem\" data-checked=\"false\"><label><input type=\"checkbox\"><span></span></label><div><p>Cole um print (Ctrl+V) ou anexe um arquivo nesta nota</p></div></li><li data-type=\"taskItem\" data-checked=\"false\"><label><input type=\"checkbox\"><span></span></label><div><p>Experimente trocar a cor do post-it e adicionar #tags</p></div></li></ul>".to_string(),
+                plain_text: "Seu primeiro post-it no A Note! Cofre criado e pronto para uso. Cole um print (Ctrl+V) ou anexe um arquivo nesta nota.".to_string(),
+                color: "yellow".to_string(),
+                tags: vec!["inicio".to_string()],
+                pinned: true,
+                archived: false,
+                deleted_at: None,
+                attachments: vec![],
+                created_at: now.clone(),
+                updated_at: now.clone(),
+                revision: 1,
+                sort_order: None,
+            }
+        } else {
+            Note {
+                id: Uuid::new_v4().to_string(),
+                title: format!("Welcome to vault \"{}\"", trimmed_name),
+                content_html: "<p>Your first sticky note in <strong>A Note</strong>! ✨</p><ul data-type=\"taskList\"><li data-type=\"taskItem\" data-checked=\"true\"><label><input type=\"checkbox\" checked=\"checked\"><span></span></label><div><p>Vault created and ready to use</p></div></li><li data-type=\"taskItem\" data-checked=\"false\"><label><input type=\"checkbox\"><span></span></label><div><p>Paste a screenshot (Ctrl+V) or attach a file to this note</p></div></li><li data-type=\"taskItem\" data-checked=\"false\"><label><input type=\"checkbox\"><span></span></label><div><p>Try changing the note color and adding #tags</p></div></li></ul>".to_string(),
+                plain_text: "Your first sticky note in A Note! Vault created and ready to use. Paste a screenshot (Ctrl+V) or attach a file to this note.".to_string(),
+                color: "yellow".to_string(),
+                tags: vec!["start".to_string()],
+                pinned: true,
+                archived: false,
+                deleted_at: None,
+                attachments: vec![],
+                created_at: now.clone(),
+                updated_at: now.clone(),
+                revision: 1,
+                sort_order: None,
+            }
         };
 
         let payload = VaultPayload {
@@ -396,7 +419,11 @@ impl VaultManager {
         let raw_secret = secret.unwrap_or_default();
         if raw_secret.is_empty() {
             return Err(VaultError::Invalid(
-                "Informe a senha-mestra ou chave de recuperação.".into(),
+                crate::i18n::tr(
+                    "Informe a senha-mestra ou chave de recuperação.",
+                    "Please enter the master password or recovery key.",
+                )
+                .into(),
             ));
         }
         let normalized_rec = normalize_recovery_key(&raw_secret);
@@ -1323,9 +1350,14 @@ pub fn merge_payloads_detailed(
                     let mut conflict_copy = r_note.clone();
                     conflict_copy.id = Uuid::new_v4().to_string();
                     conflict_copy.title = if conflict_copy.title.trim().is_empty() {
-                        "Nota sem título (Conflito)".to_string()
+                        crate::i18n::tr("Nota sem título (Conflito)", "Untitled note (Conflict)")
+                            .to_string()
                     } else {
-                        format!("{} (Conflito)", conflict_copy.title)
+                        format!(
+                            "{} ({})",
+                            conflict_copy.title,
+                            crate::i18n::tr("Conflito", "Conflict")
+                        )
                     };
                     by_id.insert(conflict_copy.id.clone(), conflict_copy);
                     stats.conflicts_created += 1;
@@ -1460,7 +1492,11 @@ fn read_envelope_with_hash(path: &Path) -> Result<(VaultFileEnvelope, String), V
     let env: VaultFileEnvelope = serde_json::from_slice(&bytes)?;
     if env.magic != VAULT_MAGIC {
         return Err(VaultError::Invalid(
-            "Arquivo não é um cofre válido do Anote e Note.".into(),
+            crate::i18n::tr(
+                "Arquivo não é um cofre válido do A Note.",
+                "File is not a valid A Note vault.",
+            )
+            .into(),
         ));
     }
     Ok((env, hash))
@@ -1612,7 +1648,10 @@ mod tests {
             merged.notes.iter().find(|n| n.id == "n1").unwrap().title,
             "Remoto mais novo"
         );
-        assert!(merged.notes.iter().any(|n| n.title.contains("(Conflito)")));
+        assert!(merged
+            .notes
+            .iter()
+            .any(|n| n.title.contains("(Conflito)") || n.title.contains("(Conflict)")));
     }
 
     #[test]

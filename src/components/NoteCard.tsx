@@ -8,6 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { getBlobDataUrl } from "../api";
+import { useI18n } from "../i18n";
 import {
   resolveNoteAppearance,
   type CustomColor,
@@ -61,6 +62,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   onContextMenu,
   onDragPointerDown,
 }) => {
+  const { t, locale } = useI18n();
   const appearance = resolveNoteAppearance(note.color, customColors, theme, "card");
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
 
@@ -132,7 +134,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
               {note.title ? (
                 <h3 className="font-bold text-[1.02em] leading-snug break-words">{note.title}</h3>
               ) : (
-                <span className="text-xs italic">Sem título</span>
+                <span className="text-xs italic">{t("Sem título", "Untitled")}</span>
               )}
             </div>
             {note.contentHtml && (
@@ -150,7 +152,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
                 ))}
                 {note.attachments.length > 0 && (
                   <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded">
-                    1 anexo
+                    {t("1 anexo", "1 attachment")}
                   </span>
                 )}
               </div>
@@ -226,16 +228,16 @@ export const NoteCard: React.FC<NoteCardProps> = ({
           {note.title ? (
             <h3 className="font-bold text-[1.02em] leading-snug break-words">{note.title}</h3>
           ) : (
-            <span className="text-xs italic opacity-50">Sem título</span>
+            <span className="text-xs italic opacity-50">{t("Sem título", "Untitled")}</span>
           )}
           <div className="flex items-center gap-1 shrink-0">
             {isFloatingOpen && !inTrash && (
               <span
-                title="Aberto como Post-it flutuante"
+                title={t("Aberto como Post-it flutuante", "Open as floating sticky note")}
                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-black/15"
               >
                 <PictureInPicture2 className="w-2.5 h-2.5" />
-                Flutuante
+                {t("Flutuante", "Floating")}
               </span>
             )}
             {note.pinned && !inTrash && (
@@ -277,8 +279,11 @@ export const NoteCard: React.FC<NoteCardProps> = ({
               >
                 <Paperclip className="w-3 h-3" />
                 {firstImage && otherAttachmentsCount === 0
-                  ? "1 imagem"
-                  : `${note.attachments.length} anexo(s)`}
+                  ? t("1 imagem", "1 image")
+                  : t(
+                      `${note.attachments.length} anexo(s)`,
+                      `${note.attachments.length} attachment(s)`
+                    )}
               </span>
             )}
           </div>
@@ -293,7 +298,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
         }`}
       >
         <span className="text-[10px] opacity-65">
-          {new Date(note.updatedAt).toLocaleDateString("pt-BR", {
+          {new Date(note.updatedAt).toLocaleDateString(locale, {
             day: "2-digit",
             month: "short",
           })}
@@ -303,14 +308,14 @@ export const NoteCard: React.FC<NoteCardProps> = ({
             <>
               <button
                 onClick={() => onRestore(note)}
-                title="Restaurar nota"
+                title={t("Restaurar nota", "Restore note")}
                 className="p-1 rounded hover:bg-black/10"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => onDeletePermanent(note)}
-                title="Excluir permanentemente"
+                title={t("Excluir permanentemente", "Delete permanently")}
                 className="p-1 rounded hover:bg-rose-500/25 text-rose-700"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -322,8 +327,8 @@ export const NoteCard: React.FC<NoteCardProps> = ({
                 onClick={() => onDetachSticky(note)}
                 title={
                   isFloatingOpen
-                    ? "Focar janela Post-it flutuante"
-                    : "Destacar em janela Post-it flutuante"
+                    ? t("Focar janela Post-it flutuante", "Focus floating sticky note")
+                    : t("Destacar em janela Post-it flutuante", "Pop out as floating sticky note")
                 }
                 className={`p-1 rounded hover:bg-black/10 ${isFloatingOpen ? "bg-black/15" : ""}`}
               >
@@ -331,21 +336,21 @@ export const NoteCard: React.FC<NoteCardProps> = ({
               </button>
               <button
                 onClick={() => onTogglePin(note)}
-                title={note.pinned ? "Desafixar" : "Fixar no topo"}
+                title={note.pinned ? t("Desafixar", "Unpin") : t("Fixar no topo", "Pin to top")}
                 className={`p-1 rounded hover:bg-black/10 ${note.pinned ? "bg-black/10" : ""}`}
               >
                 <Pin className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => onToggleArchive(note)}
-                title={note.archived ? "Desarquivar" : "Arquivar"}
+                title={note.archived ? t("Desarquivar", "Unarchive") : t("Arquivar", "Archive")}
                 className="p-1 rounded hover:bg-black/10"
               >
                 <Archive className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => onMoveToTrash(note)}
-                title="Mover para lixeira"
+                title={t("Mover para lixeira", "Move to trash")}
                 className="p-1 rounded hover:bg-black/10"
               >
                 <Trash2 className="w-3.5 h-3.5" />

@@ -1,8 +1,8 @@
 {
-  "name": "anote-e-note",
+  "name": "a-note",
   "private": true,
   "version": "0.1.0",
-  "description": "Aplicativo pessoal, leve e criptografado de notas estilo Post-it Clássico",
+  "description": "Personal, lightweight, encrypted sticky-notes app / Aplicativo pessoal, leve e criptografado de notas",
   "type": "module",
   "scripts": {
     "dev": "vite",

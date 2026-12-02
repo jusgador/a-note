@@ -10,6 +10,7 @@ import {
   Usb,
 } from "lucide-react";
 import { api, pickOpenFileDialog, pickSaveFileDialog } from "../api";
+import { useI18n } from "../i18n";
 import type {
   AppSettings,
   AuthCapabilities,
@@ -26,15 +27,32 @@ interface SecurityKeysTabProps {
   onVaultsChanged: () => void;
 }
 
-const SLOT_BADGE: Record<KeySlotKind, { label: string; color: string }> = {
-  password: { label: "Senha Mestra", color: "bg-amber-100 text-amber-900 border-amber-300" },
-  recoveryKey: { label: "Recuperação", color: "bg-stone-100 text-stone-700 border-stone-300" },
-  keyfile: { label: "Arquivo-Chave", color: "bg-sky-100 text-sky-900 border-sky-300" },
+const SLOT_BADGE: Record<KeySlotKind, { pt: string; en: string; color: string }> = {
+  password: {
+    pt: "Senha Mestra",
+    en: "Master Password",
+    color: "bg-amber-100 text-amber-900 border-amber-300",
+  },
+  recoveryKey: {
+    pt: "Recuperação",
+    en: "Recovery",
+    color: "bg-stone-100 text-stone-700 border-stone-300",
+  },
+  keyfile: {
+    pt: "Arquivo-Chave",
+    en: "Keyfile",
+    color: "bg-sky-100 text-sky-900 border-sky-300",
+  },
   windowsHello: {
-    label: "Windows Hello",
+    pt: "Windows Hello",
+    en: "Windows Hello",
     color: "bg-emerald-100 text-emerald-900 border-emerald-300",
   },
-  fido2Hmac: { label: "FIDO2 / YubiKey", color: "bg-violet-100 text-violet-900 border-violet-300" },
+  fido2Hmac: {
+    pt: "FIDO2 / YubiKey",
+    en: "FIDO2 / YubiKey",
+    color: "bg-violet-100 text-violet-900 border-violet-300",
+  },
 };
 
 export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
@@ -44,6 +62,8 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
   onEncryptionEnabled,
   onVaultsChanged,
 }) => {
+  const { t, locale, colorLabel } = useI18n();
+
   // Password change / enable encryption
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -65,7 +85,9 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
   const [keyfilePwd, setKeyfilePwd] = useState("");
 
   // Hardware labels
-  const [fidoLabel, setFidoLabel] = useState("YubiKey / Chave FIDO2");
+  const [fidoLabel, setFidoLabel] = useState(() =>
+    t("YubiKey / Chave FIDO2", "YubiKey / FIDO2 Key")
+  );
 
   const reloadSlots = async () => {
     if (!activeVault || !activeVault.encrypted) {
@@ -94,18 +116,28 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     setSecErr(null);
     setSecMsg(null);
     if (newPassword.length < 4) {
-      setSecErr("A senha deve ter pelo menos 4 caracteres.");
+      setSecErr(
+        t(
+          "A senha deve ter pelo menos 4 caracteres.",
+          "Password must be at least 4 characters long."
+        )
+      );
       return;
     }
     if (newPassword !== confirmPassword) {
-      setSecErr("As senhas não conferem.");
+      setSecErr(t("As senhas não conferem.", "Passwords do not match."));
       return;
     }
     setBusy(true);
     try {
       if (activeVault.encrypted) {
         await api.changeVaultPassword(activeVault.id, newPassword);
-        setSecMsg("Senha-mestra atualizada com sucesso (notas e anexos mantidos sem re-cifrar!).");
+        setSecMsg(
+          t(
+            "Senha-mestra atualizada com sucesso (notas e anexos mantidos sem re-cifrar!).",
+            "Master password updated successfully (notes and attachments kept without re-encrypting!)."
+          )
+        );
       } else {
         const recKey = await api.enableVaultEncryption(activeVault.id, newPassword);
         onEncryptionEnabled(activeVault.name, recKey);
@@ -124,19 +156,24 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
   const handleGenerateKeyfile = async () => {
     setSlotErr(null);
     setSlotMsg(null);
-    const defaultName = `${activeVault?.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "anote"}_chave.skey`;
-    const dest = await pickSaveFileDialog("Salvar novo Arquivo-Chave (.skey)", defaultName, [
-      { name: "Arquivo-Chave Anote e Note", extensions: ["skey"] },
-    ]);
+    const defaultName = `${activeVault?.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "anote"}_${t("chave", "key")}.skey`;
+    const dest = await pickSaveFileDialog(
+      t("Salvar novo Arquivo-Chave (.skey)", "Save new Keyfile (.skey)"),
+      defaultName,
+      [{ name: t("Arquivo-Chave A Note", "A Note Keyfile"), extensions: ["skey"] }]
+    );
     if (!dest) return;
     try {
       const savedPath = await api.generateKeyfile(dest);
       setKeyfilePath(savedPath);
       if (!keyfileLabel.trim()) {
-        setKeyfileLabel("Chave .skey gerada");
+        setKeyfileLabel(t("Chave .skey gerada", "Generated .skey key"));
       }
       setSlotMsg(
-        `Arquivo-chave gerado em: ${savedPath}. Agora clique em "Vincular Arquivo-Chave" abaixo.`
+        t(
+          `Arquivo-chave gerado em: ${savedPath}. Agora clique em "Vincular Arquivo-Chave" abaixo.`,
+          `Keyfile generated at: ${savedPath}. Now click "Link Keyfile" below.`
+        )
       );
     } catch (err) {
       setSlotErr(String(err));
@@ -144,7 +181,12 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
   };
 
   const handlePickExistingKeyfile = async () => {
-    const picked = await pickOpenFileDialog("Escolher Arquivo-Chave (.skey ou qualquer arquivo)");
+    const picked = await pickOpenFileDialog(
+      t(
+        "Escolher Arquivo-Chave (.skey ou qualquer arquivo)",
+        "Choose Keyfile (.skey or any file)"
+      )
+    );
     if (picked) {
       setKeyfilePath(picked);
     }
@@ -156,11 +198,21 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     setSlotErr(null);
     setSlotMsg(null);
     if (!keyfilePath.trim()) {
-      setSlotErr("Gere um novo .skey ou selecione um arquivo-chave primeiro.");
+      setSlotErr(
+        t(
+          "Gere um novo .skey ou selecione um arquivo-chave primeiro.",
+          "Generate a new .skey or select a keyfile first."
+        )
+      );
       return;
     }
     if (keyfile2fa && keyfilePwd.length < 4) {
-      setSlotErr("Para o modo 2FA (Arquivo-Chave + Senha), digite uma senha com pelo menos 4 caracteres.");
+      setSlotErr(
+        t(
+          "Para o modo 2FA (Arquivo-Chave + Senha), digite uma senha com pelo menos 4 caracteres.",
+          "For 2FA mode (Keyfile + Password), enter a password with at least 4 characters."
+        )
+      );
       return;
     }
     setSlotBusy("keyfile");
@@ -168,11 +220,14 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
       const info = await api.addKeyfileSlot({
         vaultId: activeVault.id,
         keyfilePath: keyfilePath.trim(),
-        label: keyfileLabel.trim() || "Arquivo-Chave",
+        label: keyfileLabel.trim() || t("Arquivo-Chave", "Keyfile"),
         passwordFor2fa: keyfile2fa ? keyfilePwd : null,
       });
       setSlotMsg(
-        `Key Slot "${info.label}" vinculado ao cofre! Guarde seu arquivo-chave em local seguro.`
+        t(
+          `Key Slot "${info.label}" vinculado ao cofre! Guarde seu arquivo-chave em local seguro.`,
+          `Key Slot "${info.label}" linked to the vault! Keep your keyfile in a safe place.`
+        )
       );
       setKeyfilePath("");
       setKeyfileLabel("");
@@ -195,7 +250,10 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     try {
       const info = await api.enrollWindowsHelloSlot(activeVault.id, null);
       setSlotMsg(
-        `Windows Hello ativado ("${info.label}")! Da próxima vez você poderá destravar com PIN ou biometria.`
+        t(
+          `Windows Hello ativado ("${info.label}")! Da próxima vez você poderá destravar com PIN ou biometria.`,
+          `Windows Hello enabled ("${info.label}")! Next time you can unlock with PIN or biometrics.`
+        )
       );
       await reloadSlots();
       onVaultsChanged();
@@ -214,7 +272,10 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     try {
       const info = await api.enrollFido2Slot(activeVault.id, fidoLabel.trim() || null);
       setSlotMsg(
-        `Chave FIDO2 / YubiKey vinculada ("${info.label}") usando hmac-secret 100% offline!`
+        t(
+          `Chave FIDO2 / YubiKey vinculada ("${info.label}") usando hmac-secret 100% offline!`,
+          `FIDO2 / YubiKey linked ("${info.label}") using 100% offline hmac-secret!`
+        )
       );
       await reloadSlots();
       onVaultsChanged();
@@ -232,7 +293,12 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     setSlotBusy(slot.id);
     try {
       await api.removeVaultKeySlot(activeVault.id, slot.id);
-      setSlotMsg(`Método de desbloqueio "${slot.label}" removido do cofre.`);
+      setSlotMsg(
+        t(
+          `Método de desbloqueio "${slot.label}" removido do cofre.`,
+          `Unlock method "${slot.label}" removed from the vault.`
+        )
+      );
       await reloadSlots();
       onVaultsChanged();
     } catch (err) {
@@ -248,13 +314,18 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
       <section className="space-y-2.5">
         <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
           <ShieldCheck className="w-4 h-4 text-amber-700" />
-          Proteção Automática
+          {t("Proteção Automática", "Automatic Protection")}
         </h3>
         <div className="flex items-center justify-between p-3 rounded-lg bg-white border border-[#d6cfc2]">
           <div>
-            <div className="text-xs font-semibold">Bloqueio automático por inatividade</div>
+            <div className="text-xs font-semibold">
+              {t("Bloqueio automático por inatividade", "Auto-lock on inactivity")}
+            </div>
             <div className="text-[11px] text-[#78716c]">
-              Tranca cofres cifrados, limpa chaves da RAM e oculta Post-its após minutos sem uso
+              {t(
+                "Tranca cofres cifrados, limpa chaves da RAM e oculta Post-its após minutos sem uso",
+                "Locks encrypted vaults, clears keys from RAM, and hides sticky notes after minutes of inactivity"
+              )}
             </div>
           </div>
           <select
@@ -262,7 +333,7 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
             onChange={(e) => setDraft({ ...draft, autoLockMinutes: Number(e.target.value) })}
             className="px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-xs bg-[#faf7f2]"
           >
-            <option value={0}>Nunca</option>
+            <option value={0}>{t("Nunca", "Never")}</option>
             <option value={5}>5 min</option>
             <option value={15}>15 min</option>
             <option value={30}>30 min</option>
@@ -277,8 +348,14 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
           <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
             <Lock className="w-4 h-4 text-amber-700" />
             {activeVault.encrypted
-              ? `Trocar Senha-Mestra — ${activeVault.name}`
-              : `Ativar Criptografia — ${activeVault.name}`}
+              ? t(
+                  `Trocar Senha-Mestra — ${activeVault.name}`,
+                  `Change Master Password — ${activeVault.name}`
+                )
+              : t(
+                  `Ativar Criptografia — ${activeVault.name}`,
+                  `Enable Encryption — ${activeVault.name}`
+                )}
           </h3>
           <form
             onSubmit={handlePasswordAction}
@@ -286,22 +363,28 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
           >
             <p className="text-xs text-[#57534e]">
               {activeVault.encrypted
-                ? "Atualiza apenas o Key Slot de senha sem precisar re-cifrar notas ou anexos."
-                : "Criptografa este cofre com Argon2id + XChaCha20-Poly1305 e gera sua Chave de Recuperação."}
+                ? t(
+                    "Atualiza apenas o Key Slot de senha sem precisar re-cifrar notas ou anexos.",
+                    "Updates only the password Key Slot without needing to re-encrypt notes or attachments."
+                  )
+                : t(
+                    "Criptografa este cofre com Argon2id + XChaCha20-Poly1305 e gera sua Chave de Recuperação.",
+                    "Encrypts this vault with Argon2id + XChaCha20-Poly1305 and generates your Recovery Key."
+                  )}
             </p>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Nova senha-mestra"
+                placeholder={t("Nova senha-mestra", "New master password")}
                 className="px-3 py-1.5 rounded-lg border border-[#d6cfc2] text-xs"
               />
               <input
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Confirmar senha"
+                placeholder={t("Confirmar senha", "Confirm password")}
                 className="px-3 py-1.5 rounded-lg border border-[#d6cfc2] text-xs"
               />
             </div>
@@ -313,10 +396,10 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
               className="px-3.5 py-1.5 rounded-lg bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] text-xs font-bold disabled:opacity-50"
             >
               {busy
-                ? "Processando..."
+                ? t("Processando...", "Processing...")
                 : activeVault.encrypted
-                ? "Atualizar Senha-Mestra"
-                : "Ativar Criptografia Agora"}
+                ? t("Atualizar Senha-Mestra", "Update Master Password")
+                : t("Ativar Criptografia Agora", "Enable Encryption Now")}
             </button>
           </form>
         </section>
@@ -328,14 +411,18 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
               <KeyRound className="w-4 h-4 text-amber-700" />
-              Chaves de Acesso (Key Slots) — {activeVault.name}
+              {t("Chaves de Acesso (Key Slots)", "Access Keys (Key Slots)")} — {activeVault.name}
             </h3>
-            <span className="text-[11px] text-[#78716c]">{slots.length} ativo(s)</span>
+            <span className="text-[11px] text-[#78716c]">
+              {t(`${slots.length} ativo(s)`, `${slots.length} active`)}
+            </span>
           </div>
 
           <p className="text-xs text-[#57534e]">
-            Cada Key Slot protege a mesma chave interna (DEK) de forma independente — adicionar ou
-            revogar métodos não precisa re-cifrar nenhuma nota ou anexo.
+            {t(
+              "Cada Key Slot protege a mesma chave interna (DEK) de forma independente — adicionar ou revogar métodos não precisa re-cifrar nenhuma nota ou anexo.",
+              "Each Key Slot independently protects the same internal key (DEK) — adding or revoking methods does not require re-encrypting any notes or attachments."
+            )}
           </p>
 
           {slotErr && (
@@ -363,16 +450,16 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                     <span
                       className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${badge.color}`}
                     >
-                      {badge.label}
+                      {t(badge.pt, badge.en)}
                     </span>
                     <span className="font-semibold truncate">{slot.label}</span>
                     {slot.requiresPassword && (
                       <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
-                        + Senha (2FA)
+                        {t("+ Senha (2FA)", "+ Password (2FA)")}
                       </span>
                     )}
                     <span className="text-[10px] text-[#78716c]">
-                      {new Date(slot.createdAt).toLocaleDateString("pt-BR")}
+                      {new Date(slot.createdAt).toLocaleDateString(locale)}
                     </span>
                   </div>
                   <button
@@ -381,8 +468,11 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                     onClick={() => void handleRemoveSlot(slot)}
                     title={
                       canRemove
-                        ? "Revogar esta chave de desbloqueio"
-                        : "Não é possível remover o último método de desbloqueio"
+                        ? t("Revogar esta chave de desbloqueio", "Revoke this unlock key")
+                        : t(
+                            "Não é possível remover o último método de desbloqueio",
+                            "Cannot remove the last unlock method"
+                          )
                     }
                     className="p-1.5 rounded hover:bg-rose-50 text-rose-600 disabled:opacity-30 shrink-0"
                   >
@@ -401,7 +491,7 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
                 <FileKey2 className="w-4 h-4 text-sky-600" />
-                Arquivo-Chave (Keyfile)
+                {t("Arquivo-Chave (Keyfile)", "Keyfile")}
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -410,14 +500,14 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                   className="px-2.5 py-1 rounded-md bg-sky-100 hover:bg-sky-200 text-sky-900 text-[11px] font-bold inline-flex items-center gap-1"
                 >
                   <Plus className="w-3 h-3" />
-                  Gerar .skey
+                  {t("Gerar .skey", "Generate .skey")}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handlePickExistingKeyfile()}
                   className="px-2.5 py-1 rounded-md border border-[#d6cfc2] hover:bg-stone-50 text-[11px] font-medium"
                 >
-                  Escolher arquivo
+                  {t("Escolher arquivo", "Choose file")}
                 </button>
               </div>
             </div>
@@ -427,14 +517,17 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                 type="text"
                 value={keyfilePath}
                 onChange={(e) => setKeyfilePath(e.target.value)}
-                placeholder="Caminho do arquivo-chave (.skey ou qualquer arquivo)"
+                placeholder={t(
+                  "Caminho do arquivo-chave (.skey ou qualquer arquivo)",
+                  "Keyfile path (.skey or any file)"
+                )}
                 className="px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-[11px] font-mono"
               />
               <input
                 type="text"
                 value={keyfileLabel}
                 onChange={(e) => setKeyfileLabel(e.target.value)}
-                placeholder="Apelido (ex: Pendrive Reserva)"
+                placeholder={t("Apelido (ex: Pendrive Reserva)", "Label (e.g. Backup USB Drive)")}
                 className="px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-xs"
               />
             </div>
@@ -446,7 +539,12 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                 onChange={(e) => setKeyfile2fa(e.target.checked)}
                 className="accent-sky-600"
               />
-              <span>Combinar com senha-mestra (exige o arquivo + senha ao destravar — 2FA)</span>
+              <span>
+                {t(
+                  "Combinar com senha-mestra (exige o arquivo + senha ao destravar — 2FA)",
+                  "Combine with master password (requires file + password to unlock — 2FA)"
+                )}
+              </span>
             </label>
 
             {keyfile2fa && (
@@ -454,7 +552,10 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                 type="password"
                 value={keyfilePwd}
                 onChange={(e) => setKeyfilePwd(e.target.value)}
-                placeholder="Senha combinada com este arquivo-chave..."
+                placeholder={t(
+                  "Senha combinada com este arquivo-chave...",
+                  "Password combined with this keyfile..."
+                )}
                 className="w-full px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-xs"
               />
             )}
@@ -464,7 +565,9 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
               disabled={slotBusy !== null || !keyfilePath.trim()}
               className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold disabled:opacity-45"
             >
-              {slotBusy === "keyfile" ? "Vinculando..." : "Vincular Arquivo-Chave"}
+              {slotBusy === "keyfile"
+                ? t("Vinculando...", "Linking...")
+                : t("Vincular Arquivo-Chave", "Link Keyfile")}
             </button>
           </form>
 
@@ -475,15 +578,20 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
               <div className="space-y-1">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                   <Fingerprint className="w-4 h-4 text-emerald-600" />
-                  Windows Hello (PIN / Biometria)
+                  {t("Windows Hello (PIN / Biometria)", "Windows Hello (PIN / Biometrics)")}
                 </div>
                 <p className="text-[11px] text-[#57534e]">
-                  Desbloqueio rápido neste computador ({caps?.deviceName ?? "Windows"}) com proteção
-                  nativa DPAPI + verificação do Windows Hello.
+                  {t(
+                    `Desbloqueio rápido neste computador (${caps?.deviceName ?? "Windows"}) com proteção nativa DPAPI + verificação do Windows Hello.`,
+                    `Quick unlock on this computer (${caps?.deviceName ?? "Windows"}) with native DPAPI protection + Windows Hello verification.`
+                  )}
                 </p>
                 {caps && !caps.windowsHelloAvailable && (
                   <p className="text-[11px] text-amber-700 font-medium">
-                    Windows Hello não detectado. Ative PIN ou biometria nas Configurações do Windows.
+                    {t(
+                      "Windows Hello não detectado. Ative PIN ou biometria nas Configurações do Windows.",
+                      "Windows Hello not detected. Enable PIN or biometrics in Windows Settings."
+                    )}
                   </p>
                 )}
               </div>
@@ -494,8 +602,8 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                 className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-45"
               >
                 {slotBusy === "hello"
-                  ? "Aguardando Windows Hello..."
-                  : "Ativar Windows Hello neste PC"}
+                  ? t("Aguardando Windows Hello...", "Waiting for Windows Hello...")
+                  : t("Ativar Windows Hello neste PC", "Enable Windows Hello on this PC")}
               </button>
             </div>
 
@@ -504,22 +612,29 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-violet-900">
                   <Usb className="w-4 h-4 text-violet-600" />
-                  Chave Física FIDO2 / YubiKey
+                  {t("Chave Física FIDO2 / YubiKey", "FIDO2 / YubiKey Hardware Key")}
                 </div>
                 <p className="text-[11px] text-[#57534e]">
-                  Usa extensão <code>hmac-secret</code> nativa do Windows (100% offline, sem precisar
-                  de administrador).
+                  {t("Usa extensão ", "Uses native Windows ")}
+                  <code>hmac-secret</code>
+                  {t(
+                    " nativa do Windows (100% offline, sem precisar de administrador).",
+                    " extension (100% offline, no administrator privileges required)."
+                  )}
                 </p>
                 <input
                   type="text"
                   value={fidoLabel}
                   onChange={(e) => setFidoLabel(e.target.value)}
-                  placeholder="Nome da chave (ex: YubiKey 5C)"
+                  placeholder={t("Nome da chave (ex: YubiKey 5C)", "Key name (e.g. YubiKey 5C)")}
                   className="w-full px-2.5 py-1 rounded-md border border-[#d6cfc2] text-xs"
                 />
                 {caps && !caps.fido2Available && (
                   <p className="text-[11px] text-amber-700 font-medium">
-                    API WebAuthn hmac-secret não detectada nesta versão do Windows.
+                    {t(
+                      "API WebAuthn hmac-secret não detectada nesta versão do Windows.",
+                      "WebAuthn hmac-secret API not detected on this version of Windows."
+                    )}
                   </p>
                 )}
               </div>
@@ -530,8 +645,8 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                 className="w-full py-1.5 px-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold disabled:opacity-45"
               >
                 {slotBusy === "fido2"
-                  ? "Toque sua chave FIDO2..."
-                  : "Cadastrar YubiKey / FIDO2"}
+                  ? t("Toque sua chave FIDO2...", "Touch your FIDO2 key...")
+                  : t("Cadastrar YubiKey / FIDO2", "Register YubiKey / FIDO2")}
               </button>
             </div>
           </div>

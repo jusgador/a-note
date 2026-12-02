@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn roundtrip_payload_and_blob_tamper_detection() {
         let dek = Dek::generate();
-        let secret_msg = b"Nota confidencial do Anote e Note";
+        let secret_msg = b"Confidential A Note payload";
         let (nonce, ct) = encrypt_payload_bytes(&dek, secret_msg).unwrap();
         let plain = decrypt_payload_bytes(&dek, &nonce, &ct).unwrap();
         assert_eq!(plain, secret_msg);

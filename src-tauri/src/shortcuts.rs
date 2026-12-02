@@ -157,7 +157,11 @@ pub fn apply_global_shortcuts(
                     accelerator: normalized,
                     enabled,
                     registered: false,
-                    conflict: Some(format!("Combinação inválida ({})", e)),
+                    conflict: Some(format!(
+                        "{} ({})",
+                        crate::i18n::tr("Combinação inválida", "Invalid shortcut combination"),
+                        e
+                    )),
                 });
                 continue;
             }
@@ -171,8 +175,11 @@ pub fn apply_global_shortcuts(
                 enabled,
                 registered: false,
                 conflict: Some(
-                    "Conflito interno: este atalho já está atribuído a outra ação do Anote e Note."
-                        .to_string(),
+                    crate::i18n::tr(
+                        "Conflito interno: este atalho já está atribuído a outra ação do A Note.",
+                        "Internal conflict: this shortcut is already assigned to another A Note action.",
+                    )
+                    .to_string(),
                 ),
             });
             continue;
@@ -206,7 +213,11 @@ pub fn apply_global_shortcuts(
                     enabled,
                     registered: false,
                     conflict: Some(format!(
-                        "Conflito: o Windows ou outro aplicativo já usa este atalho ({}).",
+                        "{} ({}).",
+                        crate::i18n::tr(
+                            "Conflito: o Windows ou outro aplicativo já usa este atalho",
+                            "Conflict: Windows or another app is already using this shortcut"
+                        ),
                         e
                     )),
                 });

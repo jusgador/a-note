@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { api, pickFolderDialog, pickOpenFileDialog } from "../api";
+import { useI18n } from "../i18n";
 import type {
   BackupImportReport,
   BackupManifest,
@@ -39,7 +40,8 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
   onClose,
   onCreated,
 }) => {
-  const [name, setName] = useState("Pessoal");
+  const { t, locale } = useI18n();
+  const [name, setName] = useState(() => t("Pessoal", "Personal"));
   const [folderPath, setFolderPath] = useState("");
   const [encrypted, setEncrypted] = useState(true);
   const [password, setPassword] = useState("");
@@ -48,7 +50,12 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const handlePickFolder = async () => {
-    const picked = await pickFolderDialog("Escolher pasta para o novo cofre (Local, Drive ou OneDrive)");
+    const picked = await pickFolderDialog(
+      t(
+        "Escolher pasta para o novo cofre (Local, Drive ou OneDrive)",
+        "Choose folder for the new vault (Local, Drive, or OneDrive)"
+      )
+    );
     if (picked) setFolderPath(picked);
   };
 
@@ -56,16 +63,21 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
     e.preventDefault();
     setError(null);
     if (!name.trim()) {
-      setError("Informe um nome para o cofre.");
+      setError(t("Informe um nome para o cofre.", "Please enter a name for the vault."));
       return;
     }
     if (encrypted) {
       if (password.length < 4) {
-        setError("A senha-mestra deve ter pelo menos 4 caracteres.");
+        setError(
+          t(
+            "A senha-mestra deve ter pelo menos 4 caracteres.",
+            "The master password must be at least 4 characters long."
+          )
+        );
         return;
       }
       if (password !== confirm) {
-        setError("As senhas não conferem.");
+        setError(t("As senhas não conferem.", "Passwords do not match."));
         return;
       }
     }
@@ -92,7 +104,7 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50">
           <div className="flex items-center gap-2 font-bold text-[#422006]">
             <ShieldCheck className="w-5 h-5" />
-            <span>Novo Cofre</span>
+            <span>{t("Novo Cofre", "New Vault")}</span>
           </div>
           <button
             onClick={onClose}
@@ -105,13 +117,16 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              Nome do Cofre
+              {t("Nome do Cofre", "Vault Name")}
             </label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ex.: Pessoal, Trabalho, Projetos..."
+              placeholder={t(
+                "Ex.: Pessoal, Trabalho, Projetos...",
+                "e.g.: Personal, Work, Projects..."
+              )}
               className="w-full px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
               autoFocus
             />
@@ -119,14 +134,17 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              Pasta do Cofre (Local, Google Drive Desktop ou OneDrive)
+              {t(
+                "Pasta do Cofre (Local, Google Drive Desktop ou OneDrive)",
+                "Vault Folder (Local, Google Drive Desktop, or OneDrive)"
+              )}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={folderPath}
                 onChange={(e) => setFolderPath(e.target.value)}
-                placeholder={`${defaultDir}\\${name.trim() || "MeuCofre"}`}
+                placeholder={`${defaultDir}\\${name.trim() || t("MeuCofre", "MyVault")}`}
                 className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
               <button
@@ -135,11 +153,14 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
                 className="px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 text-xs font-medium flex items-center gap-1.5 shrink-0"
               >
                 <FolderOpen className="w-4 h-4 text-amber-700" />
-                Pasta
+                {t("Pasta", "Folder")}
               </button>
             </div>
             <p className="text-[11px] text-[#78716c] mt-1">
-              Deixe em branco para salvar automaticamente em Documentos\Anote e Note.
+              {t(
+                "Deixe em branco para salvar automaticamente em Documentos\\A Note.",
+                "Leave blank to save automatically in Documents\\A Note."
+              )}
             </p>
           </div>
 
@@ -155,7 +176,7 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
             >
               <div className="flex items-center gap-1.5 font-semibold text-xs">
                 <Lock className="w-3.5 h-3.5" />
-                Criptografado
+                {t("Criptografado", "Encrypted")}
               </div>
               <p className="text-[11px] opacity-80 mt-0.5">
                 XChaCha20 + Argon2id + Recovery Key
@@ -172,10 +193,13 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
             >
               <div className="flex items-center gap-1.5 font-semibold text-xs">
                 <LockOpen className="w-3.5 h-3.5" />
-                Aberto (sem senha)
+                {t("Aberto (sem senha)", "Open (no password)")}
               </div>
               <p className="text-[11px] opacity-80 mt-0.5">
-                Abre direto; você pode cifrar depois
+                {t(
+                  "Abre direto; você pode cifrar depois",
+                  "Opens immediately; you can encrypt later"
+                )}
               </p>
             </button>
           </div>
@@ -184,25 +208,25 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
             <div className="space-y-3 pt-1">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-                  Senha-Mestra
+                  {t("Senha-Mestra", "Master Password")}
                 </label>
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Digite uma senha forte..."
+                  placeholder={t("Digite uma senha forte...", "Enter a strong password...")}
                   className="w-full px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-                  Confirmar Senha-Mestra
+                  {t("Confirmar Senha-Mestra", "Confirm Master Password")}
                 </label>
                 <input
                   type="password"
                   value={confirm}
                   onChange={(e) => setConfirm(e.target.value)}
-                  placeholder="Repita a senha..."
+                  placeholder={t("Repita a senha...", "Repeat password...")}
                   className="w-full px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
                 />
               </div>
@@ -221,14 +245,14 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
               onClick={onClose}
               className="px-4 py-2 rounded-lg text-xs font-medium text-[#57534e] hover:bg-stone-200/70"
             >
-              Cancelar
+              {t("Cancelar", "Cancel")}
             </button>
             <button
               type="submit"
               disabled={busy}
               className="px-4 py-2 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] shadow-sm disabled:opacity-50"
             >
-              {busy ? "Criando cofre..." : "Criar Cofre"}
+              {busy ? t("Criando cofre...", "Creating vault...") : t("Criar Cofre", "Create Vault")}
             </button>
           </div>
         </form>
@@ -248,6 +272,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
   recoveryKey,
   onConfirm,
 }) => {
+  const { t, locale } = useI18n();
   const [copied, setCopied] = useState(false);
   const [savedCheck, setSavedCheck] = useState(false);
 
@@ -262,14 +287,26 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
       <div className="w-full max-w-lg rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
         <div className="flex items-center gap-2 px-5 py-3.5 bg-amber-200 border-b border-amber-400/50 text-[#422006] font-bold">
           <ShieldAlert className="w-5 h-5" />
-          <span>Guarde sua Chave de Recuperação — {vaultName}</span>
+          <span>
+            {t("Guarde sua Chave de Recuperação", "Save your Recovery Key")} — {vaultName}
+          </span>
         </div>
 
         <div className="p-5 space-y-4">
           <p className="text-sm text-[#44403c] leading-relaxed">
-            Como o <strong>Anote e Note</strong> usa criptografia <em>zero-knowledge</em>, se você
-            esquecer sua senha-mestra, <strong>apenas esta chave</strong> pode recuperar suas notas e
-            anexos. Ela não será exibida novamente.
+            {locale === "pt-BR" ? (
+              <>
+                Como o <strong>A Note</strong> usa criptografia <em>zero-knowledge</em>, se você
+                esquecer sua senha-mestra, <strong>apenas esta chave</strong> pode recuperar suas
+                notas e anexos. Ela não será exibida novamente.
+              </>
+            ) : (
+              <>
+                Because <strong>A Note</strong> uses <em>zero-knowledge</em> encryption, if you
+                forget your master password, <strong>only this key</strong> can recover your notes
+                and attachments. It will not be shown again.
+              </>
+            )}
           </p>
 
           <div className="p-4 rounded-lg bg-[#fffbeb] border-2 border-dashed border-amber-400 flex items-center justify-between gap-3">
@@ -281,7 +318,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
               className="px-3 py-1.5 rounded-md bg-amber-400 hover:bg-amber-500 text-[#422006] text-xs font-bold flex items-center gap-1.5 shrink-0"
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? "Copiado!" : "Copiar"}
+              {copied ? t("Copiado!", "Copied!") : t("Copiar", "Copy")}
             </button>
           </div>
 
@@ -293,8 +330,10 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
               className="mt-0.5 accent-amber-600"
             />
             <span>
-              Já anotei ou guardei esta chave de recuperação em um local seguro (gerenciador de
-              senhas, papel ou pendrive).
+              {t(
+                "Já anotei ou guardei esta chave de recuperação em um local seguro (gerenciador de senhas, papel ou pendrive).",
+                "I have written down or saved this recovery key in a safe place (password manager, paper, or USB drive)."
+              )}
             </span>
           </label>
 
@@ -304,7 +343,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
               disabled={!savedCheck}
               className="px-5 py-2 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] disabled:opacity-40"
             >
-              Continuar para o Cofre
+              {t("Continuar para o Cofre", "Continue to Vault")}
             </button>
           </div>
         </div>
@@ -322,13 +361,16 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
   onClose,
   onOpened,
 }) => {
+  const { t, locale } = useI18n();
   const [name, setName] = useState("");
   const [folderPath, setFolderPath] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handlePick = async () => {
-    const picked = await pickFolderDialog("Selecione a pasta que contém vault.snote");
+    const picked = await pickFolderDialog(
+      t("Selecione a pasta que contém vault.snote", "Select the folder containing vault.snote")
+    );
     if (picked) {
       setFolderPath(picked);
       if (!name.trim()) {
@@ -342,7 +384,12 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
     e.preventDefault();
     setError(null);
     if (!folderPath.trim()) {
-      setError("Escolha a pasta onde está o arquivo vault.snote.");
+      setError(
+        t(
+          "Escolha a pasta onde está o arquivo vault.snote.",
+          "Choose the folder containing the vault.snote file."
+        )
+      );
       return;
     }
     setBusy(true);
@@ -362,7 +409,7 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50">
           <div className="flex items-center gap-2 font-bold text-[#422006]">
             <FolderOpen className="w-5 h-5" />
-            <span>Abrir Cofre Existente</span>
+            <span>{t("Abrir Cofre Existente", "Open Existing Vault")}</span>
           </div>
           <button
             onClick={onClose}
@@ -374,20 +421,32 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <p className="text-xs text-[#57534e]">
-            Aponte para uma pasta local (ou sincronizada pelo Google Drive / OneDrive) que já
-            contenha um arquivo <code>vault.snote</code>.
+            {locale === "pt-BR" ? (
+              <>
+                Aponte para uma pasta local (ou sincronizada pelo Google Drive / OneDrive) que já
+                contenha um arquivo <code>vault.snote</code>.
+              </>
+            ) : (
+              <>
+                Point to a local folder (or one synced by Google Drive / OneDrive) that already
+                contains a <code>vault.snote</code> file.
+              </>
+            )}
           </p>
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              Pasta do Cofre
+              {t("Pasta do Cofre", "Vault Folder")}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={folderPath}
                 onChange={(e) => setFolderPath(e.target.value)}
-                placeholder="C:\Users\...\OneDrive\MeuCofre"
+                placeholder={t(
+                  "C:\\Users\\...\\OneDrive\\MeuCofre",
+                  "C:\\Users\\...\\OneDrive\\MyVault"
+                )}
                 className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
               <button
@@ -396,20 +455,20 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
                 className="px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 text-xs font-medium flex items-center gap-1.5"
               >
                 <FolderOpen className="w-4 h-4 text-amber-700" />
-                Procurar
+                {t("Procurar", "Browse")}
               </button>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              Apelido no App
+              {t("Apelido no App", "App Nickname")}
             </label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ex.: Cofre OneDrive"
+              placeholder={t("Ex.: Cofre OneDrive", "e.g.: OneDrive Vault")}
               className="w-full px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
             />
           </div>
@@ -426,14 +485,14 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
               onClick={onClose}
               className="px-4 py-2 rounded-lg text-xs font-medium text-[#57534e] hover:bg-stone-200/70"
             >
-              Cancelar
+              {t("Cancelar", "Cancel")}
             </button>
             <button
               type="submit"
               disabled={busy}
               className="px-4 py-2 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006]"
             >
-              {busy ? "Abrindo..." : "Adicionar Cofre"}
+              {busy ? t("Abrindo...", "Opening...") : t("Adicionar Cofre", "Add Vault")}
             </button>
           </div>
         </form>
@@ -453,6 +512,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
   isModern,
   onUnlocked,
 }) => {
+  const { t, locale } = useI18n();
   const [secret, setSecret] = useState("");
   const [keyfilePath, setKeyfilePath] = useState<string | null>(null);
   const [busyMode, setBusyMode] = useState<string | null>(null);
@@ -492,7 +552,12 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
 
   const handlePickKeyfile = async () => {
     setError(null);
-    const picked = await pickOpenFileDialog("Selecionar Arquivo-Chave (.skey ou arquivo vinculado)");
+    const picked = await pickOpenFileDialog(
+      t(
+        "Selecionar Arquivo-Chave (.skey ou arquivo vinculado)",
+        "Select Keyfile (.skey or linked file)"
+      )
+    );
     if (picked) {
       setKeyfilePath(picked);
     }
@@ -556,8 +621,17 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
 
         {!vault.existsOnDisk ? (
           <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-xs">
-            Arquivo <code>vault.snote</code> não encontrado nessa pasta. Verifique se o Drive /
-            OneDrive terminou de sincronizar.
+            {locale === "pt-BR" ? (
+              <>
+                Arquivo <code>vault.snote</code> não encontrado nessa pasta. Verifique se o Drive /
+                OneDrive terminou de sincronizar.
+              </>
+            ) : (
+              <>
+                File <code>vault.snote</code> not found in this folder. Check whether Drive /
+                OneDrive has finished syncing.
+              </>
+            )}
           </div>
         ) : (
           <form onSubmit={handleUnlockPasswordOrKeyfile} className="space-y-3.5">
@@ -567,9 +641,18 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                   <label className="block text-xs font-semibold mb-1 opacity-85">
                     {keyfilePath
                       ? has2faKeyfile
-                        ? "Senha-Mestra (obrigatória se o Arquivo-Chave for 2FA)"
-                        : "Senha-Mestra (opcional se o Arquivo-Chave for independente)"
-                      : "Senha-Mestra ou Chave de Recuperação (ANOTE-...)"}
+                        ? t(
+                            "Senha-Mestra (obrigatória se o Arquivo-Chave for 2FA)",
+                            "Master Password (required if Keyfile is 2FA)"
+                          )
+                        : t(
+                            "Senha-Mestra (opcional se o Arquivo-Chave for independente)",
+                            "Master Password (optional if Keyfile is standalone)"
+                          )
+                      : t(
+                          "Senha-Mestra ou Chave de Recuperação (ANOTE-...)",
+                          "Master Password or Recovery Key (ANOTE-...)"
+                        )}
                   </label>
                   <input
                     type="password"
@@ -577,8 +660,14 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                     onChange={(e) => setSecret(e.target.value)}
                     placeholder={
                       keyfilePath
-                        ? "Digite a senha combinada (ou deixe vazio se for chave única)..."
-                        : "Digite sua senha para destravar..."
+                        ? t(
+                            "Digite a senha combinada (ou deixe vazio se for chave única)...",
+                            "Enter the combined password (or leave blank if standalone key)..."
+                          )
+                        : t(
+                            "Digite sua senha para destravar...",
+                            "Enter your password to unlock..."
+                          )
                     }
                     className={`w-full px-3 py-2.5 rounded-lg text-sm focus:outline-none focus:ring-2 ${
                       isModern
@@ -608,14 +697,16 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                     >
                       <FileKey2 className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">
-                        {keyfileBasename ? `Chave: ${keyfileBasename}` : "Usar Arquivo-Chave (.skey)"}
+                        {keyfileBasename
+                          ? t(`Chave: ${keyfileBasename}`, `Key: ${keyfileBasename}`)
+                          : t("Usar Arquivo-Chave (.skey)", "Use Keyfile (.skey)")}
                       </span>
                     </button>
                     {keyfilePath && (
                       <button
                         type="button"
                         onClick={() => setKeyfilePath(null)}
-                        title="Remover arquivo-chave selecionado"
+                        title={t("Remover arquivo-chave selecionado", "Remove selected keyfile")}
                         className="p-2 rounded-lg bg-black/10 hover:bg-black/20"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -627,7 +718,8 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                 {/* Active Key Slots summary badges */}
                 <div className="flex flex-wrap gap-1.5 text-[11px] opacity-85">
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/10">
-                    <KeyRound className="w-3 h-3" /> Senha + Recovery Key
+                    <KeyRound className="w-3 h-3" />{" "}
+                    {t("Senha + Recovery Key", "Password + Recovery Key")}
                   </span>
                   {hasKeyfile && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/10">
@@ -647,7 +739,12 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                 </div>
               </>
             ) : (
-              <p className="text-xs opacity-85">Este cofre está configurado sem senha.</p>
+              <p className="text-xs opacity-85">
+                {t(
+                  "Este cofre está configurado sem senha.",
+                  "This vault is configured without a password."
+                )}
+              </p>
             )}
 
             {error && (
@@ -666,10 +763,10 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
               }`}
             >
               {busyMode === "password"
-                ? "Derivando chave (Argon2id)..."
+                ? t("Derivando chave (Argon2id)...", "Deriving key (Argon2id)...")
                 : keyfilePath
-                ? "Destravar com Arquivo-Chave"
-                : "Destravar Cofre"}
+                ? t("Destravar com Arquivo-Chave", "Unlock with Keyfile")
+                : t("Destravar Cofre", "Unlock Vault")}
             </button>
 
             {/* Quick 1-click hardware / biometric unlock buttons */}
@@ -688,8 +785,8 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                   >
                     <Fingerprint className="w-4 h-4" />
                     {busyMode === "hello"
-                      ? "Aguardando Windows Hello..."
-                      : "Desbloquear com Windows Hello"}
+                      ? t("Aguardando Windows Hello...", "Waiting for Windows Hello...")
+                      : t("Desbloquear com Windows Hello", "Unlock with Windows Hello")}
                   </button>
                 )}
 
@@ -706,8 +803,8 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                   >
                     <Usb className="w-4 h-4" />
                     {busyMode === "fido2"
-                      ? "Toque sua chave FIDO2 / YubiKey..."
-                      : "Desbloquear com FIDO2 / YubiKey"}
+                      ? t("Toque sua chave FIDO2 / YubiKey...", "Touch your FIDO2 / YubiKey...")
+                      : t("Desbloquear com FIDO2 / YubiKey", "Unlock with FIDO2 / YubiKey")}
                   </button>
                 )}
               </div>
@@ -730,6 +827,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
   onClose,
   onRestored,
 }) => {
+  const { t, locale } = useI18n();
   const [backupPath, setBackupPath] = useState("");
   const [manifest, setManifest] = useState<BackupManifest | null>(null);
   const [customName, setCustomName] = useState("");
@@ -739,9 +837,10 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
 
   const handlePickBackup = async () => {
     setError(null);
-    const picked = await pickOpenFileDialog("Selecionar arquivo de backup (.sbackup)", [
-      { name: "Backup Anote e Note (.sbackup)", extensions: ["sbackup"] },
-    ]);
+    const picked = await pickOpenFileDialog(
+      t("Selecionar arquivo de backup (.sbackup)", "Select backup file (.sbackup)"),
+      [{ name: t("Backup A Note (.sbackup)", "A Note Backup (.sbackup)"), extensions: ["sbackup"] }]
+    );
     if (!picked) return;
     setBackupPath(picked);
     try {
@@ -755,14 +854,19 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
   };
 
   const handlePickFolder = async () => {
-    const picked = await pickFolderDialog("Escolher pasta vazia de destino para restaurar o cofre");
+    const picked = await pickFolderDialog(
+      t(
+        "Escolher pasta vazia de destino para restaurar o cofre",
+        "Choose an empty destination folder to restore the vault"
+      )
+    );
     if (picked) setTargetFolder(picked);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!backupPath.trim()) {
-      setError("Selecione um arquivo .sbackup primeiro.");
+      setError(t("Selecione um arquivo .sbackup primeiro.", "Please select a .sbackup file first."));
       return;
     }
     setBusy(true);
@@ -787,7 +891,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50">
           <div className="flex items-center gap-2 font-bold text-[#422006]">
             <Archive className="w-5 h-5" />
-            <span>Restaurar Backup (.sbackup)</span>
+            <span>{t("Restaurar Backup (.sbackup)", "Restore Backup (.sbackup)")}</span>
           </div>
           <button onClick={onClose} className="p-1 rounded-md hover:bg-black/10 text-[#422006]">
             <X className="w-4 h-4" />
@@ -796,20 +900,29 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <p className="text-xs text-[#57534e]">
-            Valida a integridade SHA-256 do backup e restaura <code>vault.snote</code> + todos os
-            anexos cifrados em uma pasta local.
+            {locale === "pt-BR" ? (
+              <>
+                Valida a integridade SHA-256 do backup e restaura <code>vault.snote</code> + todos
+                os anexos cifrados em uma pasta local.
+              </>
+            ) : (
+              <>
+                Validates the backup&apos;s SHA-256 integrity and restores <code>vault.snote</code>{" "}
+                + all encrypted attachments into a local folder.
+              </>
+            )}
           </p>
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              Arquivo de Backup (.sbackup)
+              {t("Arquivo de Backup (.sbackup)", "Backup File (.sbackup)")}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={backupPath}
                 readOnly
-                placeholder="Selecione um arquivo .sbackup..."
+                placeholder={t("Selecione um arquivo .sbackup...", "Select a .sbackup file...")}
                 className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono"
               />
               <button
@@ -818,7 +931,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
                 className="px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 text-xs font-medium flex items-center gap-1.5 shrink-0"
               >
                 <HardDriveDownload className="w-4 h-4 text-amber-700" />
-                Escolher
+                {t("Escolher", "Choose")}
               </button>
             </div>
           </div>
@@ -826,41 +939,43 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
           {manifest && (
             <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs space-y-1 text-emerald-950">
               <div className="font-bold flex items-center justify-between">
-                <span>Cofre: {manifest.vaultName}</span>
+                <span>
+                  {t("Cofre:", "Vault:")} {manifest.vaultName}
+                </span>
                 <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-300 text-[10px]">
-                  {manifest.encrypted ? "Criptografado" : "Aberto"}
+                  {manifest.encrypted ? t("Criptografado", "Encrypted") : t("Aberto", "Open")}
                 </span>
               </div>
               <div className="text-[11px] opacity-85">
-                {manifest.blobHashes.length} anexo(s) · Criado em{" "}
-                {new Date(manifest.createdAt).toLocaleString("pt-BR")}
+                {manifest.blobHashes.length} {t("anexo(s)", "attachment(s)")} ·{" "}
+                {t("Criado em", "Created on")} {new Date(manifest.createdAt).toLocaleString(locale)}
               </div>
             </div>
           )}
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              Nome do Cofre Restaurado
+              {t("Nome do Cofre Restaurado", "Restored Vault Name")}
             </label>
             <input
               type="text"
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
-              placeholder="Nome exibido no aplicativo..."
+              placeholder={t("Nome exibido no aplicativo...", "Display name in the app...")}
               className="w-full px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-sm"
             />
           </div>
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              Pasta de Destino (opcional)
+              {t("Pasta de Destino (opcional)", "Destination Folder (optional)")}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={targetFolder}
                 onChange={(e) => setTargetFolder(e.target.value)}
-                placeholder={`${defaultDir}\\${customName.trim() || "Restaurado"}`}
+                placeholder={`${defaultDir}\\${customName.trim() || t("Restaurado", "Restored")}`}
                 className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono"
               />
               <button
@@ -869,7 +984,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
                 className="px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 text-xs font-medium flex items-center gap-1.5 shrink-0"
               >
                 <FolderOpen className="w-4 h-4 text-amber-700" />
-                Pasta
+                {t("Pasta", "Folder")}
               </button>
             </div>
           </div>
@@ -886,14 +1001,14 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
               onClick={onClose}
               className="px-4 py-2 rounded-lg text-xs font-medium text-[#57534e] hover:bg-stone-200/70"
             >
-              Cancelar
+              {t("Cancelar", "Cancel")}
             </button>
             <button
               type="submit"
               disabled={busy || !backupPath}
               className="px-4 py-2 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] disabled:opacity-50"
             >
-              {busy ? "Restaurando..." : "Restaurar Cofre"}
+              {busy ? t("Restaurando...", "Restoring...") : t("Restaurar Cofre", "Restore Vault")}
             </button>
           </div>
         </form>
@@ -913,6 +1028,7 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
   onClose,
   onDeleted,
 }) => {
+  const { t, locale } = useI18n();
   const [deleteLocal, setDeleteLocal] = useState(false);
   const [deleteCloud, setDeleteCloud] = useState(false);
   const [confirmName, setConfirmName] = useState("");
@@ -950,7 +1066,7 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 bg-rose-100 border-b border-rose-300/70">
           <div className="flex items-center gap-2 font-bold text-rose-950">
             <Trash2 className="w-5 h-5 text-rose-700" />
-            <span>Remover / Excluir Cofre</span>
+            <span>{t("Remover / Excluir Cofre", "Remove / Delete Vault")}</span>
           </div>
           <button
             type="button"
@@ -973,28 +1089,41 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
               <span className="truncate">{vault.name}</span>
             </div>
             <div className="text-[11px] font-mono text-[#78716c] break-all">
-              Pasta local: {vault.path}
+              {t("Pasta local:", "Local folder:")} {vault.path}
             </div>
             {vault.cloudSync && (
               <div className="text-[11px] text-sky-800 flex items-center gap-1.5 pt-0.5">
                 <Cloud className="w-3.5 h-3.5 shrink-0" />
                 <span>
-                  Vinculado ao {cloudProviderLabel} · Pasta:{" "}
-                  <strong>Anote e Note/{vault.cloudSync.remoteFolderName}</strong>
+                  {t(
+                    `Vinculado ao ${cloudProviderLabel} · Pasta:`,
+                    `Linked to ${cloudProviderLabel} · Folder:`
+                  )}{" "}
+                  <strong>A Note/{vault.cloudSync.remoteFolderName}</strong>
                 </span>
               </div>
             )}
           </div>
 
           <p className="text-xs text-[#57534e] leading-relaxed">
-            Por padrão, esta ação apenas <strong>remove o cofre da lista</strong> do aplicativo e
-            fecha seus Post-its flutuantes. Seus arquivos permanecem intactos e podem ser reabertos
-            depois em <em>Abrir Cofre Existente</em>.
+            {locale === "pt-BR" ? (
+              <>
+                Por padrão, esta ação apenas <strong>remove o cofre da lista</strong> do aplicativo
+                e fecha seus Post-its flutuantes. Seus arquivos permanecem intactos e podem ser
+                reabertos depois em <em>Abrir Cofre Existente</em>.
+              </>
+            ) : (
+              <>
+                By default, this action only <strong>removes the vault from the app list</strong>{" "}
+                and closes its floating sticky notes. Your files remain intact and can be reopened
+                later via <em>Open Existing Vault</em>.
+              </>
+            )}
           </p>
 
           <div className="space-y-2.5">
             <div className="text-[11px] font-bold uppercase tracking-wider text-[#57534e]">
-              Opções extras de exclusão permanente
+              {t("Opções extras de exclusão permanente", "Extra permanent deletion options")}
             </div>
 
             {/* Option 1: Local disk files */}
@@ -1017,12 +1146,18 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
               <div className="space-y-0.5 text-xs">
                 <div className="font-semibold text-[#292524] flex items-center gap-1.5">
                   <HardDrive className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                  Excluir arquivos do cofre em disco
+                  {t("Excluir arquivos do cofre em disco", "Delete vault files on disk")}
                 </div>
                 <p className="text-[11px] text-[#78716c] leading-relaxed">
                   {vault.existsOnDisk
-                    ? "Apaga permanentemente vault.snote e os anexos (blobs/*.sblob) da pasta local. A pasta só é removida se ficar vazia (outros arquivos pessoais não são tocados)."
-                    : "Nenhum arquivo vault.snote encontrado nesta pasta local no momento."}
+                    ? t(
+                        "Apaga permanentemente vault.snote e os anexos (blobs/*.sblob) da pasta local. A pasta só é removida se ficar vazia (outros arquivos pessoais não são tocados).",
+                        "Permanently deletes vault.snote and attachments (blobs/*.sblob) from the local folder. The folder is only removed if it becomes empty (other personal files are untouched)."
+                      )
+                    : t(
+                        "Nenhum arquivo vault.snote encontrado nesta pasta local no momento.",
+                        "No vault.snote file found in this local folder right now."
+                      )}
                 </p>
               </div>
             </label>
@@ -1048,13 +1183,22 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
                 <div className="font-semibold text-[#292524] flex items-center gap-1.5">
                   <Cloud className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                   {hasCloud
-                    ? `Excluir arquivos do cofre na nuvem (${cloudProviderLabel})`
-                    : "Excluir arquivos do cofre na nuvem"}
+                    ? t(
+                        `Excluir arquivos do cofre na nuvem (${cloudProviderLabel})`,
+                        `Delete vault files in the cloud (${cloudProviderLabel})`
+                      )
+                    : t("Excluir arquivos do cofre na nuvem", "Delete vault files in the cloud")}
                 </div>
                 <p className="text-[11px] text-[#78716c] leading-relaxed">
                   {hasCloud
-                    ? `Apaga vault.snote e blobs/*.sblob na pasta "${vault.cloudSync!.remoteFolderName}" do ${cloudProviderLabel} (e remove a pasta remota se ficar vazia). Requer internet e conta conectada.`
-                    : "Este cofre não está vinculado ao Google Drive nem ao OneDrive."}
+                    ? t(
+                        `Apaga vault.snote e blobs/*.sblob na pasta "${vault.cloudSync!.remoteFolderName}" do ${cloudProviderLabel} (e remove a pasta remota se ficar vazia). Requer internet e conta conectada.`,
+                        `Deletes vault.snote and blobs/*.sblob in the "${vault.cloudSync!.remoteFolderName}" folder on ${cloudProviderLabel} (and removes the remote folder if empty). Requires internet and a connected account.`
+                      )
+                    : t(
+                        "Este cofre não está vinculado ao Google Drive nem ao OneDrive.",
+                        "This vault is not linked to Google Drive or OneDrive."
+                      )}
                 </p>
               </div>
             </label>
@@ -1065,14 +1209,29 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
               <div className="flex items-start gap-2 text-xs text-rose-800">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>
-                  <strong>Atenção:</strong> a exclusão de arquivos{" "}
-                  {deleteLocal && deleteCloud
-                    ? "em disco e na nuvem"
-                    : deleteLocal
-                    ? "em disco"
-                    : "na nuvem"}{" "}
-                  não pode ser desfeita pelo aplicativo. Digite o nome do cofre{" "}
-                  <strong>{vault.name}</strong> para confirmar:
+                  {locale === "pt-BR" ? (
+                    <>
+                      <strong>Atenção:</strong> a exclusão de arquivos{" "}
+                      {deleteLocal && deleteCloud
+                        ? "em disco e na nuvem"
+                        : deleteLocal
+                        ? "em disco"
+                        : "na nuvem"}{" "}
+                      não pode ser desfeita pelo aplicativo. Digite o nome do cofre{" "}
+                      <strong>{vault.name}</strong> para confirmar:
+                    </>
+                  ) : (
+                    <>
+                      <strong>Warning:</strong> deleting files{" "}
+                      {deleteLocal && deleteCloud
+                        ? "on disk and in the cloud"
+                        : deleteLocal
+                        ? "on disk"
+                        : "in the cloud"}{" "}
+                      cannot be undone by the app. Type the vault name{" "}
+                      <strong>{vault.name}</strong> to confirm:
+                    </>
+                  )}
                 </span>
               </div>
               <input
@@ -1080,7 +1239,10 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
                 value={confirmName}
                 onChange={(e) => setConfirmName(e.target.value)}
                 disabled={busy}
-                placeholder={`Digite "${vault.name}" para confirmar...`}
+                placeholder={t(
+                  `Digite "${vault.name}" para confirmar...`,
+                  `Type "${vault.name}" to confirm...`
+                )}
                 className="w-full px-3 py-2 rounded-lg bg-white border border-rose-300 text-xs focus:outline-none focus:ring-2 focus:ring-rose-400"
                 autoFocus
               />
@@ -1100,7 +1262,7 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
               disabled={busy}
               className="px-4 py-2 rounded-lg text-xs font-medium text-[#57534e] hover:bg-stone-200/70 disabled:opacity-40"
             >
-              Cancelar
+              {t("Cancelar", "Cancel")}
             </button>
             <button
               type="submit"
@@ -1114,11 +1276,11 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
               <Trash2 className="w-3.5 h-3.5" />
               {busy
                 ? deleteCloud
-                  ? "Excluindo na nuvem..."
-                  : "Excluindo..."
+                  ? t("Excluindo na nuvem...", "Deleting in cloud...")
+                  : t("Excluindo...", "Deleting...")
                 : isDestructive
-                ? "Excluir Permanentemente"
-                : "Remover da Lista"}
+                ? t("Excluir Permanentemente", "Delete Permanently")
+                : t("Remover da Lista", "Remove from List")}
             </button>
           </div>
         </form>

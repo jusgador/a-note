@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Anote e Note",
+  "productName": "A Note",
   "version": "0.1.0",
-  "identifier": "com.ricardo.anoteenote",
+  "identifier": "com.ricardo.anote",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Anote e Note",
+        "title": "A Note",
         "width": 1120,
         "height": 740,
         "minWidth": 760,

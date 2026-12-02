@@ -3,6 +3,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { StickyWindowApp } from "./components/StickyWindowApp";
+import { I18nProvider } from "./i18n";
 import "./index.css";
 
 // Suppress default WebView2 browser context menu outside editable inputs/editors
@@ -67,6 +68,8 @@ function RootRouter() {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <RootRouter />
+    <I18nProvider>
+      <RootRouter />
+    </I18nProvider>
   </React.StrictMode>
 );

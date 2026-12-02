@@ -34,7 +34,7 @@ if not exist "node_modules" (
 
 if /i "%~1"=="build" (
     echo ============================================
-    echo  Anote e Note - Gerando instalador Windows
+    echo  A Note - Gerando instalador Windows
     echo ============================================
     call pnpm tauri build
     if errorlevel 1 (
@@ -51,7 +51,7 @@ if /i "%~1"=="build" (
 
 if /i "%~1"=="test" (
     echo ============================================
-    echo  Anote e Note - Rodando testes
+    echo  A Note - Rodando testes
     echo ============================================
     call pnpm exec tsc --noEmit
     if errorlevel 1 (
@@ -70,7 +70,7 @@ if /i "%~1"=="test" (
 )
 
 echo ============================================
-echo  Anote e Note - Modo Desenvolvimento
+echo  A Note - Modo Desenvolvimento
 echo ============================================
 echo  (Dica: use "iniciar.bat build" para gerar o instalador)
 echo.

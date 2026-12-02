@@ -168,7 +168,7 @@ fn hello_store_path() -> PathBuf {
     dirs::config_dir()
         .or_else(dirs::data_local_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("AnoteENote")
+        .join("ANote")
         .join(HELLO_STORE_FILENAME)
 }
 
@@ -347,7 +347,11 @@ pub fn try_unwrap_with_windows_hello(
 
     request_windows_hello_verification(
         hwnd_raw,
-        &format!("Desbloquear cofre \"{}\" no Anote e Note", vault_name),
+        &if crate::i18n::is_pt() {
+            format!("Desbloquear cofre \"{}\" no A Note", vault_name)
+        } else {
+            format!("Unlock vault \"{}\" in A Note", vault_name)
+        },
     )?;
 
     for (slot, sealed_b64) in matching_slots {
@@ -378,8 +382,8 @@ mod win_webauthn {
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
-    const RP_ID: &str = "anote-e-note.local";
-    const RP_NAME: &str = "Anote e Note";
+    const RP_ID: &str = "a-note.local";
+    const RP_NAME: &str = "A Note";
     const WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM: u32 = 2;
     const WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED: u32 = 2;
     const WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE: u32 = 1;

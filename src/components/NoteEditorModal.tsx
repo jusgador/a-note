@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { api, fileToBase64, formatBytes, getBlobDataUrl } from "../api";
+import { useI18n } from "../i18n";
 import {
   NOTE_COLORS,
   resolveNoteAppearance,
@@ -60,6 +61,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   onClose,
   onMoveToTrash,
 }) => {
+  const { t, locale, colorLabel } = useI18n();
   const [title, setTitle] = useState(initialNote.title);
   const [colorId, setColorId] = useState(initialNote.color || "yellow");
   const [tags, setTags] = useState<string[]>(initialNote.tags || []);
@@ -86,7 +88,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       TaskItem.configure({ nested: true }),
       Link.configure({ openOnClick: true }),
       Placeholder.configure({
-        placeholder: "Escreva sua nota, crie checklists ou cole prints com Ctrl+V...",
+        placeholder: t(
+          "Escreva sua nota, crie checklists ou cole prints com Ctrl+V...",
+          "Write your note, create checklists, or paste screenshots with Ctrl+V..."
+        ),
       }),
     ],
     content: initialNote.contentHtml || "",
@@ -205,7 +210,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       for (const file of arr) {
         const b64 = await fileToBase64(file);
         const mime = file.type || "application/octet-stream";
-        const name = file.name || `print-${Date.now()}.png`;
+        const name = file.name || `${t("print", "screenshot")}-${Date.now()}.png`;
         const meta = await api.saveBlob(vaultId, name, mime, b64);
         added.push(meta);
         if (meta.isImage) {
@@ -281,7 +286,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const handleInsertLink = () => {
     if (!editor) return;
     const prev = editor.getAttributes("link").href || "";
-    const url = window.prompt("URL do link:", prev);
+    const url = window.prompt(t("URL do link:", "Link URL:"), prev);
     if (url === null) return;
     if (url.trim() === "") {
       editor.chain().focus().extendMarkRange("link").unsetLink().run();
@@ -340,12 +345,12 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               setTitle(e.target.value);
               scheduleSave();
             }}
-            placeholder="Título da nota..."
+            placeholder={t("Título da nota...", "Note title...")}
             className="flex-1 bg-transparent text-lg font-bold focus:outline-none placeholder:opacity-45 select-text"
           />
           <button
             onClick={() => void handleDetach()}
-            title="Destacar em janela Post-it flutuante"
+            title={t("Destacar em janela Post-it flutuante", "Pop out as floating sticky note")}
             className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
           >
             <PictureInPicture2 className="w-4 h-4" />
@@ -356,7 +361,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               setPinned(next);
               void persistNow({ pinned: next });
             }}
-            title={pinned ? "Desafixar" : "Fixar no topo"}
+            title={pinned ? t("Desafixar", "Unpin") : t("Fixar no topo", "Pin to top")}
             className={`p-1.5 rounded-lg hover:bg-black/10 ${pinned ? "bg-black/10" : "opacity-70"}`}
           >
             <Pin className={`w-4 h-4 ${pinned ? "fill-current" : ""}`} />
@@ -367,7 +372,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               setArchived(next);
               void persistNow({ archived: next });
             }}
-            title={archived ? "Desarquivar" : "Arquivar"}
+            title={archived ? t("Desarquivar", "Unarchive") : t("Arquivar", "Archive")}
             className={`p-1.5 rounded-lg hover:bg-black/10 ${archived ? "bg-black/10" : "opacity-70"}`}
           >
             <Archive className="w-4 h-4" />
@@ -377,14 +382,14 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               onMoveToTrash(noteRef.current);
               onClose();
             }}
-            title="Mover para lixeira"
+            title={t("Mover para lixeira", "Move to trash")}
             className="p-1.5 rounded-lg hover:bg-black/10 opacity-70 hover:opacity-100"
           >
             <Trash2 className="w-4 h-4" />
           </button>
           <button
             onClick={() => void handleClose()}
-            title="Fechar (salva automaticamente)"
+            title={t("Fechar (salva automaticamente)", "Close (auto-saves)")}
             className="p-1.5 rounded-lg hover:bg-black/10"
           >
             <X className="w-4 h-4" />
@@ -398,7 +403,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleBold().run()}
               className={toolbarBtn(editor.isActive("bold"))}
-              title="Negrito (Ctrl+B)"
+              title={t("Negrito (Ctrl+B)", "Bold (Ctrl+B)")}
             >
               <Bold className="w-3.5 h-3.5" />
             </button>
@@ -406,7 +411,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleItalic().run()}
               className={toolbarBtn(editor.isActive("italic"))}
-              title="Itálico (Ctrl+I)"
+              title={t("Itálico (Ctrl+I)", "Italic (Ctrl+I)")}
             >
               <Italic className="w-3.5 h-3.5" />
             </button>
@@ -414,7 +419,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleUnderline().run()}
               className={toolbarBtn(editor.isActive("underline"))}
-              title="Sublinhado (Ctrl+U)"
+              title={t("Sublinhado (Ctrl+U)", "Underline (Ctrl+U)")}
             >
               <UnderlineIcon className="w-3.5 h-3.5" />
             </button>
@@ -422,7 +427,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleStrike().run()}
               className={toolbarBtn(editor.isActive("strike"))}
-              title="Riscado"
+              title={t("Riscado", "Strikethrough")}
             >
               <Strikethrough className="w-3.5 h-3.5" />
             </button>
@@ -431,7 +436,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
               className={toolbarBtn(editor.isActive("heading", { level: 2 }))}
-              title="Subtítulo"
+              title={t("Subtítulo", "Subheading")}
             >
               <Heading2 className="w-3.5 h-3.5" />
             </button>
@@ -439,7 +444,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleBulletList().run()}
               className={toolbarBtn(editor.isActive("bulletList"))}
-              title="Lista com marcadores"
+              title={t("Lista com marcadores", "Bulleted list")}
             >
               <List className="w-3.5 h-3.5" />
             </button>
@@ -447,7 +452,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleOrderedList().run()}
               className={toolbarBtn(editor.isActive("orderedList"))}
-              title="Lista numerada"
+              title={t("Lista numerada", "Numbered list")}
             >
               <ListOrdered className="w-3.5 h-3.5" />
             </button>
@@ -455,7 +460,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleTaskList().run()}
               className={toolbarBtn(editor.isActive("taskList"))}
-              title="Checklist interativa"
+              title={t("Checklist interativa", "Interactive checklist")}
             >
               <CheckSquare className="w-3.5 h-3.5" />
             </button>
@@ -464,7 +469,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => editor.chain().focus().toggleCode().run()}
               className={toolbarBtn(editor.isActive("code"))}
-              title="Código inline"
+              title={t("Código inline", "Inline code")}
             >
               <Code className="w-3.5 h-3.5" />
             </button>
@@ -472,7 +477,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={handleInsertLink}
               className={toolbarBtn(editor.isActive("link"))}
-              title="Inserir link"
+              title={t("Inserir link", "Insert link")}
             >
               <Link2 className="w-3.5 h-3.5" />
             </button>
@@ -481,7 +486,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => imageInputRef.current?.click()}
               className={toolbarBtn(false)}
-              title="Adicionar imagem (ou cole com Ctrl+V)"
+              title={t("Adicionar imagem (ou cole com Ctrl+V)", "Add image (or paste with Ctrl+V)")}
             >
               <ImagePlus className="w-3.5 h-3.5" />
             </button>
@@ -489,7 +494,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className={toolbarBtn(false)}
-              title="Anexar arquivo"
+              title={t("Anexar arquivo", "Attach file")}
             >
               <Paperclip className="w-3.5 h-3.5" />
             </button>
@@ -520,7 +525,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
           {uploading && (
             <div className="text-xs opacity-75 italic">
-              Criptografando e salvando anexo em blobs/...
+              {t(
+                "Criptografando e salvando anexo em blobs/...",
+                "Encrypting and saving attachment to blobs/..."
+              )}
             </div>
           )}
 
@@ -528,7 +536,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           {attachments.some((a) => a.isImage) && (
             <div className="space-y-2 pt-2 border-t border-black/10">
               <div className="text-[11px] font-semibold uppercase tracking-wide opacity-65">
-                Imagens ({attachments.filter((a) => a.isImage).length})
+                {t("Imagens", "Images")} ({attachments.filter((a) => a.isImage).length})
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {attachments
@@ -546,7 +554,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                         />
                       ) : (
                         <div className="w-full h-32 flex items-center justify-center text-xs opacity-60">
-                          Decifrando...
+                          {t("Decifrando...", "Decrypting...")}
                         </div>
                       )}
                       <div className="absolute inset-x-0 bottom-0 bg-black/60 text-white px-2 py-1 flex items-center justify-between text-[10px] opacity-0 group-hover:opacity-100 transition">
@@ -554,14 +562,14 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             onClick={() => void handleDownloadAttachment(att)}
-                            title="Baixar"
+                            title={t("Baixar", "Download")}
                             className="p-0.5 hover:text-amber-300"
                           >
                             <Download className="w-3 h-3" />
                           </button>
                           <button
                             onClick={() => void handleRemoveAttachment(att.id)}
-                            title="Remover"
+                            title={t("Remover", "Remove")}
                             className="p-0.5 hover:text-rose-300"
                           >
                             <X className="w-3 h-3" />
@@ -578,7 +586,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           {attachments.some((a) => !a.isImage) && (
             <div className="space-y-1.5 pt-2 border-t border-black/10">
               <div className="text-[11px] font-semibold uppercase tracking-wide opacity-65">
-                Anexos ({attachments.filter((a) => !a.isImage).length})
+                {t("Anexos", "Attachments")} ({attachments.filter((a) => !a.isImage).length})
               </div>
               <div className="flex flex-wrap gap-2">
                 {attachments
@@ -593,14 +601,14 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                       <span className="text-[10px] opacity-70">{formatBytes(att.size)}</span>
                       <button
                         onClick={() => void handleDownloadAttachment(att)}
-                        title="Baixar arquivo"
+                        title={t("Baixar arquivo", "Download file")}
                         className="p-0.5 rounded hover:bg-black/15"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => void handleRemoveAttachment(att.id)}
-                        title="Remover anexo"
+                        title={t("Remover anexo", "Remove attachment")}
                         className="p-0.5 rounded hover:bg-black/15"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -662,7 +670,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                 <button
                   key={c.id}
                   type="button"
-                  title={c.label}
+                  title={colorLabel(c.id, c.label)}
                   onClick={() => {
                     setColorId(c.id);
                     void persistNow({ color: c.id });
@@ -697,18 +705,18 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             <div className="flex items-center gap-3 text-[11px] opacity-75">
               <span>
                 {saveState === "saving"
-                  ? "Salvando..."
+                  ? t("Salvando...", "Saving...")
                   : saveState === "dirty"
-                  ? "Alterações pendentes..."
+                  ? t("Alterações pendentes...", "Unsaved changes...")
                   : encrypted
-                  ? "🔒 Salvo cifrado"
-                  : "Salvo no cofre"}
+                  ? t("🔒 Salvo cifrado", "🔒 Saved encrypted")
+                  : t("Salvo no cofre", "Saved in vault")}
               </span>
               <button
                 onClick={() => void handleClose()}
                 className="px-3 py-1 rounded-md bg-black/15 hover:bg-black/25 font-semibold text-xs opacity-100"
               >
-                Concluir
+                {t("Concluir", "Done")}
               </button>
             </div>
           </div>

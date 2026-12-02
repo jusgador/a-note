@@ -32,6 +32,7 @@ import {
   RecoveryKeyModal,
   UnlockVaultView,
 } from "./components/VaultModals";
+import { useI18n } from "./i18n";
 import {
   applyGlobalTypography,
   DEFAULT_SETTINGS,
@@ -71,24 +72,32 @@ interface PendingDrag {
 
 function getSidebarDropBadge(
   origin: NavSection,
-  target: NavSection
+  target: NavSection,
+  t: (pt: string, en: string) => string
 ): { label: string; tone: "trash" | "archive" | "restore" } {
   if (target === "trash") {
-    return { label: "Mover para lixeira", tone: "trash" };
+    return { label: t("Mover para lixeira", "Move to trash"), tone: "trash" };
   }
   if (target === "archived") {
     return {
-      label: origin === "trash" ? "Restaurar e arquivar" : "Arquivar nota",
+      label:
+        origin === "trash"
+          ? t("Restaurar e arquivar", "Restore & archive")
+          : t("Arquivar nota", "Archive note"),
       tone: "archive",
     };
   }
   return {
-    label: origin === "trash" ? "Restaurar nota" : "Desarquivar",
+    label:
+      origin === "trash" ? t("Restaurar nota", "Restore note") : t("Desarquivar", "Unarchive"),
     tone: "restore",
   };
 }
 
 export default function App() {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [vaults, setVaults] = useState<VaultSummary[]>([]);
   const [activeVaultId, setActiveVaultId] = useState<string | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -310,7 +319,12 @@ export default function App() {
 
     api
       .onTrayEvent("shortcut:need-unlock", () => {
-        setToastMsg("Destrave um cofre primeiro para criar uma nota rápida flutuante.");
+        setToastMsg(
+          tRef.current(
+            "Destrave um cofre primeiro para criar uma nota rápida flutuante.",
+            "Unlock a vault first to create a quick floating note."
+          )
+        );
       })
       .then((fn) => (unlistenNeedUnlock = fn));
 
@@ -388,13 +402,28 @@ export default function App() {
             ? "Google Drive"
             : ev.source === "onedrive"
             ? "OneDrive"
-            : "Pasta sincronizada";
+            : tRef.current("Pasta sincronizada", "Synced folder");
         const parts: string[] = [];
-        if (ev.notesAdded > 0) parts.push(`+${ev.notesAdded} nova(s)`);
-        if (ev.notesUpdated > 0) parts.push(`${ev.notesUpdated} atualizada(s)`);
-        if (ev.conflictsCreated > 0) parts.push(`${ev.conflictsCreated} conflito(s) preservado(s)`);
+        if (ev.notesAdded > 0)
+          parts.push(tRef.current(`+${ev.notesAdded} nova(s)`, `+${ev.notesAdded} new`));
+        if (ev.notesUpdated > 0)
+          parts.push(
+            tRef.current(`${ev.notesUpdated} atualizada(s)`, `${ev.notesUpdated} updated`)
+          );
+        if (ev.conflictsCreated > 0)
+          parts.push(
+            tRef.current(
+              `${ev.conflictsCreated} conflito(s) preservado(s)`,
+              `${ev.conflictsCreated} conflict(s) preserved`
+            )
+          );
         if (parts.length > 0) {
-          setToastMsg(`Merge automático (${originLabel}): ${parts.join(", ")}.`);
+          setToastMsg(
+            tRef.current(
+              `Merge automático (${originLabel}): ${parts.join(", ")}.`,
+              `Auto-merge (${originLabel}): ${parts.join(", ")}.`
+            )
+          );
         }
       })
       .then((fn) => (unlistenReloaded = fn));
@@ -462,7 +491,7 @@ export default function App() {
   }, [settings.autoLockMinutes, vaults, refreshVaults]);
 
   const handleSaveNote = async (note: Note): Promise<Note> => {
-    if (!activeVault) throw new Error("Nenhum cofre ativo");
+    if (!activeVault) throw new Error(t("Nenhum cofre ativo", "No active vault"));
     const saved = await api.saveNote(activeVault.id, note);
     setNotes((prev) => {
       const exists = prev.some((n) => n.id === saved.id);
@@ -516,7 +545,9 @@ export default function App() {
       const ids = await api.listOpenStickyIds();
       setOpenStickyIds(ids);
     } catch (err) {
-      setToastMsg(`Não foi possível abrir o Post-it flutuante: ${String(err)}`);
+      setToastMsg(
+        `${t("Não foi possível abrir o Post-it flutuante", "Could not open floating sticky note")}: ${String(err)}`
+      );
     }
   };
 
@@ -527,7 +558,9 @@ export default function App() {
       const ids = await api.listOpenStickyIds();
       setOpenStickyIds(ids);
     } catch (err) {
-      setToastMsg(`Erro ao criar Post-it flutuante: ${String(err)}`);
+      setToastMsg(
+        `${t("Erro ao criar Post-it flutuante", "Error creating floating sticky note")}: ${String(err)}`
+      );
     }
   };
 
@@ -542,14 +575,14 @@ export default function App() {
           {
             type: "item",
             id: "open",
-            label: "Visualizar nota",
+            label: t("Visualizar nota", "View note"),
             icon: <ExternalLink className="w-3.5 h-3.5" />,
             onSelect: () => setEditingNote(note),
           },
           {
             type: "item",
             id: "restore",
-            label: "Restaurar da lixeira",
+            label: t("Restaurar da lixeira", "Restore from trash"),
             icon: <RotateCcw className="w-3.5 h-3.5" />,
             onSelect: () => void handleRestore(note),
           },
@@ -557,7 +590,7 @@ export default function App() {
           {
             type: "item",
             id: "delete-perm",
-            label: "Excluir permanentemente",
+            label: t("Excluir permanentemente", "Delete permanently"),
             icon: <Trash2 className="w-3.5 h-3.5" />,
             danger: true,
             onSelect: () => void handleDeletePermanent(note),
@@ -567,14 +600,16 @@ export default function App() {
           {
             type: "item",
             id: "open",
-            label: "Abrir nota",
+            label: t("Abrir nota", "Open note"),
             icon: <ExternalLink className="w-3.5 h-3.5" />,
             onSelect: () => setEditingNote(note),
           },
           {
             type: "item",
             id: "sticky",
-            label: isFloating ? "Focar Post-it flutuante" : "Destacar como Post-it flutuante",
+            label: isFloating
+              ? t("Focar Post-it flutuante", "Focus floating sticky note")
+              : t("Destacar como Post-it flutuante", "Pop out as floating sticky note"),
             icon: <PictureInPicture2 className="w-3.5 h-3.5" />,
             onSelect: () => void handleDetachSticky(note),
           },
@@ -582,26 +617,31 @@ export default function App() {
           {
             type: "item",
             id: "pin",
-            label: note.pinned ? "Desafixar do topo" : "Fixar no topo",
+            label: note.pinned ? t("Desafixar do topo", "Unpin from top") : t("Fixar no topo", "Pin to top"),
             icon: <Pin className="w-3.5 h-3.5" />,
             onSelect: () => void handleTogglePin(note),
           },
           {
             type: "item",
             id: "archive",
-            label: note.archived ? "Desarquivar" : "Arquivar nota",
+            label: note.archived ? t("Desarquivar", "Unarchive") : t("Arquivar nota", "Archive note"),
             icon: <Archive className="w-3.5 h-3.5" />,
             onSelect: () => void handleToggleArchive(note),
           },
           {
             type: "item",
             id: "copy-text",
-            label: "Copiar texto da nota",
+            label: t("Copiar texto da nota", "Copy note text"),
             icon: <Copy className="w-3.5 h-3.5" />,
             onSelect: () => {
               const text = [note.title, note.plainText].filter(Boolean).join("\n\n");
               void navigator.clipboard.writeText(text).then(() => {
-                setToastMsg("Texto da nota copiado para a área de transferência.");
+                setToastMsg(
+                  t(
+                    "Texto da nota copiado para a área de transferência.",
+                    "Note text copied to clipboard."
+                  )
+                );
               });
             },
           },
@@ -617,7 +657,7 @@ export default function App() {
           {
             type: "item",
             id: "trash",
-            label: "Mover para a lixeira",
+            label: t("Mover para a lixeira", "Move to trash"),
             icon: <Trash2 className="w-3.5 h-3.5" />,
             danger: true,
             onSelect: () => void handleMoveToTrash(note),
@@ -636,7 +676,7 @@ export default function App() {
       entries.push({
         type: "item",
         id: "select",
-        label: "Abrir cofre",
+        label: t("Abrir cofre", "Open vault"),
         icon: <FolderOpen className="w-3.5 h-3.5" />,
         onSelect: () => {
           setActiveVaultId(v.id);
@@ -650,7 +690,7 @@ export default function App() {
       entries.push({
         type: "item",
         id: "lock",
-        label: "Trancar cofre",
+        label: t("Trancar cofre", "Lock vault"),
         icon: <Lock className="w-3.5 h-3.5" />,
         onSelect: () => {
           void (async () => {
@@ -670,7 +710,7 @@ export default function App() {
       entries.push({
         type: "item",
         id: "sync",
-        label: "Sincronizar com a nuvem",
+        label: t("Sincronizar com a nuvem", "Sync with cloud"),
         icon: <RefreshCw className="w-3.5 h-3.5" />,
         disabled: cloudSyncing,
         onSelect: () => {
@@ -682,9 +722,9 @@ export default function App() {
               const rep = await api.cloudSyncVault(v.id);
               await refreshVaults(activeVaultId);
               if (activeVaultId === v.id) await loadNotes(v.id);
-              setToastMsg(`Nuvem (${v.name}): ${rep.message}`);
+              setToastMsg(`${t("Nuvem", "Cloud")} (${v.name}): ${rep.message}`);
             } catch (err) {
-              setToastMsg(`Erro na nuvem: ${String(err)}`);
+              setToastMsg(`${t("Erro na nuvem", "Cloud error")}: ${String(err)}`);
             } finally {
               cloudSyncInFlightRef.current = false;
               setCloudSyncing(false);
@@ -697,11 +737,11 @@ export default function App() {
     entries.push({
       type: "item",
       id: "copy-path",
-      label: "Copiar caminho da pasta",
+      label: t("Copiar caminho da pasta", "Copy folder path"),
       icon: <Copy className="w-3.5 h-3.5" />,
       onSelect: () => {
         void navigator.clipboard.writeText(v.path).then(() => {
-          setToastMsg("Caminho da pasta do cofre copiado.");
+          setToastMsg(t("Caminho da pasta do cofre copiado.", "Vault folder path copied."));
         });
       },
     });
@@ -710,7 +750,7 @@ export default function App() {
     entries.push({
       type: "item",
       id: "delete",
-      label: "Remover / Excluir cofre...",
+      label: t("Remover / Excluir cofre...", "Remove / Delete vault..."),
       icon: <Trash2 className="w-3.5 h-3.5" />,
       danger: true,
       onSelect: () => setVaultToDelete(v),
@@ -729,14 +769,14 @@ export default function App() {
         {
           type: "item",
           id: "new-note",
-          label: "Novo Post-it",
+          label: t("Novo Post-it", "New Note"),
           icon: <Plus className="w-3.5 h-3.5" />,
           onSelect: createNewNote,
         },
         {
           type: "item",
           id: "new-floating",
-          label: "Novo Post-it flutuante",
+          label: t("Novo Post-it flutuante", "New Floating Note"),
           icon: <PictureInPicture2 className="w-3.5 h-3.5" />,
           onSelect: () => void handleQuickFloatingNote(),
         },
@@ -770,7 +810,7 @@ export default function App() {
       await refreshVaults(activeVault.id);
       setToastMsg(rep.message);
     } catch (err) {
-      setToastMsg(`Erro na sincronização: ${String(err)}`);
+      setToastMsg(`${t("Erro na sincronização", "Sync error")}: ${String(err)}`);
     } finally {
       cloudSyncInFlightRef.current = false;
       setCloudSyncing(false);
@@ -1047,8 +1087,15 @@ export default function App() {
         if (target === "trash") {
           void ctx
             .handleMoveToTrash(drag.note)
-            .then(() => setToastMsg("Nota movida para a lixeira."))
-            .catch(() => setToastMsg("Não foi possível mover a nota para a lixeira."));
+            .then(() => setToastMsg(tRef.current("Nota movida para a lixeira.", "Note moved to trash.")))
+            .catch(() =>
+              setToastMsg(
+                tRef.current(
+                  "Não foi possível mover a nota para a lixeira.",
+                  "Could not move note to trash."
+                )
+              )
+            );
         } else if (target === "archived") {
           const updated: Note = {
             ...drag.note,
@@ -1061,11 +1108,13 @@ export default function App() {
             .then(() =>
               setToastMsg(
                 drag.originSection === "trash"
-                  ? "Nota restaurada e arquivada."
-                  : "Nota arquivada."
+                  ? tRef.current("Nota restaurada e arquivada.", "Note restored and archived.")
+                  : tRef.current("Nota arquivada.", "Note archived.")
               )
             )
-            .catch(() => setToastMsg("Não foi possível arquivar a nota."));
+            .catch(() =>
+              setToastMsg(tRef.current("Não foi possível arquivar a nota.", "Could not archive note."))
+            );
         } else if (target === "notes") {
           const updated: Note = {
             ...drag.note,
@@ -1077,11 +1126,18 @@ export default function App() {
             .then(() =>
               setToastMsg(
                 drag.originSection === "trash"
-                  ? "Nota restaurada da lixeira."
-                  : "Nota desarquivada."
+                  ? tRef.current("Nota restaurada da lixeira.", "Note restored from trash.")
+                  : tRef.current("Nota desarquivada.", "Note unarchived.")
               )
             )
-            .catch(() => setToastMsg("Não foi possível mover a nota para Notas."));
+            .catch(() =>
+              setToastMsg(
+                tRef.current(
+                  "Não foi possível mover a nota para Notas.",
+                  "Could not move note to Notes."
+                )
+              )
+            );
         }
         return;
       }
@@ -1113,7 +1169,12 @@ export default function App() {
         .catch((err) => {
           console.error("Erro ao reordenar notas:", err);
           setNotes(origNotes);
-          setToastMsg("Não foi possível salvar a nova ordem das notas.");
+          setToastMsg(
+            tRef.current(
+              "Não foi possível salvar a nova ordem das notas.",
+              "Could not save the new note order."
+            )
+          );
         });
     },
     [clearPendingDrag, stopAutoScroll]
@@ -1286,8 +1347,10 @@ export default function App() {
               A
             </span>
             <div>
-              <div className="font-bold text-sm leading-none">Anote e Note</div>
-              <div className="text-[10px] opacity-60 mt-0.5">Post-it Criptografado</div>
+              <div className="font-bold text-sm leading-none">A Note</div>
+              <div className="text-[10px] opacity-60 mt-0.5">
+                {t("Post-it Criptografado", "Encrypted Sticky Notes")}
+              </div>
             </div>
           </div>
           <button
@@ -1295,7 +1358,7 @@ export default function App() {
               setSettingsTab("appearance");
               setShowSettings(true);
             }}
-            title="Configurações, Nuvem, Backup e Chaves"
+            title={t("Configurações, Nuvem, Backup e Chaves", "Settings, Cloud, Backup & Keys")}
             className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
           >
             <Settings className="w-4 h-4" />
@@ -1306,26 +1369,29 @@ export default function App() {
         <div className="p-3 space-y-1.5 border-b border-current/10">
           <div className="flex items-center justify-between px-1">
             <span className="text-[11px] font-bold uppercase tracking-wider opacity-60">
-              Cofres ({vaults.length})
+              {t("Cofres", "Vaults")} ({vaults.length})
             </span>
             <div className="flex items-center gap-1">
               <button
                 onClick={() => setShowImportBackup(true)}
-                title="Restaurar backup único (.sbackup)"
+                title={t("Restaurar backup único (.sbackup)", "Restore backup archive (.sbackup)")}
                 className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
               >
                 <HardDriveDownload className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setShowOpenVault(true)}
-                title="Abrir cofre existente (Drive/OneDrive/Local)"
+                title={t(
+                  "Abrir cofre existente (Drive/OneDrive/Local)",
+                  "Open existing vault (Drive/OneDrive/Local)"
+                )}
                 className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setShowCreateVault(true)}
-                title="Criar novo cofre"
+                title={t("Criar novo cofre", "Create new vault")}
                 className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1372,7 +1438,7 @@ export default function App() {
                     <span className="flex items-center gap-1 shrink-0">
                       {v.cloudSync && (
                         <span
-                          title={`Sincronizado com ${
+                          title={`${t("Sincronizado com", "Synced with")} ${
                             v.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
                           }`}
                         >
@@ -1392,7 +1458,10 @@ export default function App() {
                       e.stopPropagation();
                       setVaultToDelete(v);
                     }}
-                    title={`Remover ou excluir cofre "${v.name}"`}
+                    title={t(
+                      `Remover ou excluir cofre "${v.name}"`,
+                      `Remove or delete vault "${v.name}"`
+                    )}
                     className={`p-1 rounded-md shrink-0 transition ${
                       active
                         ? "opacity-55 hover:opacity-100 hover:bg-rose-500/20 hover:text-rose-600"
@@ -1405,7 +1474,9 @@ export default function App() {
               );
             })}
             {vaults.length === 0 && (
-              <div className="text-xs opacity-60 px-1 py-2">Nenhum cofre ainda.</div>
+              <div className="text-xs opacity-60 px-1 py-2">
+                {t("Nenhum cofre ainda.", "No vaults yet.")}
+              </div>
             )}
           </div>
         </div>
@@ -1414,9 +1485,9 @@ export default function App() {
         <div className="p-3 space-y-1">
           {(
             [
-              { id: "notes", label: "Notas", icon: StickyNote },
-              { id: "archived", label: "Arquivadas", icon: Archive },
-              { id: "trash", label: "Lixeira", icon: Trash2 },
+              { id: "notes", label: t("Notas", "Notes"), icon: StickyNote },
+              { id: "archived", label: t("Arquivadas", "Archived"), icon: Archive },
+              { id: "trash", label: t("Lixeira", "Trash"), icon: Trash2 },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -1457,12 +1528,12 @@ export default function App() {
 
             const dropActionShortLabel =
               item.id === "trash"
-                ? "Lixeira"
+                ? t("Lixeira", "Trash")
                 : item.id === "archived"
-                ? "Arquivar"
+                ? t("Arquivar", "Archive")
                 : activeDrag?.originSection === "trash"
-                ? "Restaurar"
-                : "Mover";
+                ? t("Restaurar", "Restore")
+                : t("Mover", "Move");
 
             return (
               <button
@@ -1500,7 +1571,7 @@ export default function App() {
                         : "opacity-65"
                     }`}
                   >
-                    {isDropHover ? "Soltar" : dropActionShortLabel}
+                    {isDropHover ? t("Soltar", "Drop") : dropActionShortLabel}
                   </span>
                 )}
               </button>
@@ -1550,7 +1621,10 @@ export default function App() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por título, conteúdo ou #tag..."
+              placeholder={t(
+                "Buscar por título, conteúdo ou #tag...",
+                "Search by title, content, or #tag..."
+              )}
               disabled={!activeVault || !activeVault.unlocked}
               className={`w-full pl-9 pr-3 py-1.5 rounded-lg text-xs focus:outline-none focus:ring-2 ${
                 isModern
@@ -1565,7 +1639,7 @@ export default function App() {
               <button
                 onClick={() => void handleCloudSyncNow()}
                 disabled={cloudSyncing}
-                title={`Sincronizar agora com ${
+                title={`${t("Sincronizar agora com", "Sync now with")} ${
                   activeVault.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
                 } (${activeVault.cloudSync.remoteFolderName})`}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50 ${
@@ -1575,14 +1649,14 @@ export default function App() {
                 }`}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? "animate-spin" : ""}`} />
-                {cloudSyncing ? "Sincronizando..." : "Nuvem"}
+                {cloudSyncing ? t("Sincronizando...", "Syncing...") : t("Nuvem", "Cloud")}
               </button>
             )}
 
             {activeVault?.encrypted && activeVault.unlocked && (
               <button
                 onClick={() => void handleLockCurrent()}
-                title="Trancar cofre atual (limpa chave da RAM)"
+                title={t("Trancar cofre atual (limpa chave da RAM)", "Lock current vault (clears key from RAM)")}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
                   isModern
                     ? "bg-white/10 hover:bg-white/15 text-slate-200"
@@ -1590,7 +1664,7 @@ export default function App() {
                 }`}
               >
                 <Lock className="w-3.5 h-3.5" />
-                Trancar
+                {t("Trancar", "Lock")}
               </button>
             )}
 
@@ -1598,7 +1672,10 @@ export default function App() {
               <>
                 <button
                   onClick={() => void handleQuickFloatingNote()}
-                  title="Criar nota rápida em janela Post-it flutuante"
+                  title={t(
+                    "Criar nota rápida em janela Post-it flutuante",
+                    "Create quick note in a floating sticky window"
+                  )}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
                     isModern
                       ? "bg-white/10 hover:bg-white/15 text-slate-100 border border-white/10"
@@ -1606,7 +1683,7 @@ export default function App() {
                   }`}
                 >
                   <PictureInPicture2 className="w-3.5 h-3.5" />
-                  Flutuante
+                  {t("Flutuante", "Floating")}
                 </button>
                 <button
                   onClick={createNewNote}
@@ -1617,7 +1694,7 @@ export default function App() {
                   }`}
                 >
                   <Plus className="w-4 h-4" />
-                  Novo Post-it
+                  {t("Novo Post-it", "New Note")}
                 </button>
               </>
             )}
@@ -1628,10 +1705,14 @@ export default function App() {
         {!activeVault ? (
           <div className="flex-1 flex items-center justify-center p-6">
             <div className="max-w-md w-full bg-[#fef08a] text-[#422006] border border-[#eab308]/70 rounded-md p-6 shadow-postit postit-fold space-y-4">
-              <h1 className="text-xl font-black">Bem-vindo ao Anote e Note!</h1>
+              <h1 className="text-xl font-black">
+                {t("Bem-vindo ao A Note!", "Welcome to A Note!")}
+              </h1>
               <p className="text-sm leading-relaxed opacity-90">
-                Crie seu primeiro cofre de post-its (criptografado com senha + chave de recuperação,
-                ou aberto sem senha) — na sua pasta local ou direto no Google Drive / OneDrive.
+                {t(
+                  "Crie seu primeiro cofre de post-its (criptografado com senha + chave de recuperação, ou aberto sem senha) — na sua pasta local ou direto no Google Drive / OneDrive.",
+                  "Create your first sticky-notes vault (encrypted with password + recovery key, or open without a password) — locally or synced with Google Drive / OneDrive."
+                )}
               </p>
               <div className="flex flex-wrap gap-2 pt-1">
                 <button
@@ -1639,21 +1720,21 @@ export default function App() {
                   className="px-4 py-2 rounded-lg bg-[#422006] text-[#fef08a] text-xs font-bold hover:bg-[#291403] flex items-center gap-1.5"
                 >
                   <Plus className="w-4 h-4" />
-                  Criar Primeiro Cofre
+                  {t("Criar Primeiro Cofre", "Create First Vault")}
                 </button>
                 <button
                   onClick={() => setShowOpenVault(true)}
                   className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <FolderOpen className="w-4 h-4" />
-                  Abrir Cofre Existente
+                  {t("Abrir Cofre Existente", "Open Existing Vault")}
                 </button>
                 <button
                   onClick={() => setShowImportBackup(true)}
                   className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <HardDriveDownload className="w-4 h-4" />
-                  Restaurar .sbackup
+                  {t("Restaurar .sbackup", "Restore .sbackup")}
                 </button>
               </div>
             </div>
@@ -1682,13 +1763,18 @@ export default function App() {
                     : "bg-rose-50 border-rose-200 text-rose-900"
                 }`}
               >
-                <span>Notas na lixeira podem ser restauradas ou excluídas definitivamente.</span>
+                <span>
+                  {t(
+                    "Notas na lixeira podem ser restauradas ou excluídas definitivamente.",
+                    "Notes in trash can be restored or permanently deleted."
+                  )}
+                </span>
                 {regularNotes.length > 0 && (
                   <button
                     onClick={() => void handleEmptyTrash()}
                     className="px-3 py-1 rounded bg-rose-600 text-white font-bold hover:bg-rose-700"
                   >
-                    Esvaziar Lixeira
+                    {t("Esvaziar Lixeira", "Empty Trash")}
                   </button>
                 )}
               </div>
@@ -1706,9 +1792,14 @@ export default function App() {
                     : "bg-white border-slate-200 text-slate-500 shadow-sm hover:border-slate-300"
                 }`}
               >
-                <span>Criar uma nota rápida, checklist ou colar um print...</span>
+                <span>
+                  {t(
+                    "Criar uma nota rápida, checklist ou colar um print...",
+                    "Create a quick note, checklist, or paste a screenshot..."
+                  )}
+                </span>
                 <span className="px-2 py-0.5 rounded bg-amber-300/60 text-[#422006] font-bold">
-                  + Post-it
+                  {t("+ Post-it", "+ Note")}
                 </span>
               </button>
             )}
@@ -1721,7 +1812,7 @@ export default function App() {
                     isModern ? "text-slate-400" : "text-[#78716c]"
                   }`}
                 >
-                  Fixadas
+                  {t("Fixadas", "Pinned")}
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
                   {pinnedNotes.map((n, i) => (
@@ -1759,7 +1850,7 @@ export default function App() {
                       isModern ? "text-slate-400" : "text-[#78716c]"
                     }`}
                   >
-                    Outras Notas
+                    {t("Outras Notas", "Other Notes")}
                   </h2>
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
@@ -1797,12 +1888,15 @@ export default function App() {
                   }`}
                 >
                   {search.trim()
-                    ? "Nenhuma nota encontrada para esta busca."
+                    ? t("Nenhuma nota encontrada para esta busca.", "No notes matched your search.")
                     : section === "trash"
-                    ? "A lixeira está vazia."
+                    ? t("A lixeira está vazia.", "Trash is empty.")
                     : section === "archived"
-                    ? "Nenhuma nota arquivada."
-                    : "Este cofre ainda não tem notas. Clique em '+ Novo Post-it' para começar!"}
+                    ? t("Nenhuma nota arquivada.", "No archived notes.")
+                    : t(
+                        "Este cofre ainda não tem notas. Clique em '+ Novo Post-it' para começar!",
+                        "This vault has no notes yet. Click '+ New Note' to get started!"
+                      )}
                 </div>
               )
             )}
@@ -1871,7 +1965,10 @@ export default function App() {
             void refreshVaults(rep.summary.id);
             if (rep.summary.unlocked) void loadNotes(rep.summary.id);
             setToastMsg(
-              `Backup "${rep.summary.name}" restaurado (${rep.blobCount} anexo(s)) em ${rep.restoredPath}.`
+              t(
+                `Backup "${rep.summary.name}" restaurado (${rep.blobCount} anexo(s)) em ${rep.restoredPath}.`,
+                `Backup "${rep.summary.name}" restored (${rep.blobCount} attachment(s)) to ${rep.restoredPath}.`
+              )
             );
           }}
         />
@@ -1898,22 +1995,22 @@ export default function App() {
             const details: string[] = [];
             if (rep.localFilesDeleted > 0 || rep.localFolderRemoved) {
               details.push(
-                `${rep.localFilesDeleted} arquivo(s) em disco${
+                `${rep.localFilesDeleted} ${t("arquivo(s) em disco", "local file(s)")}${
                   rep.localFolderRemoved
-                    ? " + pasta local"
+                    ? t(" + pasta local", " + local folder")
                     : rep.localKeptOtherFiles
-                    ? " (outros arquivos da pasta preservados)"
+                    ? t(" (outros arquivos da pasta preservados)", " (other folder files preserved)")
                     : ""
                 }`
               );
             }
             if (rep.cloudFilesDeleted > 0 || rep.cloudFolderRemoved) {
               details.push(
-                `${rep.cloudFilesDeleted} arquivo(s) na nuvem${
+                `${rep.cloudFilesDeleted} ${t("arquivo(s) na nuvem", "cloud file(s)")}${
                   rep.cloudFolderRemoved
-                    ? " + pasta remota"
+                    ? t(" + pasta remota", " + remote folder")
                     : rep.cloudKeptOtherFiles
-                    ? " (outros arquivos remotos preservados)"
+                    ? t(" (outros arquivos remotos preservados)", " (other remote files preserved)")
                     : ""
                 }`
               );
@@ -1921,8 +2018,14 @@ export default function App() {
 
             setToastMsg(
               details.length > 0
-                ? `Cofre "${rep.vaultName}" excluído (${details.join("; ")}).`
-                : `Cofre "${rep.vaultName}" removido da lista.`
+                ? t(
+                    `Cofre "${rep.vaultName}" excluído (${details.join("; ")}).`,
+                    `Vault "${rep.vaultName}" deleted (${details.join("; ")}).`
+                  )
+                : t(
+                    `Cofre "${rep.vaultName}" removido da lista.`,
+                    `Vault "${rep.vaultName}" removed from list.`
+                  )
             );
           }}
         />
@@ -1997,7 +2100,11 @@ export default function App() {
               isOverlay
               overlayActionBadge={
                 activeDrag.hoveredSidebarTarget
-                  ? getSidebarDropBadge(activeDrag.originSection, activeDrag.hoveredSidebarTarget)
+                  ? getSidebarDropBadge(
+                      activeDrag.originSection,
+                      activeDrag.hoveredSidebarTarget,
+                      t
+                    )
                   : null
               }
               onOpen={() => {}}

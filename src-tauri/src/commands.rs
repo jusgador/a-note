@@ -467,6 +467,9 @@ pub fn save_settings(
         mgr.update_settings(settings).map_err(err_str)?
     };
 
+    crate::i18n::set_current_lang(&saved.language);
+    crate::refresh_tray_menu(&app);
+
     let shortcut_statuses = shortcuts::apply_global_shortcuts(&app, &saved.shortcuts);
 
     let mut autostart_error: Option<String> = None;
@@ -480,7 +483,11 @@ pub fn save_settings(
         };
         if let Err(e) = res {
             autostart_error = Some(format!(
-                "Não foi possível atualizar inicialização automática com o Windows: {}",
+                "{}: {}",
+                crate::i18n::tr(
+                    "Não foi possível atualizar inicialização automática com o Windows",
+                    "Could not update automatic startup with Windows"
+                ),
                 e
             ));
         }

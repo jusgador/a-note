@@ -1,4 +1,4 @@
-# Plano do Projeto — Anote e Note
+# Plano do Projeto — A Note
 
 Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post-it Clássico** + **Google Keep** + **Stiki** para **Windows** (e futuramente **Android**), desenvolvido em `d:\dev\Notes`.
 
@@ -6,7 +6,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 
 ## 1. Visão Geral e Decisões Aprovadas
 
-* **Nome do App:** **Anote e Note**
+* **Nome do App:** **A Note** (anteriormente *Anote e Note*)
 * **Referência inspiradora:** [frypan05/Stiki-Releases](https://github.com/frypan05/Stiki-Releases) (leveza Tauri/Rust, post-its destacáveis, *Always on Top*, recolhimento na borda lateral com *hover*) + experiência de organização do **Google Keep**.
 * **Stack Tecnológica:**
   * **Backend:** **Tauri v2 (Rust)** — leve no Windows (WebView2 nativo, ~38 MB RAM em uso) e preparado para **Android** na Fase 4.

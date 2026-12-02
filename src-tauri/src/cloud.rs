@@ -20,7 +20,7 @@ use crate::models::{
 use crate::vault::{BLOBS_DIRNAME, VAULT_FILENAME};
 
 const CLOUD_TOKENS_FILENAME: &str = "cloud_tokens.dat";
-const APP_CLOUD_ROOT_FOLDER: &str = "Anote e Note";
+const APP_CLOUD_ROOT_FOLDER: &str = "A Note";
 
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -60,7 +60,7 @@ fn token_store_path() -> PathBuf {
     dirs::config_dir()
         .or_else(dirs::data_local_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("AnoteENote")
+        .join("ANote")
         .join(CLOUD_TOKENS_FILENAME)
 }
 
@@ -275,11 +275,17 @@ async fn run_loopback_oauth_flow(
         let (status_line, body_html) = match &parsed {
             Ok((_, st)) if st == expected_state => (
                 "HTTP/1.1 200 OK",
-                "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>Anote e Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fef08a;border:1px solid #eab308;border-radius:12px;padding:28px 32px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Conta conectada com sucesso!</h2><p style='margin:0;font-size:14px;color:#44403c'>Você já pode fechar esta aba e voltar para o <strong>Anote e Note</strong>.</p></div></body></html>",
+                crate::i18n::tr(
+                    "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>A Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fef08a;border:1px solid #eab308;border-radius:12px;padding:28px 32px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Conta conectada com sucesso!</h2><p style='margin:0;font-size:14px;color:#44403c'>Você já pode fechar esta aba e voltar para o <strong>A Note</strong>.</p></div></body></html>",
+                    "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>A Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fef08a;border:1px solid #eab308;border-radius:12px;padding:28px 32px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Account connected successfully!</h2><p style='margin:0;font-size:14px;color:#44403c'>You can close this tab and return to <strong>A Note</strong>.</p></div></body></html>",
+                ),
             ),
             _ => (
                 "HTTP/1.1 400 Bad Request",
-                "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>Anote e Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#991b1b;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fee2e2;border:1px solid #f87171;border-radius:12px;padding:28px 32px;max-width:420px'><h2 style='margin:0 0 8px'>Não foi possível concluir o login</h2><p style='margin:0;font-size:14px'>Feche esta aba e tente novamente pelo Anote e Note.</p></div></body></html>",
+                crate::i18n::tr(
+                    "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>A Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#991b1b;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fee2e2;border:1px solid #f87171;border-radius:12px;padding:28px 32px;max-width:420px'><h2 style='margin:0 0 8px'>Não foi possível concluir o login</h2><p style='margin:0;font-size:14px'>Feche esta aba e tente novamente pelo A Note.</p></div></body></html>",
+                    "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>A Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#991b1b;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fee2e2;border:1px solid #f87171;border-radius:12px;padding:28px 32px;max-width:420px'><h2 style='margin:0 0 8px'>Could not complete sign-in</h2><p style='margin:0;font-size:14px'>Close this tab and try again from A Note.</p></div></body></html>",
+                ),
             ),
         };
 

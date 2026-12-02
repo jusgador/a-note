@@ -16,6 +16,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { api, formatBytes, pickOpenFileDialog, pickSaveFileDialog } from "../api";
+import { useI18n } from "../i18n";
 import type {
   AppSettings,
   CloudAccountStatus,
@@ -47,6 +48,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
   onVaultsChanged,
   onOpenImportBackupModal,
 }) => {
+  const { t, locale } = useI18n();
   const [accounts, setAccounts] = useState<CloudAccountStatus[]>([]);
   const [selectedProvider, setSelectedProvider] = useState<CloudProvider>("googleDrive");
   const [folders, setFolders] = useState<CloudFolderInfo[]>([]);
@@ -97,13 +99,16 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       onVaultsChanged(activeVault.id);
       const label =
         clamped === 0
-          ? "Manual (somente ao clicar ou ao salvar)"
+          ? t("Manual (somente ao clicar ou ao salvar)", "Manual (only on click or save)")
           : clamped % 60 === 0
-          ? `a cada ${clamped / 60} minuto(s)`
-          : `a cada ${clamped} segundo(s)`;
+          ? t(`a cada ${clamped / 60} minuto(s)`, `every ${clamped / 60} minute(s)`)
+          : t(`a cada ${clamped} segundo(s)`, `every ${clamped} second(s)`);
       setFeedback({
         kind: "ok",
-        text: `Frequência atualizada: ${label}${nextSyncOnSave ? " + sincronização ao salvar notas" : ""}.`,
+        text: t(
+          `Frequência atualizada: ${label}${nextSyncOnSave ? " + sincronização ao salvar notas" : ""}.`,
+          `Sync frequency updated: ${label}${nextSyncOnSave ? " + sync on note save" : ""}.`
+        ),
       });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
@@ -143,12 +148,15 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
   const handleExportBackup = async () => {
     if (!activeVault) return;
     setFeedback(null);
-    const slug = activeVault.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "cofre";
+    const slug = activeVault.name.replace(/[^a-zA-Z0-9_-]/g, "_") || t("cofre", "vault");
     const dateStamp = new Date().toISOString().slice(0, 10);
     const dest = await pickSaveFileDialog(
-      `Exportar backup único de "${activeVault.name}"`,
+      t(
+        `Exportar backup único de "${activeVault.name}"`,
+        `Export single-file backup of "${activeVault.name}"`
+      ),
       `${slug}_${dateStamp}.sbackup`,
-      [{ name: "Backup Anote e Note (.sbackup)", extensions: ["sbackup"] }]
+      [{ name: t("Backup A Note (.sbackup)", "A Note Backup (.sbackup)"), extensions: ["sbackup"] }]
     );
     if (!dest) return;
     setBusyAction("export-backup");
@@ -156,7 +164,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       const rep = await api.exportVaultBackup(activeVault.id, dest);
       setFeedback({
         kind: "ok",
-        text: `Backup exportado com sucesso (${formatBytes(rep.totalBytes)}, ${rep.blobCount} anexo(s) cifrado(s)) em: ${rep.backupPath}`,
+        text: t(
+          `Backup exportado com sucesso (${formatBytes(rep.totalBytes)}, ${rep.blobCount} anexo(s) cifrado(s)) em: ${rep.backupPath}`,
+          `Backup exported successfully (${formatBytes(rep.totalBytes)}, ${rep.blobCount} encrypted attachment(s)) to: ${rep.backupPath}`
+        ),
       });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
@@ -175,13 +186,19 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       if (rep) {
         setFeedback({
           kind: "ok",
-          text: `Merge concluído na pasta local: +${rep.notesAdded} nova(s), ${rep.notesUpdated} atualizada(s), ${rep.conflictsCreated} conflito(s) preservado(s).`,
+          text: t(
+            `Merge concluído na pasta local: +${rep.notesAdded} nova(s), ${rep.notesUpdated} atualizada(s), ${rep.conflictsCreated} conflito(s) preservado(s).`,
+            `Local folder merge completed: +${rep.notesAdded} new, ${rep.notesUpdated} updated, ${rep.conflictsCreated} conflict(s) preserved.`
+          ),
         });
         onVaultsChanged(activeVault.id);
       } else {
         setFeedback({
           kind: "ok",
-          text: "Nenhuma alteração externa pendente detectada na pasta deste cofre.",
+          text: t(
+            "Nenhuma alteração externa pendente detectada na pasta deste cofre.",
+            "No pending external changes detected in this vault's folder."
+          ),
         });
       }
     } catch (err) {
@@ -198,7 +215,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
     try {
       await onSaveSettings(draft);
       await refreshAccounts();
-      setFeedback({ kind: "ok", text: "Códigos Client ID salvos com sucesso." });
+      setFeedback({
+        kind: "ok",
+        text: t("Códigos Client ID salvos com sucesso.", "Client IDs saved successfully."),
+      });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
     } finally {
@@ -217,7 +237,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       setSelectedProvider(provider);
       setFeedback({
         kind: "ok",
-        text: `${PROVIDER_LABELS[provider]} conectado como ${status.accountEmail ?? status.accountName ?? "sua conta"}!`,
+        text: t(
+          `${PROVIDER_LABELS[provider]} conectado como ${status.accountEmail ?? status.accountName ?? "sua conta"}!`,
+          `${PROVIDER_LABELS[provider]} connected as ${status.accountEmail ?? status.accountName ?? "your account"}!`
+        ),
       });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
@@ -233,7 +256,13 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       await api.cloudDisconnectAccount(provider);
       await refreshAccounts();
       setFolders([]);
-      setFeedback({ kind: "ok", text: `${PROVIDER_LABELS[provider]} desconectado.` });
+      setFeedback({
+        kind: "ok",
+        text: t(
+          `${PROVIDER_LABELS[provider]} desconectado.`,
+          `${PROVIDER_LABELS[provider]} disconnected.`
+        ),
+      });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
     } finally {
@@ -255,7 +284,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
   };
 
   const handleCreateCloudFolder = async () => {
-    const name = newFolderName.trim() || activeVault?.name || "Meu Cofre";
+    const name = newFolderName.trim() || activeVault?.name || t("Meu Cofre", "My Vault");
     setFeedback(null);
     setBusyAction("create-folder");
     try {
@@ -265,7 +294,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       setFolders(list);
       setFeedback({
         kind: "ok",
-        text: `Pasta "Anote e Note/${created.name}" criada no ${PROVIDER_LABELS[selectedProvider]}.`,
+        text: t(
+          `Pasta "A Note/${created.name}" criada no ${PROVIDER_LABELS[selectedProvider]}.`,
+          `Folder "A Note/${created.name}" created in ${PROVIDER_LABELS[selectedProvider]}.`
+        ),
       });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
@@ -289,7 +321,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       onVaultsChanged(activeVault.id);
       setFeedback({
         kind: "ok",
-        text: `Cofre "${activeVault.name}" vinculado à pasta "${folder.name}" (${PROVIDER_LABELS[selectedProvider]}). Clique em "Sincronizar Agora" para fazer a primeira sincronização.`,
+        text: t(
+          `Cofre "${activeVault.name}" vinculado à pasta "${folder.name}" (${PROVIDER_LABELS[selectedProvider]}). Clique em "Sincronizar Agora" para fazer a primeira sincronização.`,
+          `Vault "${activeVault.name}" linked to folder "${folder.name}" (${PROVIDER_LABELS[selectedProvider]}). Click "Sync Now" to run the first sync.`
+        ),
       });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
@@ -305,7 +340,13 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
     try {
       await api.cloudUnlinkVault(activeVault.id);
       onVaultsChanged(activeVault.id);
-      setFeedback({ kind: "ok", text: "Vínculo com a nuvem removido deste cofre." });
+      setFeedback({
+        kind: "ok",
+        text: t(
+          "Vínculo com a nuvem removido deste cofre.",
+          "Cloud link removed from this vault."
+        ),
+      });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
     } finally {
@@ -340,7 +381,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       onVaultsChanged(summary.id);
       setFeedback({
         kind: "ok",
-        text: `Cofre "${summary.name}" importado do ${PROVIDER_LABELS[selectedProvider]} e vinculado automaticamente!`,
+        text: t(
+          `Cofre "${summary.name}" importado do ${PROVIDER_LABELS[selectedProvider]} e vinculado automaticamente!`,
+          `Vault "${summary.name}" imported from ${PROVIDER_LABELS[selectedProvider]} and linked automatically!`
+        ),
       });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
@@ -351,9 +395,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
 
   const handleQuickRestoreFromFile = async () => {
     // Allow launching dedicated restore modal with preview
-    const picked = await pickOpenFileDialog("Selecionar backup (.sbackup)", [
-      { name: "Backup Anote e Note", extensions: ["sbackup"] },
-    ]);
+    const picked = await pickOpenFileDialog(
+      t("Selecionar backup (.sbackup)", "Select backup (.sbackup)"),
+      [{ name: t("Backup A Note", "A Note Backup"), extensions: ["sbackup"] }]
+    );
     if (!picked) return;
     setBusyAction("import-backup");
     setFeedback(null);
@@ -362,7 +407,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       onVaultsChanged(rep.summary.id);
       setFeedback({
         kind: "ok",
-        text: `Backup restaurado! Cofre "${rep.summary.name}" (${rep.blobCount} anexo(s)) adicionado em ${rep.restoredPath}.`,
+        text: t(
+          `Backup restaurado! Cofre "${rep.summary.name}" (${rep.blobCount} anexo(s)) adicionado em ${rep.restoredPath}.`,
+          `Backup restored! Vault "${rep.summary.name}" (${rep.blobCount} attachment(s)) added at ${rep.restoredPath}.`
+        ),
       });
     } catch (err) {
       setFeedback({ kind: "err", text: String(err) });
@@ -389,13 +437,20 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       <section className="space-y-2.5">
         <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
           <Archive className="w-4 h-4 text-amber-700" />
-          Backup Único Criptografado (.sbackup)
+          {t("Backup Único Criptografado (.sbackup)", "Encrypted Single-File Backup (.sbackup)")}
         </h3>
         <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-3">
           <p className="text-xs text-[#57534e]">
-            Empacota <code>vault.snote</code> + todos os anexos <code>blobs/*.sblob</code> em um
-            único arquivo portátil com verificação SHA-256, mantendo 100% da criptografia{" "}
-            <em>Zero-Knowledge</em>.
+            {t("Empacota ", "Packages ")}
+            <code>vault.snote</code>
+            {t(" + todos os anexos ", " + all attachments ")}
+            <code>blobs/*.sblob</code>
+            {t(
+              " em um único arquivo portátil com verificação SHA-256, mantendo 100% da criptografia ",
+              " into a single portable file with SHA-256 verification, keeping 100% "
+            )}
+            <em>Zero-Knowledge</em>
+            {t(".", " encryption.")}
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -406,8 +461,11 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
             >
               <HardDriveUpload className="w-3.5 h-3.5" />
               {busyAction === "export-backup"
-                ? "Exportando..."
-                : `Exportar "${activeVault?.name ?? "Cofre"}" (.sbackup)`}
+                ? t("Exportando...", "Exporting...")
+                : t(
+                    `Exportar "${activeVault?.name ?? "Cofre"}" (.sbackup)`,
+                    `Export "${activeVault?.name ?? "Vault"}" (.sbackup)`
+                  )}
             </button>
 
             <button
@@ -417,7 +475,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
               className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-[#292524] border border-[#d6cfc2] text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <HardDriveDownload className="w-3.5 h-3.5" />
-              Restaurar Backup (.sbackup)
+              {t("Restaurar Backup (.sbackup)", "Restore Backup (.sbackup)")}
             </button>
 
             <button
@@ -426,7 +484,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
               onClick={() => void handleQuickRestoreFromFile()}
               className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#57534e] hover:bg-black/5"
             >
-              Restauração rápida
+              {t("Restauração rápida", "Quick restore")}
             </button>
           </div>
         </div>
@@ -436,18 +494,24 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
       <section className="space-y-2.5 pt-1 border-t border-[#e5dfd3]">
         <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
           <RefreshCw className="w-4 h-4 text-amber-700" />
-          Merge Automático em Pastas Sincronizadas
+          {t("Merge Automático em Pastas Sincronizadas", "Auto-Merge in Synced Folders")}
         </h3>
         <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5 max-w-md">
             <div className="text-xs font-semibold flex items-center gap-1.5 text-emerald-800">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              Monitoramento ativo em segundo plano
+              {t("Monitoramento ativo em segundo plano", "Active background monitoring")}
             </div>
             <p className="text-[11px] text-[#57534e]">
-              Se o Google Drive Desktop, OneDrive ou outro PC alterar <code>vault.snote</code> (ou
-              criar cópias de conflito), o app mescla automaticamente nota por nota sem sobrescrever
-              suas edições.
+              {t(
+                "Se o Google Drive Desktop, OneDrive ou outro PC alterar ",
+                "If Google Drive Desktop, OneDrive, or another PC modifies "
+              )}
+              <code>vault.snote</code>
+              {t(
+                " (ou criar cópias de conflito), o app mescla automaticamente nota por nota sem sobrescrever suas edições.",
+                " (or creates conflict copies), the app automatically merges note by note without overwriting your edits."
+              )}
             </p>
           </div>
           {activeVault && activeVault.unlocked && (
@@ -460,7 +524,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
               <RefreshCw
                 className={`w-3.5 h-3.5 ${busyAction === "folder-merge" ? "animate-spin" : ""}`}
               />
-              Verificar Agora
+              {t("Verificar Agora", "Check Now")}
             </button>
           )}
         </div>
@@ -471,7 +535,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
         <div className="flex items-center justify-between">
           <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
             <Cloud className="w-4 h-4 text-amber-700" />
-            Conexão Direta na Nuvem (Google Drive & OneDrive)
+            {t(
+              "Conexão Direta na Nuvem (Google Drive & OneDrive)",
+              "Direct Cloud Connection (Google Drive & OneDrive)"
+            )}
           </h3>
           <button
             type="button"
@@ -479,7 +546,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
             className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline"
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            Configurar Client ID
+            {t("Configurar Client ID", "Configure Client ID")}
             {showGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </button>
         </div>
@@ -488,8 +555,15 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
         {showGuide && (
           <div className="p-3.5 rounded-lg bg-amber-50/70 border border-amber-300/70 space-y-3 text-xs">
             <p className="text-[#422006] leading-relaxed">
-              Para conectar direto à sua nuvem sem depender de servidores de terceiros, cole abaixo
-              o <strong>Client ID</strong> gratuito da sua conta Google ou Microsoft:
+              {t(
+                "Para conectar direto à sua nuvem sem depender de servidores de terceiros, cole abaixo o ",
+                "To connect directly to your cloud without relying on third-party servers, paste below the free "
+              )}
+              <strong>Client ID</strong>
+              {t(
+                " gratuito da sua conta Google ou Microsoft:",
+                " from your Google or Microsoft account:"
+              )}
             </p>
 
             <div className="grid grid-cols-1 gap-2.5">
@@ -497,15 +571,25 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                 <div className="font-bold text-[#422006]">Google Drive (Google Cloud Console)</div>
                 <ol className="list-decimal list-inside text-[11px] text-[#57534e] space-y-0.5">
                   <li>
-                    Acesse <code>console.cloud.google.com</code> → crie um projeto → ative a{" "}
+                    {t("Acesse ", "Go to ")}
+                    <code>console.cloud.google.com</code>
+                    {t(" → crie um projeto → ative a ", " → create a project → enable the ")}
                     <strong>Google Drive API</strong>.
                   </li>
                   <li>
-                    Em <strong>Credenciais</strong> → Criar credencial →{" "}
-                    <strong>ID do cliente OAuth</strong> → tipo{" "}
-                    <strong>App para computador (Desktop)</strong>.
+                    {t("Em ", "In ")}
+                    <strong>{t("Credenciais", "Credentials")}</strong>
+                    {t(" → Criar credencial → ", " → Create credentials → ")}
+                    <strong>{t("ID do cliente OAuth", "OAuth client ID")}</strong>
+                    {t(" → tipo ", " → type ")}
+                    <strong>{t("App para computador (Desktop)", "Desktop app")}</strong>.
                   </li>
-                  <li>Copie o Client ID (e o Client Secret gerado) e cole abaixo:</li>
+                  <li>
+                    {t(
+                      "Copie o Client ID (e o Client Secret gerado) e cole abaixo:",
+                      "Copy the Client ID (and generated Client Secret) and paste below:"
+                    )}
+                  </li>
                 </ol>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
@@ -529,7 +613,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                         oauth: { ...draft.oauth, googleClientSecret: e.target.value },
                       })
                     }
-                    placeholder="Google Client Secret (se fornecido)"
+                    placeholder={t(
+                      "Google Client Secret (se fornecido)",
+                      "Google Client Secret (if provided)"
+                    )}
                     className="px-2.5 py-1.5 rounded border border-[#d6cfc2] font-mono text-[11px]"
                   />
                 </div>
@@ -539,15 +626,29 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                 <div className="font-bold text-[#422006]">OneDrive (Microsoft Entra / Azure)</div>
                 <ol className="list-decimal list-inside text-[11px] text-[#57534e] space-y-0.5">
                   <li>
-                    Acesse <code>portal.azure.com</code> → <strong>Registros de Aplicativo</strong>{" "}
-                    → Novo registro (contas pessoais + corporativas).
+                    {t("Acesse ", "Go to ")}
+                    <code>portal.azure.com</code> →{" "}
+                    <strong>{t("Registros de Aplicativo", "App registrations")}</strong>
+                    {t(
+                      " → Novo registro (contas pessoais + corporativas).",
+                      " → New registration (personal + work accounts)."
+                    )}
                   </li>
                   <li>
-                    Em URI de redirecionamento, escolha{" "}
-                    <strong>Cliente público/nativo (desktop)</strong> e informe{" "}
-                    <code>http://localhost</code> ou <code>http://127.0.0.1</code>.
+                    {t("Em URI de redirecionamento, escolha ", "Under Redirect URI, choose ")}
+                    <strong>
+                      {t("Cliente público/nativo (desktop)", "Public client/native (mobile & desktop)")}
+                    </strong>
+                    {t(" e informe ", " and enter ")}
+                    <code>http://localhost</code>
+                    {t(" ou ", " or ")}
+                    <code>http://127.0.0.1</code>.
                   </li>
-                  <li>Copie o <strong>Application (client) ID</strong> e cole abaixo:</li>
+                  <li>
+                    {t("Copie o ", "Copy the ")}
+                    <strong>Application (client) ID</strong>
+                    {t(" e cole abaixo:", " and paste below:")}
+                  </li>
                 </ol>
                 <input
                   type="text"
@@ -571,7 +672,9 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                 onClick={() => void handleSaveOAuthIds()}
                 className="px-3 py-1.5 rounded-md bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] text-xs font-bold"
               >
-                {busyAction === "save-oauth" ? "Salvando..." : "Salvar Client IDs"}
+                {busyAction === "save-oauth"
+                  ? t("Salvando...", "Saving...")
+                  : t("Salvar Client IDs", "Save Client IDs")}
               </button>
             </div>
           </div>
@@ -605,16 +708,24 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                         : "bg-stone-100 text-stone-600"
                     }`}
                   >
-                    {connected ? "Conectado" : "Desconectado"}
+                    {connected ? t("Conectado", "Connected") : t("Desconectado", "Disconnected")}
                   </span>
                 </div>
 
                 <div className="text-[11px] text-[#57534e] truncate">
                   {connected
-                    ? acc?.accountEmail || acc?.accountName || "Conta autenticada (DPAPI)"
+                    ? acc?.accountEmail ||
+                      acc?.accountName ||
+                      t("Conta autenticada (DPAPI)", "Authenticated account (DPAPI)")
                     : acc?.hasClientId
-                    ? "Client ID pronto — clique para conectar no navegador"
-                    : "Configure o Client ID acima para conectar"}
+                    ? t(
+                        "Client ID pronto — clique para conectar no navegador",
+                        "Client ID ready — click to connect in browser"
+                      )
+                    : t(
+                        "Configure o Client ID acima para conectar",
+                        "Configure the Client ID above to connect"
+                      )}
                 </div>
 
                 <div className="flex gap-1.5">
@@ -628,7 +739,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                           setShowGuide(true);
                           setFeedback({
                             kind: "err",
-                            text: `Cole o Client ID do ${PROVIDER_LABELS[prov]} no painel "Configurar Client ID" acima antes de conectar.`,
+                            text: t(
+                              `Cole o Client ID do ${PROVIDER_LABELS[prov]} no painel "Configurar Client ID" acima antes de conectar.`,
+                              `Paste the ${PROVIDER_LABELS[prov]} Client ID in the "Configure Client ID" panel above before connecting.`
+                            ),
                           });
                           return;
                         }
@@ -637,8 +751,8 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                       className="flex-1 py-1.5 px-2.5 rounded-md bg-[#422006] hover:bg-[#291403] text-[#fef08a] text-[11px] font-bold disabled:opacity-45"
                     >
                       {busyAction === `connect-${prov}`
-                        ? "Aguardando login..."
-                        : `Conectar ${PROVIDER_LABELS[prov]}`}
+                        ? t("Aguardando login...", "Waiting for login...")
+                        : t(`Conectar ${PROVIDER_LABELS[prov]}`, `Connect ${PROVIDER_LABELS[prov]}`)}
                     </button>
                   ) : (
                     <button
@@ -651,7 +765,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                       className="py-1 px-2.5 rounded-md border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-semibold inline-flex items-center gap-1"
                     >
                       <CloudOff className="w-3 h-3" />
-                      Desconectar
+                      {t("Desconectar", "Disconnect")}
                     </button>
                   )}
                 </div>
@@ -666,10 +780,13 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
                 <Link2 className="w-4 h-4 text-emerald-700" />
-                Cofre "{activeVault.name}" vinculado ao{" "}
+                {t(
+                  `Cofre "${activeVault.name}" vinculado ao `,
+                  `Vault "${activeVault.name}" linked to `
+                )}
                 {PROVIDER_LABELS[activeVault.cloudSync.provider]} →{" "}
                 <code className="px-1.5 py-0.5 rounded bg-white border border-emerald-200">
-                  Anote e Note/{activeVault.cloudSync.remoteFolderName}
+                  A Note/{activeVault.cloudSync.remoteFolderName}
                 </code>
               </div>
               <div className="flex items-center gap-1.5">
@@ -682,7 +799,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                   <RefreshCw
                     className={`w-3.5 h-3.5 ${busyAction === "sync-now" ? "animate-spin" : ""}`}
                   />
-                  Sincronizar Agora
+                  {t("Sincronizar Agora", "Sync Now")}
                 </button>
                 <button
                   type="button"
@@ -691,7 +808,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                   className="px-2.5 py-1 rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1"
                 >
                   <Unlink className="w-3 h-3" />
-                  Desvincular
+                  {t("Desvincular", "Unlink")}
                 </button>
               </div>
             </div>
@@ -699,7 +816,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
               <div className="text-[11px] text-emerald-900/85">
                 {activeVault.cloudSync.lastSyncStatus}
                 {activeVault.cloudSync.lastSyncedAt &&
-                  ` · ${new Date(activeVault.cloudSync.lastSyncedAt).toLocaleString("pt-BR")}`}
+                  ` · ${new Date(activeVault.cloudSync.lastSyncedAt).toLocaleString(locale)}`}
               </div>
             )}
 
@@ -707,7 +824,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
             <div className="pt-2 border-t border-emerald-200/80 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-emerald-950">
-                  Tempo de sincronização automática:
+                  {t("Tempo de sincronização automática:", "Automatic sync interval:")}
                 </span>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <input
@@ -717,15 +834,18 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                     value={intervalValue}
                     onChange={(e) => setIntervalValue(Math.max(0, Number(e.target.value) || 0))}
                     className="w-16 px-2 py-1 rounded border border-emerald-300 bg-white text-xs font-mono text-center"
-                    title="0 para somente manual; mínimo de 10 segundos quando ativo"
+                    title={t(
+                      "0 para somente manual; mínimo de 10 segundos quando ativo",
+                      "0 for manual only; minimum 10 seconds when enabled"
+                    )}
                   />
                   <select
                     value={intervalUnit}
                     onChange={(e) => setIntervalUnit(e.target.value as "seconds" | "minutes")}
                     className="px-2 py-1 rounded border border-emerald-300 bg-white text-xs"
                   >
-                    <option value="seconds">Segundos</option>
-                    <option value="minutes">Minutos</option>
+                    <option value="seconds">{t("Segundos", "Seconds")}</option>
+                    <option value="minutes">{t("Minutos", "Minutes")}</option>
                   </select>
                   <button
                     type="button"
@@ -741,20 +861,20 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                     }}
                     className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold disabled:opacity-45"
                   >
-                    Aplicar
+                    {t("Aplicar", "Apply")}
                   </button>
                 </div>
               </div>
 
               {/* Quick presets */}
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="text-emerald-900/75 mr-0.5">Atalhos:</span>
+                <span className="text-emerald-900/75 mr-0.5">{t("Atalhos:", "Presets:")}</span>
                 {[
                   { label: "30s", secs: 30 },
                   { label: "1 min", secs: 60 },
                   { label: "5 min", secs: 300 },
                   { label: "15 min", secs: 900 },
-                  { label: "Manual", secs: 0 },
+                  { label: t("Manual", "Manual"), secs: 0 },
                 ].map((preset) => {
                   const active = currentIntervalSecs === preset.secs;
                   return (
@@ -773,7 +893,9 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                     </button>
                   );
                 })}
-                <span className="text-[10px] text-emerald-900/65 ml-1">(mín. 10s)</span>
+                <span className="text-[10px] text-emerald-900/65 ml-1">
+                  {t("(mín. 10s)", "(min. 10s)")}
+                </span>
               </div>
 
               <label className="flex items-center gap-2 text-[11px] text-emerald-950 cursor-pointer pt-0.5">
@@ -784,7 +906,12 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                   onChange={(e) => void applySyncOptions(currentIntervalSecs, e.target.checked)}
                   className="accent-emerald-700"
                 />
-                <span>Sincronizar automaticamente após salvar ou apagar notas (~3s)</span>
+                <span>
+                  {t(
+                    "Sincronizar automaticamente após salvar ou apagar notas (~3s)",
+                    "Automatically sync after saving or deleting notes (~3s)"
+                  )}
+                </span>
               </label>
             </div>
           </div>
@@ -795,7 +922,8 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
           <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-[#292524]">
-                Pastas em <code>Anote e Note/</code> ({PROVIDER_LABELS[selectedProvider]})
+                {t("Pastas em ", "Folders in ")}
+                <code>A Note/</code> ({PROVIDER_LABELS[selectedProvider]})
               </div>
               <button
                 type="button"
@@ -806,7 +934,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                 <RefreshCw
                   className={`w-3 h-3 ${busyAction === "list-folders" ? "animate-spin" : ""}`}
                 />
-                Atualizar
+                {t("Atualizar", "Refresh")}
               </button>
             </div>
 
@@ -816,7 +944,10 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                 type="text"
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
-                placeholder={`Nome da nova pasta (ex: ${activeVault?.name ?? "Pessoal"})`}
+                placeholder={t(
+                  `Nome da nova pasta (ex: ${activeVault?.name ?? "Pessoal"})`,
+                  `New folder name (e.g. ${activeVault?.name ?? "Personal"})`
+                )}
                 className="flex-1 px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-xs"
               />
               <button
@@ -826,15 +957,17 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                 className="px-3 py-1.5 rounded-md bg-amber-200 hover:bg-amber-300 text-[#422006] text-xs font-bold inline-flex items-center gap-1 shrink-0"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
-                Criar Pasta
+                {t("Criar Pasta", "Create Folder")}
               </button>
             </div>
 
             {/* Existing cloud folders */}
             {folders.length === 0 ? (
               <p className="text-[11px] text-[#78716c]">
-                Nenhuma pasta de cofre encontrada ainda na nuvem. Crie uma acima para vincular seu
-                cofre!
+                {t(
+                  "Nenhuma pasta de cofre encontrada ainda na nuvem. Crie uma acima para vincular seu cofre!",
+                  "No vault folders found in the cloud yet. Create one above to link your vault!"
+                )}
               </p>
             ) : (
               <div className="space-y-1.5 max-h-44 overflow-y-auto">
@@ -847,7 +980,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                       <span className="font-semibold truncate">{folder.name}</span>
                       {folder.hasVaultFile && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
-                          vault.snote encontrado
+                          {t("vault.snote encontrado", "vault.snote found")}
                         </span>
                       )}
                     </div>
@@ -860,7 +993,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                           className="px-2.5 py-1 rounded bg-amber-200 hover:bg-amber-300 text-[#422006] text-[11px] font-bold inline-flex items-center gap-1"
                         >
                           <Link2 className="w-3 h-3" />
-                          Vincular "{activeVault.name}"
+                          {t(`Vincular "${activeVault.name}"`, `Link "${activeVault.name}"`)}
                         </button>
                       )}
                       {folder.hasVaultFile && (
@@ -871,7 +1004,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                           className="px-2.5 py-1 rounded bg-sky-100 hover:bg-sky-200 text-sky-900 text-[11px] font-bold inline-flex items-center gap-1"
                         >
                           <CloudDownload className="w-3 h-3" />
-                          Importar
+                          {t("Importar", "Import")}
                         </button>
                       )}
                     </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
+import { useI18n } from "../i18n";
 import { NOTE_COLORS, type CustomColor, type ThemePreset } from "../types";
 
 export type ContextMenuEntry =
@@ -39,6 +40,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   entries,
   onClose,
 }) => {
+  const { t, colorLabel } = useI18n();
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
 
@@ -101,13 +103,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
         if (entry.type === "colors") {
           const allSwatches = [
-            ...NOTE_COLORS.map((c) => ({ id: c.id, label: c.label, hex: c.swatch })),
+            ...NOTE_COLORS.map((c) => ({ id: c.id, label: colorLabel(c.id, c.label), hex: c.swatch })),
             ...entry.customColors.map((c) => ({ id: c.id, label: c.label, hex: c.hex })),
           ];
           return (
             <div key={entry.id} className="px-2.5 py-1.5 space-y-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider opacity-60">
-                Cor do Post-it
+                {t("Cor do Post-it", "Note Color")}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {allSwatches.map((sw) => {
