@@ -76,7 +76,24 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [uploading, setUploading] = useState(false);
 
   const noteRef = useRef<Note>(initialNote);
+  const draftRef = useRef({
+    title: initialNote.title,
+    colorId: initialNote.color || "yellow",
+    tags: initialNote.tags || [],
+    pinned: initialNote.pinned,
+    archived: initialNote.archived,
+    attachments: initialNote.attachments || [],
+  });
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const activeSaveLoopRef = useRef<Promise<void> | null>(null);
+  const saveRequestedRef = useRef(false);
+  const localEditSeqRef = useRef(0);
+  const lastSavedSeqRef = useRef(0);
+  const pendingRemoteNoteRef = useRef<Note | null>(null);
+  const scheduleSaveRef = useRef<() => void>(() => {});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
@@ -98,9 +115,14 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     ],
     content: initialNote.contentHtml || "",
     onUpdate: () => {
-      scheduleSave();
+      localEditSeqRef.current += 1;
+      scheduleSaveRef.current();
     },
   });
+
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
 
   // Load decrypted previews for image attachments
   useEffect(() => {
@@ -122,51 +144,123 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     };
   }, [attachments, vaultId]);
 
+  const applyRemoteNote = useCallback((remote: Note) => {
+    if (remote.revision <= noteRef.current.revision) return;
+    noteRef.current = remote;
+    draftRef.current = {
+      title: remote.title,
+      colorId: remote.color || "yellow",
+      tags: remote.tags || [],
+      pinned: remote.pinned,
+      archived: remote.archived,
+      attachments: remote.attachments || [],
+    };
+    setTitle(remote.title);
+    setColorId(remote.color || "yellow");
+    setTags(remote.tags || []);
+    setPinned(remote.pinned);
+    setArchived(remote.archived);
+    setAttachments(remote.attachments || []);
+    const ed = editorRef.current;
+    if (ed && ed.getHTML() !== remote.contentHtml) {
+      ed.commands.setContent(remote.contentHtml || "", false);
+    }
+  }, []);
+
   const persistNow = useCallback(
     async (overrides?: Partial<Note>) => {
-      if (!editor) return;
-      if (saveTimerRef.current) {
+      if (overrides) {
+        if (overrides.title !== undefined) draftRef.current.title = overrides.title;
+        if (overrides.color !== undefined) draftRef.current.colorId = overrides.color;
+        if (overrides.tags !== undefined) draftRef.current.tags = overrides.tags;
+        if (overrides.pinned !== undefined) draftRef.current.pinned = overrides.pinned;
+        if (overrides.archived !== undefined) draftRef.current.archived = overrides.archived;
+        if (overrides.attachments !== undefined) draftRef.current.attachments = overrides.attachments;
+        localEditSeqRef.current += 1;
+      }
+
+      if (!editorRef.current) return;
+      if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
-      setSaveState("saving");
-      const updated: Note = {
-        ...noteRef.current,
-        title,
-        contentHtml: editor.getHTML(),
-        plainText: editor.getText(),
-        color: colorId,
-        tags,
-        pinned,
-        archived,
-        attachments,
-        ...overrides,
-      };
-      try {
-        const saved = await onSave(updated);
-        noteRef.current = saved;
-        setSaveState("saved");
-      } catch (e) {
-        console.error("Erro ao salvar nota:", e);
-        setSaveState("dirty");
+
+      saveRequestedRef.current = true;
+      if (activeSaveLoopRef.current) {
+        await activeSaveLoopRef.current;
+        return;
       }
+
+      const loop = (async () => {
+        let hadError = false;
+        try {
+          while (saveRequestedRef.current) {
+            saveRequestedRef.current = false;
+            const ed = editorRef.current;
+            if (!ed) break;
+            const seqAtStart = localEditSeqRef.current;
+            const draft = draftRef.current;
+            setSaveState("saving");
+            const updated: Note = {
+              ...noteRef.current,
+              title: draft.title,
+              contentHtml: ed.getHTML(),
+              plainText: ed.getText(),
+              color: draft.colorId,
+              tags: draft.tags,
+              pinned: draft.pinned,
+              archived: draft.archived,
+              attachments: draft.attachments,
+            };
+            const saved = await onSaveRef.current(updated);
+            noteRef.current = saved;
+            lastSavedSeqRef.current = seqAtStart;
+            if (localEditSeqRef.current !== seqAtStart && saveTimerRef.current === null) {
+              saveRequestedRef.current = true;
+            }
+          }
+        } catch (e) {
+          hadError = true;
+          console.error("Erro ao salvar nota:", e);
+          setSaveState("dirty");
+        } finally {
+          activeSaveLoopRef.current = null;
+          const bufferedRemote = pendingRemoteNoteRef.current;
+          pendingRemoteNoteRef.current = null;
+          const hasUnflushedLocalEdits =
+            saveTimerRef.current !== null ||
+            localEditSeqRef.current !== lastSavedSeqRef.current;
+          if (!hadError && !hasUnflushedLocalEdits) {
+            setSaveState("saved");
+            if (bufferedRemote && bufferedRemote.revision > noteRef.current.revision) {
+              applyRemoteNote(bufferedRemote);
+            }
+          }
+        }
+      })();
+
+      activeSaveLoopRef.current = loop;
+      await loop;
     },
-    [editor, title, colorId, tags, pinned, archived, attachments, onSave]
+    [applyRemoteNote]
   );
 
   const scheduleSave = useCallback(() => {
     setSaveState("dirty");
-    if (saveTimerRef.current) {
+    if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
       void persistNow();
     }, 550);
   }, [persistNow]);
 
+  scheduleSaveRef.current = scheduleSave;
+
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current) {
+      if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
     };
@@ -179,25 +273,35 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       .onNoteUpdated((ev) => {
         if (ev.vaultId !== vaultId || ev.note.id !== noteRef.current.id) return;
         if (ev.note.revision <= noteRef.current.revision) return;
-        noteRef.current = ev.note;
-        setTitle(ev.note.title);
-        setColorId(ev.note.color || "yellow");
-        setTags(ev.note.tags || []);
-        setPinned(ev.note.pinned);
-        setArchived(ev.note.archived);
-        setAttachments(ev.note.attachments || []);
-        if (editor && editor.getHTML() !== ev.note.contentHtml) {
-          editor.commands.setContent(ev.note.contentHtml || "", false);
+        if (activeSaveLoopRef.current) {
+          if (
+            !pendingRemoteNoteRef.current ||
+            ev.note.revision > pendingRemoteNoteRef.current.revision
+          ) {
+            pendingRemoteNoteRef.current = ev.note;
+          }
+          return;
         }
+        if (
+          saveTimerRef.current !== null ||
+          localEditSeqRef.current !== lastSavedSeqRef.current
+        ) {
+          return;
+        }
+        applyRemoteNote(ev.note);
       })
       .then((fn) => (unlisten = fn));
     return () => {
       unlisten?.();
     };
-  }, [vaultId, editor]);
+  }, [vaultId, applyRemoteNote]);
 
   const handleClose = async () => {
-    if (saveState !== "saved") {
+    const hasPending =
+      saveTimerRef.current !== null ||
+      activeSaveLoopRef.current !== null ||
+      localEditSeqRef.current !== lastSavedSeqRef.current;
+    if (hasPending) {
       await persistNow();
     }
     onClose();
@@ -222,7 +326,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           }));
         }
       }
-      const next = [...attachments, ...added];
+      const next = [...draftRef.current.attachments, ...added];
+      draftRef.current.attachments = next;
       setAttachments(next);
       await persistNow({ attachments: next });
     } finally {
@@ -262,25 +367,28 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   };
 
   const handleRemoveAttachment = async (attId: string) => {
-    const next = attachments.filter((a) => a.id !== attId);
+    const next = draftRef.current.attachments.filter((a) => a.id !== attId);
+    draftRef.current.attachments = next;
     setAttachments(next);
     await persistNow({ attachments: next });
   };
 
   const handleAddTag = () => {
     const clean = tagInput.trim().replace(/^#/, "").toLowerCase();
-    if (!clean || tags.includes(clean)) {
+    if (!clean || draftRef.current.tags.includes(clean)) {
       setTagInput("");
       return;
     }
-    const next = [...tags, clean];
+    const next = [...draftRef.current.tags, clean];
+    draftRef.current.tags = next;
     setTags(next);
     setTagInput("");
     void persistNow({ tags: next });
   };
 
   const handleRemoveTag = (tag: string) => {
-    const next = tags.filter((t) => t !== tag);
+    const next = draftRef.current.tags.filter((t) => t !== tag);
+    draftRef.current.tags = next;
     setTags(next);
     void persistNow({ tags: next });
   };
@@ -350,7 +458,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             type="text"
             value={title}
             onChange={(e) => {
-              setTitle(e.target.value);
+              const nextTitle = e.target.value;
+              draftRef.current.title = nextTitle;
+              localEditSeqRef.current += 1;
+              setTitle(nextTitle);
               scheduleSave();
             }}
             placeholder={t("Título da nota...", "Note title...")}
@@ -367,7 +478,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           )}
           <button
             onClick={() => {
-              const next = !pinned;
+              const next = !draftRef.current.pinned;
+              draftRef.current.pinned = next;
               setPinned(next);
               void persistNow({ pinned: next });
             }}
@@ -378,7 +490,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           </button>
           <button
             onClick={() => {
-              const next = !archived;
+              const next = !draftRef.current.archived;
+              draftRef.current.archived = next;
               setArchived(next);
               void persistNow({ archived: next });
             }}
@@ -682,6 +795,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                   type="button"
                   title={colorLabel(c.id, c.label)}
                   onClick={() => {
+                    draftRef.current.colorId = c.id;
                     setColorId(c.id);
                     void persistNow({ color: c.id });
                   }}
@@ -699,6 +813,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                   type="button"
                   title={`${c.label} (${c.hex})`}
                   onClick={() => {
+                    draftRef.current.colorId = c.id;
                     setColorId(c.id);
                     void persistNow({ color: c.id });
                   }}

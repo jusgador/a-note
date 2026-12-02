@@ -92,8 +92,23 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   const [showOpacityMenu, setShowOpacityMenu] = useState(false);
 
   const noteRef = useRef<Note | null>(null);
+  const draftRef = useRef<{
+    title: string;
+    colorId: string;
+    attachments: AttachmentMeta[];
+  }>({
+    title: "",
+    colorId: "yellow",
+    attachments: [],
+  });
   const localRevisionRef = useRef<number>(0);
   const saveTimerRef = useRef<number | null>(null);
+  const activeSaveLoopRef = useRef<Promise<void> | null>(null);
+  const saveRequestedRef = useRef(false);
+  const localEditSeqRef = useRef(0);
+  const lastSavedSeqRef = useRef(0);
+  const pendingRemoteNoteRef = useRef<Note | null>(null);
+  const scheduleSaveRef = useRef<() => void>(() => {});
   const hoverExpandTimerRef = useRef<number | null>(null);
   const leaveCollapseTimerRef = useRef<number | null>(null);
   const justExpandedUntilRef = useRef<number>(0);
@@ -129,49 +144,113 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     };
   }, []);
 
+  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
+
+  const applyRemoteNote = useCallback((remote: Note) => {
+    if (remote.revision <= localRevisionRef.current) return;
+    noteRef.current = remote;
+    localRevisionRef.current = remote.revision;
+    draftRef.current = {
+      title: remote.title,
+      colorId: remote.color || "yellow",
+      attachments: remote.attachments || [],
+    };
+    setTitle(remote.title);
+    setColorId(remote.color || "yellow");
+    setAttachments(remote.attachments || []);
+    if (editorRef.current && editorRef.current.getHTML() !== remote.contentHtml) {
+      editorRef.current.commands.setContent(remote.contentHtml || "", false);
+    }
+  }, []);
+
   const persistNow = useCallback(
-    async (editorInstance: ReturnType<typeof useEditor>, overrides?: Partial<Note>) => {
-      if (!noteRef.current || !editorInstance) return;
-      if (saveTimerRef.current) {
+    async (editorInstance?: ReturnType<typeof useEditor>, overrides?: Partial<Note>) => {
+      if (overrides) {
+        if (overrides.title !== undefined) draftRef.current.title = overrides.title;
+        if (overrides.color !== undefined) draftRef.current.colorId = overrides.color;
+        if (overrides.attachments !== undefined) draftRef.current.attachments = overrides.attachments;
+        localEditSeqRef.current += 1;
+      }
+
+      const activeEditor = editorInstance ?? editorRef.current;
+      if (!noteRef.current || !activeEditor) return;
+      if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
-      setSaveState("saving");
-      const payload: Note = {
-        ...noteRef.current,
-        title: overrides?.title ?? title,
-        contentHtml: overrides?.contentHtml ?? editorInstance.getHTML(),
-        plainText: overrides?.plainText ?? editorInstance.getText(),
-        color: overrides?.color ?? colorId,
-        attachments: overrides?.attachments ?? attachments,
-        ...overrides,
-      };
-      try {
-        const saved = await api.saveNote(vaultId, payload);
-        noteRef.current = saved;
-        localRevisionRef.current = saved.revision;
-        setSaveState("saved");
-      } catch (err) {
-        console.error("Erro ao salvar post-it:", err);
-        setSaveState("dirty");
-      }
-    },
-    [vaultId, title, colorId, attachments]
-  );
 
-  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
+      saveRequestedRef.current = true;
+      if (activeSaveLoopRef.current) {
+        await activeSaveLoopRef.current;
+        return;
+      }
+
+      const loop = (async () => {
+        let hadError = false;
+        try {
+          while (saveRequestedRef.current) {
+            saveRequestedRef.current = false;
+            const ed = editorRef.current ?? activeEditor;
+            if (!noteRef.current || !ed) break;
+            const seqAtStart = localEditSeqRef.current;
+            const draft = draftRef.current;
+            setSaveState("saving");
+            const payload: Note = {
+              ...noteRef.current,
+              title: draft.title,
+              contentHtml: ed.getHTML(),
+              plainText: ed.getText(),
+              color: draft.colorId,
+              attachments: draft.attachments,
+            };
+            const saved = await api.saveNote(vaultId, payload);
+            noteRef.current = saved;
+            localRevisionRef.current = saved.revision;
+            lastSavedSeqRef.current = seqAtStart;
+            if (localEditSeqRef.current !== seqAtStart && saveTimerRef.current === null) {
+              saveRequestedRef.current = true;
+            }
+          }
+        } catch (err) {
+          hadError = true;
+          console.error("Erro ao salvar post-it:", err);
+          setSaveState("dirty");
+        } finally {
+          activeSaveLoopRef.current = null;
+          const bufferedRemote = pendingRemoteNoteRef.current;
+          pendingRemoteNoteRef.current = null;
+          const hasUnflushedLocalEdits =
+            saveTimerRef.current !== null ||
+            localEditSeqRef.current !== lastSavedSeqRef.current;
+          if (!hadError && !hasUnflushedLocalEdits) {
+            setSaveState("saved");
+            if (bufferedRemote && bufferedRemote.revision > localRevisionRef.current) {
+              applyRemoteNote(bufferedRemote);
+            }
+          }
+        }
+      })();
+
+      activeSaveLoopRef.current = loop;
+      await loop;
+    },
+    [vaultId, applyRemoteNote]
+  );
 
   const scheduleSave = useCallback(() => {
     setSaveState("dirty");
-    if (saveTimerRef.current) {
+    if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
       if (editorRef.current) {
         void persistNow(editorRef.current);
       }
     }, 450);
   }, [persistNow]);
+
+  scheduleSaveRef.current = scheduleSave;
 
   const editorPlaceholder = t(
     "Anote aqui... (Ctrl+V para colar prints)",
@@ -196,7 +275,8 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     content: "",
     onUpdate: () => {
       if (noteRef.current) {
-        scheduleSave();
+        localEditSeqRef.current += 1;
+        scheduleSaveRef.current();
       }
     },
   });
@@ -232,6 +312,11 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
 
         noteRef.current = fetchedNote;
         localRevisionRef.current = fetchedNote.revision;
+        draftRef.current = {
+          title: fetchedNote.title,
+          colorId: fetchedNote.color || "yellow",
+          attachments: fetchedNote.attachments || [],
+        };
         setTitle(fetchedNote.title);
         setColorId(fetchedNote.color || "yellow");
         setAttachments(fetchedNote.attachments || []);
@@ -291,15 +376,23 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           return;
         }
         if (ev.note.revision <= localRevisionRef.current) return;
-
-        noteRef.current = ev.note;
-        localRevisionRef.current = ev.note.revision;
-        setTitle(ev.note.title);
-        setColorId(ev.note.color || "yellow");
-        setAttachments(ev.note.attachments || []);
-        if (editorRef.current && editorRef.current.getHTML() !== ev.note.contentHtml) {
-          editorRef.current.commands.setContent(ev.note.contentHtml || "", false);
+        if (activeSaveLoopRef.current) {
+          if (
+            !pendingRemoteNoteRef.current ||
+            ev.note.revision > pendingRemoteNoteRef.current.revision
+          ) {
+            pendingRemoteNoteRef.current = ev.note;
+          }
+          return;
         }
+        if (
+          saveTimerRef.current !== null ||
+          localEditSeqRef.current !== lastSavedSeqRef.current
+        ) {
+          return;
+        }
+
+        applyRemoteNote(ev.note);
       })
       .then((fn) => (unNoteUpd = fn));
 
@@ -340,7 +433,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       unSettings?.();
       unStickySt?.();
     };
-  }, [vaultId, noteId]);
+  }, [vaultId, noteId, applyRemoteNote]);
 
   // Persist window geometry on move/resize
   useEffect(() => {
@@ -581,15 +674,20 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     void patchStickyState({ dockLockedOpen: !stickyStateRef.current.dockLockedOpen }, true);
   };
 
+  const hasPendingLocalChanges = () =>
+    saveTimerRef.current !== null ||
+    activeSaveLoopRef.current !== null ||
+    localEditSeqRef.current !== lastSavedSeqRef.current;
+
   const handleCloseSticky = async () => {
-    if (saveState !== "saved" && editorRef.current) {
+    if (hasPendingLocalChanges() && editorRef.current) {
       await persistNow(editorRef.current);
     }
     await api.closeStickyNote(noteId);
   };
 
   const handleExpandToMainBoard = async () => {
-    if (saveState !== "saved" && editorRef.current) {
+    if (hasPendingLocalChanges() && editorRef.current) {
       await persistNow(editorRef.current);
     }
     await api.focusMainNote(vaultId, noteId);
@@ -630,7 +728,8 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
         }));
       }
     }
-    const next = [...attachments, ...added];
+    const next = [...draftRef.current.attachments, ...added];
+    draftRef.current.attachments = next;
     setAttachments(next);
     await persistNow(editorRef.current, { attachments: next });
   };
@@ -1002,6 +1101,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
               type="button"
               title={colorLabel(c.id, c.label)}
               onClick={() => {
+                draftRef.current.colorId = c.id;
                 setColorId(c.id);
                 setShowColorMenu(false);
                 if (editorRef.current) void persistNow(editorRef.current, { color: c.id });
@@ -1020,6 +1120,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
               type="button"
               title={`${c.label} (${c.hex})`}
               onClick={() => {
+                draftRef.current.colorId = c.id;
                 setColorId(c.id);
                 setShowColorMenu(false);
                 if (editorRef.current) void persistNow(editorRef.current, { color: c.id });
@@ -1121,7 +1222,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
               type="text"
               value={title}
               onChange={(e) => {
-                setTitle(e.target.value);
+                const nextTitle = e.target.value;
+                draftRef.current.title = nextTitle;
+                localEditSeqRef.current += 1;
+                setTitle(nextTitle);
                 scheduleSave();
               }}
               placeholder={t("Título...", "Title...")}
