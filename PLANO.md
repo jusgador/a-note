@@ -110,3 +110,35 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 - [ ] Empacotamento com **Tauri v2 Android** (compilado diretamente no Windows), compartilhando o mesmo núcleo Rust (criptografia + sync Google Drive/OneDrive).
 - [ ] Interface responsiva/adaptada ao toque (captura rápida, checklists, busca, fotos/anexos).
 - [ ] Desbloqueio por **biometria nativa (Android Keystore)** e **YubiKey (NFC/USB)** (com *Key Slots* preparados para Passkey PRF futura).
+
+---
+
+## 4. Melhorias Futuras & Estudos em Análise
+
+### 🔎 Otimização de Memória na Bandeja — Descarregamento do WebView2 (*Tray Hibernate*)
+> **Status:** Em análise (não implementado).
+
+**Contexto e medição real (build `release`, `anote-e-note.exe` de 5,98 MB):**
+* Hoje, ao minimizar o mural principal para a bandeja (`minimize_to_tray`), o app executa apenas `main_win.hide()`, mantendo o WebView2 carregado em memória.
+* Consumo real medido em segundo plano (Gerenciador de Tarefas / *Private Working Set*):
+  * `anote-e-note.exe` (núcleo Rust): **3,72 MB** (0% CPU)
+  * Subprocessos do WebView2 (`renderer` + `gpu-process` + `browser` + utilitários): **~104,4 MB** (~0% CPU ocioso)
+  * **Total atual na bandeja:** **~108 MB de RAM** e **~0% de CPU**.
+
+**Ideia proposta:**
+Quando o usuário fechar/minimizar o mural para a bandeja **e não houver nenhum Post-it flutuante aberto**, destruir a janela WebView2 principal (usando `RunEvent::ExitRequested` com `api.prevent_exit()` no Tauri para manter o processo vivo), deixando apenas o núcleo Rust + ícone da bandeja + atalhos globais + *watchers* ativos — e recriar a janela sob demanda ao clicar na bandeja ou acionar o atalho global.
+
+**Benefícios:**
+* **Redução drástica de RAM em segundo plano:** de **~108 MB** para **~4–10 MB** (economia de ~90% de memória ociosa), liberando inclusive o `gpu-process` (~45 MB).
+* **Segurança adicional:** enquanto minimizado sem Post-its flutuantes, nenhum DOM com texto decifrado ou cache de imagens em memória do frontend permanece ativo.
+* **Ideal para máquinas com pouca RAM** ou quando o app fica o dia inteiro aberto com *autostart*.
+
+**Desvantagens e trade-offs eventuais:**
+* **Abertura um pouco menos instantânea:** reabrir o mural pela bandeja/atalho passa de instantâneo (`<50 ms` com `show()`) para **~200–400 ms** (tempo de recriar a instância do WebView2 e montar o React).
+* **Perda de estado transitório da interface:** filtro de busca digitado, posição de rolagem, aba de configurações aberta ou rascunho não salvo em modal seriam reiniciados ao fechar para a bandeja (salvo se persistidos explicitamente).
+* **Migração necessária de timers para o Rust:** hoje o bloqueio automático por inatividade (`autoLockMinutes`) e o agendador periódico de sincronização com a nuvem rodam no frontend (`App.tsx`); com o WebView2 destruído, ambos precisariam ser movidos para tarefas em segundo plano no backend Rust (`tokio::spawn`) para continuar funcionando enquanto o app estiver na bandeja.
+* **Ganho anulado enquanto houver Post-it flutuante aberto:** se o usuário mantiver ao menos um Post-it flutuante/ancorado na borda, o WebView2 continua ativo para renderizá-lo (ainda assim, destruir apenas a janela `main` economizaria o `renderer` do mural).
+* **Maior complexidade de ciclo de vida:** exige controle cuidadoso de `ExitRequested` para diferenciar "minimizar para bandeja" de "Sair" de fato (e encerramento do Windows).
+
+**Possível caminho futuro:**
+Implementar como uma opção configurável em *Configurações* (ex.: **"Modo econômico na bandeja (liberar memória ao ocultar)"**), mantendo o comportamento atual instantâneo como padrão ou permitindo alternar conforme a preferência do usuário.
