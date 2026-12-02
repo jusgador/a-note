@@ -1,0 +1,56 @@
+@echo off
+setlocal
+chcp 65001 >nul
+cd /d "%~dp0"
+
+REM Garante Rust/Cargo no PATH mesmo ao abrir pelo Explorer
+if exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
+    set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+)
+
+where pnpm >nul 2>&1
+if errorlevel 1 (
+    echo [ERRO] pnpm nao encontrado no PATH. Instale Node.js + pnpm primeiro.
+    pause
+    exit /b 1
+)
+
+where cargo >nul 2>&1
+if errorlevel 1 (
+    echo [ERRO] cargo ^(Rust^) nao encontrado em "%USERPROFILE%\.cargo\bin" nem no PATH.
+    pause
+    exit /b 1
+)
+
+if not exist "node_modules" (
+    echo Instalando dependencias do frontend...
+    call pnpm install
+    if errorlevel 1 (
+        echo [ERRO] Falha ao instalar dependencias.
+        pause
+        exit /b 1
+    )
+)
+
+echo ============================================
+echo  Anote e Note - Gerando instalador Windows
+echo ============================================
+echo.
+call pnpm tauri build
+if errorlevel 1 (
+    echo.
+    echo [ERRO] O build falhou. Veja as mensagens acima.
+    pause
+    exit /b 1
+)
+
+echo.
+echo ============================================
+echo  Build concluido com sucesso!
+echo  Instaladores em: src-tauri\target\release\bundle\
+echo ============================================
+if exist "src-tauri\target\release\bundle" (
+    start "" explorer "src-tauri\target\release\bundle"
+)
+pause
+exit /b 0
