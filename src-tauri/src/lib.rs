@@ -23,6 +23,15 @@ use watcher::VaultWatcherManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Reduce WebView2 GPU process RAM on Windows (~108 MB -> ~73 MB measured in release).
+    // Applied globally via env var before WebView2 initialization so main + sticky windows
+    // share identical browser arguments (avoiding ERROR_INVALID_STATE). Remove this block
+    // to revert to GPU-accelerated rendering if visual/blur performance is ever affected.
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-gpu");
+    }
+
     let manager = VaultManager::load();
     let initial_shortcuts = manager.registry.settings.shortcuts.clone();
     let initial_minimize_to_tray = manager.registry.settings.minimize_to_tray;

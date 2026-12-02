@@ -115,21 +115,31 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 
 ## 4. Melhorias Futuras & Estudos em Análise
 
+### ✅ Otimização Aplicada — Desativação de GPU no WebView2 (`--disable-gpu`)
+> **Status:** Ativada em `src-tauri/src/lib.rs` (facilmente reversível).
+
+* **Onde foi feito:** início de `run()` em `src-tauri/src/lib.rs`, definindo `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--disable-gpu"` no Windows antes da criação das janelas (garantindo que o mural principal e os Post-its flutuantes compartilhem os mesmos argumentos do WebView2, sem conflito `ERROR_INVALID_STATE`).
+* **Resultado real medido no executável `release` (`anote-e-note.exe`):**
+  * `gpu-process`: caiu de **45,32 MB** para **12,79 MB** (**-72%**).
+  * **Total em memória (Gerenciador de Tarefas):** caiu de **108,13 MB** para **73,64 MB** (**-34,5 MB / -32%**).
+* **Como testar/desfazer se houver impacto visual** (ex.: lentidão ao arrastar Post-its transparentes ou *blur* do tema *Moderno*):
+  * **Teste temporário sem recompilar:** rodar com `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=""` definido no ambiente.
+  * **Reverter definitivamente:** remover o bloco `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` no início de `run()` em `src-tauri/src/lib.rs`.
+
 ### 🔎 Otimização de Memória na Bandeja — Descarregamento do WebView2 (*Tray Hibernate*)
 > **Status:** Em análise (não implementado).
 
 **Contexto e medição real (build `release`, `anote-e-note.exe` de 5,98 MB):**
 * Hoje, ao minimizar o mural principal para a bandeja (`minimize_to_tray`), o app executa apenas `main_win.hide()`, mantendo o WebView2 carregado em memória.
 * Consumo real medido em segundo plano (Gerenciador de Tarefas / *Private Working Set*):
-  * `anote-e-note.exe` (núcleo Rust): **3,72 MB** (0% CPU)
-  * Subprocessos do WebView2 (`renderer` + `gpu-process` + `browser` + utilitários): **~104,4 MB** (~0% CPU ocioso)
-  * **Total atual na bandeja:** **~108 MB de RAM** e **~0% de CPU**.
+  * `anote-e-note.exe` (núcleo Rust): **3,67–3,72 MB** (0% CPU)
+  * Com `--disable-gpu` ativo: **~73,6 MB** no total na bandeja (antes: **~108 MB**).
 
 **Ideia proposta:**
 Quando o usuário fechar/minimizar o mural para a bandeja **e não houver nenhum Post-it flutuante aberto**, destruir a janela WebView2 principal (usando `RunEvent::ExitRequested` com `api.prevent_exit()` no Tauri para manter o processo vivo), deixando apenas o núcleo Rust + ícone da bandeja + atalhos globais + *watchers* ativos — e recriar a janela sob demanda ao clicar na bandeja ou acionar o atalho global.
 
 **Benefícios:**
-* **Redução drástica de RAM em segundo plano:** de **~108 MB** para **~4–10 MB** (economia de ~90% de memória ociosa), liberando inclusive o `gpu-process` (~45 MB).
+* **Redução drástica de RAM em segundo plano:** de **~73 MB** (com `--disable-gpu`) / **~108 MB** (com GPU) para **~4–10 MB** (economia de ~85–90% de memória ociosa).
 * **Segurança adicional:** enquanto minimizado sem Post-its flutuantes, nenhum DOM com texto decifrado ou cache de imagens em memória do frontend permanece ativo.
 * **Ideal para máquinas com pouca RAM** ou quando o app fica o dia inteiro aberto com *autostart*.
 
