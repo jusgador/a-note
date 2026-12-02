@@ -331,14 +331,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     },
   ];
 
-  const tabs: { id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] =
-    [
-      { id: "appearance", label: t("Aparência & Idioma", "Appearance & Language"), icon: Palette },
-      { id: "dock", label: t("Post-its & Borda", "Stickies & Edge Dock"), icon: PanelRight },
-      { id: "shortcuts", label: t("Atalhos Globais", "Global Shortcuts"), icon: Keyboard },
-      { id: "cloud", label: t("Nuvem & Backup", "Cloud & Backup"), icon: Cloud },
-      { id: "security", label: t("Segurança & Chaves", "Security & Keys"), icon: ShieldCheck },
-    ];
+  const tabs: {
+    id: SettingsTab;
+    label: string;
+    desc: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    {
+      id: "appearance",
+      label: t("Aparência & Idioma", "Appearance & Language"),
+      desc: t("Idioma, tema e cores", "Language, theme & colors"),
+      icon: Palette,
+    },
+    {
+      id: "dock",
+      label: t("Post-its & Borda", "Stickies & Edge Dock"),
+      desc: t("Ancoragem e Windows", "Docking & startup"),
+      icon: PanelRight,
+    },
+    {
+      id: "shortcuts",
+      label: t("Atalhos Globais", "Global Shortcuts"),
+      desc: t("Teclas de acesso rápido", "System hotkeys"),
+      icon: Keyboard,
+    },
+    {
+      id: "cloud",
+      label: t("Nuvem & Backup", "Cloud & Backup"),
+      desc: t("Drive, OneDrive e .sbackup", "Drive, OneDrive & backup"),
+      icon: Cloud,
+    },
+    {
+      id: "security",
+      label: t("Segurança & Chaves", "Security & Keys"),
+      desc: t("Criptografia e chaves", "Encryption & keys"),
+      icon: ShieldCheck,
+    },
+  ];
 
   return (
     <div
@@ -347,50 +376,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden"
+        className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50 text-[#422006]">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50 text-[#422006] shrink-0">
           <div className="flex items-center gap-2 font-bold">
             <Settings className="w-5 h-5" />
-            <span>{t("Configurações, Atalhos & Segurança", "Settings, Shortcuts & Security")}</span>
+            <span>{t("Configurações", "Settings")}</span>
           </div>
           <button onClick={handleClose} className="p-1 rounded-md hover:bg-black/10">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="px-4 pt-2.5 bg-[#f5f0e6] border-b border-[#e5dfd3] flex items-center gap-1 overflow-x-auto">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            const hasConflictBadge =
-              t.id === "shortcuts" &&
-              Object.values(shortcutStatuses).some((s) => s.enabled && Boolean(s.conflict));
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`px-3 py-2 rounded-t-lg text-xs font-semibold flex items-center gap-1.5 border-b-2 transition whitespace-nowrap ${
-                  active
-                    ? "bg-[#faf7f2] border-amber-500 text-[#422006]"
-                    : "border-transparent text-[#57534e] hover:bg-black/5"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
-                {hasConflictBadge && (
-                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {/* Main Split Area: Left Sidebar + Tab Body */}
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {/* Navigation Sidebar */}
+          <aside
+            aria-label={t("Seções de configuração", "Settings sections")}
+            className="w-48 sm:w-52 md:w-56 shrink-0 bg-[#f5f0e6] border-r border-[#e5dfd3] p-2.5 flex flex-col gap-1 overflow-y-auto"
+          >
+            {tabs.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              const hasConflictBadge =
+                item.id === "shortcuts" &&
+                Object.values(shortcutStatuses).some((s) => s.enabled && Boolean(s.conflict));
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`w-full text-left px-2.5 py-2 rounded-lg transition flex items-start gap-2.5 ${
+                    active
+                      ? "bg-[#faf7f2] text-[#422006] shadow-sm ring-1 ring-amber-400/70"
+                      : "text-[#57534e] hover:bg-black/5"
+                  }`}
+                >
+                  <Icon
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      active ? "text-amber-700" : "text-[#78716c]"
+                    }`}
+                  />
+                  <span className="flex-1 min-w-0">
+                    <span className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-bold truncate">{item.label}</span>
+                      {hasConflictBadge && (
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                      )}
+                    </span>
+                    <span className="block text-[10px] text-[#78716c] truncate mt-0.5">
+                      {item.desc}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </aside>
 
-        {/* Tab Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          {/* Tab Body */}
+          <div className="flex-1 min-w-0 overflow-y-auto p-5 space-y-6">
           {saveFeedback && (
             <div className="p-3 rounded-lg bg-amber-100 border border-amber-400 text-[#422006] text-xs flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
@@ -972,10 +1017,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onVaultsChanged={() => onVaultsChanged(activeVault?.id)}
             />
           )}
+          </div>
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-[#e5dfd3] bg-[#f5f0e6] flex justify-end gap-2">
+        <div className="px-5 py-3 border-t border-[#e5dfd3] bg-[#f5f0e6] flex justify-end gap-2 shrink-0">
           <button
             onClick={handleClose}
             className="px-4 py-1.5 rounded-lg text-xs font-medium text-[#57534e] hover:bg-stone-200"
