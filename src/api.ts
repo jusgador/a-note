@@ -149,10 +149,12 @@ export const api = {
   getStickyState: (noteId: string) =>
     invoke<StickyWindowState | null>("get_sticky_state", { noteId }),
   listOpenStickyIds: () => invoke<string[]>("list_open_sticky_ids"),
-  updateStickyState: (stickyState: StickyWindowState) =>
-    invoke<StickyWindowState>("update_sticky_state", { stickyState }),
+  updateStickyState: (stickyState: StickyWindowState, expanded?: boolean) =>
+    invoke<StickyWindowState>("update_sticky_state", { stickyState, expanded }),
   setStickyDockExpanded: (noteId: string, expanded: boolean) =>
     invoke<void>("set_sticky_dock_expanded", { noteId, expanded }),
+  isCursorInsideSticky: (noteId: string) =>
+    invoke<boolean>("is_cursor_inside_sticky", { noteId }),
   saveStickyGeometry: (noteId: string, isCollapsed: boolean) =>
     invoke<StickyWindowState | null>("save_sticky_geometry", { noteId, isCollapsed }),
   focusMainNote: (vaultId: string, noteId: string) =>

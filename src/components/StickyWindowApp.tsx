@@ -95,12 +95,29 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   const hoverExpandTimerRef = useRef<number | null>(null);
   const leaveCollapseTimerRef = useRef<number | null>(null);
   const justExpandedUntilRef = useRef<number>(0);
+  const justCollapsedUntilRef = useRef<number>(0);
   const isCollapsedRef = useRef<boolean>(initialCollapsed);
+  const stickyStateRef = useRef<StickyWindowState>(stickyState);
+  const showColorMenuRef = useRef<boolean>(false);
+  const showOpacityMenuRef = useRef<boolean>(false);
+  const isFileDialogOpenRef = useRef<boolean>(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     isCollapsedRef.current = isCollapsed;
   }, [isCollapsed]);
+
+  useEffect(() => {
+    stickyStateRef.current = stickyState;
+  }, [stickyState]);
+
+  useEffect(() => {
+    showColorMenuRef.current = showColorMenu;
+  }, [showColorMenu]);
+
+  useEffect(() => {
+    showOpacityMenuRef.current = showOpacityMenu;
+  }, [showOpacityMenu]);
 
   // Transparent background for frameless sticky window
   useEffect(() => {
@@ -313,7 +330,21 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     const scheduleGeoSave = () => {
       if (geoTimer) window.clearTimeout(geoTimer);
       geoTimer = window.setTimeout(() => {
-        void api.saveStickyGeometry(noteId, isCollapsedRef.current);
+        void api.saveStickyGeometry(noteId, isCollapsedRef.current).then((saved) => {
+          if (saved) {
+            setStickyState((prev) => {
+              const merged = {
+                ...prev,
+                x: saved.x,
+                y: saved.y,
+                width: saved.width,
+                height: saved.height,
+              };
+              stickyStateRef.current = merged;
+              return merged;
+            });
+          }
+        });
       }, 420);
     };
 
@@ -339,7 +370,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     };
   }, []);
 
-  const expandDocked = useCallback(() => {
+  const clearDockTimers = useCallback(() => {
     if (hoverExpandTimerRef.current) {
       window.clearTimeout(hoverExpandTimerRef.current);
       hoverExpandTimerRef.current = null;
@@ -348,26 +379,93 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       window.clearTimeout(leaveCollapseTimerRef.current);
       leaveCollapseTimerRef.current = null;
     }
+  }, []);
+
+  const expandDocked = useCallback(() => {
+    clearDockTimers();
     justExpandedUntilRef.current = Date.now() + 380;
+    isCollapsedRef.current = false;
     setIsCollapsed(false);
     void api.setStickyDockExpanded(noteId, true);
-  }, [noteId]);
+  }, [clearDockTimers, noteId]);
 
   const collapseDocked = useCallback(() => {
-    if (!stickyState.dockedEdge || stickyState.dockLockedOpen) return;
+    const current = stickyStateRef.current;
+    if (!current.dockedEdge || current.dockLockedOpen) return;
+    clearDockTimers();
+    justCollapsedUntilRef.current = Date.now() + 280;
     setShowColorMenu(false);
     setShowOpacityMenu(false);
+    isCollapsedRef.current = true;
     setIsCollapsed(true);
     void api.setStickyDockExpanded(noteId, false);
-  }, [noteId, stickyState.dockedEdge, stickyState.dockLockedOpen]);
+  }, [clearDockTimers, noteId]);
+
+  const collapseIfCursorOutside = useCallback(async () => {
+    const current = stickyStateRef.current;
+    if (!current.dockedEdge || current.dockLockedOpen || isCollapsedRef.current) return;
+    if (showColorMenuRef.current || showOpacityMenuRef.current || isFileDialogOpenRef.current) {
+      return;
+    }
+    if (isTauriRuntime()) {
+      try {
+        const inside = await api.isCursorInsideSticky(noteId);
+        if (inside) return;
+      } catch {
+        // Fall through and collapse if cursor check fails
+      }
+    }
+    const latest = stickyStateRef.current;
+    if (!latest.dockedEdge || latest.dockLockedOpen || isCollapsedRef.current) return;
+    if (showColorMenuRef.current || showOpacityMenuRef.current || isFileDialogOpenRef.current) {
+      return;
+    }
+    collapseDocked();
+  }, [collapseDocked, noteId]);
+
+  const scheduleCollapseCheck = useCallback(
+    (baseDelayMs: number) => {
+      const current = stickyStateRef.current;
+      if (!current.dockedEdge || current.dockLockedOpen || isCollapsedRef.current) return;
+      if (showColorMenuRef.current || showOpacityMenuRef.current || isFileDialogOpenRef.current) {
+        return;
+      }
+      const remainingGuard = Math.max(0, justExpandedUntilRef.current - Date.now());
+      const delay = Math.max(baseDelayMs, remainingGuard + 120);
+      if (leaveCollapseTimerRef.current) window.clearTimeout(leaveCollapseTimerRef.current);
+      leaveCollapseTimerRef.current = window.setTimeout(() => {
+        leaveCollapseTimerRef.current = null;
+        void collapseIfCursorOutside();
+      }, delay);
+    },
+    [collapseIfCursorOutside]
+  );
+
+  useEffect(() => {
+    const handleWindowBlur = () => {
+      scheduleCollapseCheck(180);
+    };
+    const handleWindowFocus = () => {
+      isFileDialogOpenRef.current = false;
+    };
+    window.addEventListener("blur", handleWindowBlur);
+    window.addEventListener("focus", handleWindowFocus);
+    return () => {
+      window.removeEventListener("blur", handleWindowBlur);
+      window.removeEventListener("focus", handleWindowFocus);
+    };
+  }, [scheduleCollapseCheck]);
 
   const handleCollapsedMouseEnter = () => {
     if (hoverExpandTimerRef.current) window.clearTimeout(hoverExpandTimerRef.current);
-    const delay = Math.max(0, settings.dock.hoverDelayMs ?? 180);
+    const baseDelay = Math.max(0, settings.dock.hoverDelayMs ?? 180);
+    const remainingCollapseGuard = Math.max(0, justCollapsedUntilRef.current - Date.now());
+    const delay = Math.max(baseDelay, remainingCollapseGuard);
     if (delay === 0) {
       expandDocked();
     } else {
       hoverExpandTimerRef.current = window.setTimeout(() => {
+        hoverExpandTimerRef.current = null;
         expandDocked();
       }, delay);
     }
@@ -387,21 +485,28 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     }
   };
 
-  const handleExpandedMouseLeave = () => {
-    if (!stickyState.dockedEdge || stickyState.dockLockedOpen) return;
-    if (showColorMenu || showOpacityMenu) return;
-    if (Date.now() < justExpandedUntilRef.current) return;
-    if (leaveCollapseTimerRef.current) window.clearTimeout(leaveCollapseTimerRef.current);
-    leaveCollapseTimerRef.current = window.setTimeout(() => {
-      collapseDocked();
-    }, 320);
+  const handleExpandedMouseMove = () => {
+    if (leaveCollapseTimerRef.current) {
+      window.clearTimeout(leaveCollapseTimerRef.current);
+      leaveCollapseTimerRef.current = null;
+    }
   };
 
-  const patchStickyState = async (patch: Partial<StickyWindowState>) => {
-    const next: StickyWindowState = { ...stickyState, ...patch };
+  const handleExpandedMouseLeave = () => {
+    scheduleCollapseCheck(320);
+  };
+
+  const patchStickyState = async (
+    patch: Partial<StickyWindowState>,
+    expandedOverride?: boolean
+  ) => {
+    const next: StickyWindowState = { ...stickyStateRef.current, ...patch };
+    stickyStateRef.current = next;
     setStickyState(next);
     try {
-      const saved = await api.updateStickyState(next);
+      const expanded = expandedOverride ?? !isCollapsedRef.current;
+      const saved = await api.updateStickyState(next, expanded);
+      stickyStateRef.current = saved;
       setStickyState(saved);
     } catch (err) {
       console.error("Erro ao atualizar estado da janela Post-it:", err);
@@ -409,33 +514,51 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   };
 
   const handleToggleAlwaysOnTop = () => {
-    void patchStickyState({ alwaysOnTop: !stickyState.alwaysOnTop });
+    void patchStickyState({ alwaysOnTop: !stickyStateRef.current.alwaysOnTop });
   };
 
   const handleToggleDock = () => {
-    if (stickyState.dockedEdge) {
+    if (stickyStateRef.current.dockedEdge) {
+      clearDockTimers();
+      isCollapsedRef.current = false;
       setIsCollapsed(false);
-      void patchStickyState({ dockedEdge: null, dockLockedOpen: false });
+      void patchStickyState({ dockedEdge: null, dockLockedOpen: false }, true);
     } else {
-      setIsCollapsed(false);
-      justExpandedUntilRef.current = Date.now() + 600;
-      void patchStickyState({
-        dockedEdge: settings.dock.defaultSide || "right",
-        alwaysOnTop: true,
-        dockLockedOpen: false,
-      });
+      clearDockTimers();
+      justCollapsedUntilRef.current = Date.now() + 280;
+      setShowColorMenu(false);
+      setShowOpacityMenu(false);
+      isCollapsedRef.current = true;
+      setIsCollapsed(true);
+      void patchStickyState(
+        {
+          dockedEdge: settings.dock.defaultSide || "right",
+          alwaysOnTop: true,
+          dockLockedOpen: false,
+        },
+        false
+      );
     }
   };
 
   const handleFlipDockSide = () => {
-    if (!stickyState.dockedEdge) return;
-    const nextSide = stickyState.dockedEdge === "right" ? "left" : "right";
-    justExpandedUntilRef.current = Date.now() + 600;
-    void patchStickyState({ dockedEdge: nextSide });
+    const current = stickyStateRef.current;
+    if (!current.dockedEdge) return;
+    const nextSide = current.dockedEdge === "right" ? "left" : "right";
+    const shouldCollapse = !current.dockLockedOpen;
+    if (shouldCollapse) {
+      clearDockTimers();
+      justCollapsedUntilRef.current = Date.now() + 280;
+      setShowColorMenu(false);
+      setShowOpacityMenu(false);
+      isCollapsedRef.current = true;
+      setIsCollapsed(true);
+    }
+    void patchStickyState({ dockedEdge: nextSide }, !shouldCollapse);
   };
 
   const handleToggleDockLockOpen = () => {
-    void patchStickyState({ dockLockedOpen: !stickyState.dockLockedOpen });
+    void patchStickyState({ dockLockedOpen: !stickyStateRef.current.dockLockedOpen }, true);
   };
 
   const handleCloseSticky = async () => {
@@ -577,6 +700,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   return (
     <div
       onMouseEnter={handleExpandedMouseEnter}
+      onMouseMove={handleExpandedMouseMove}
       onMouseLeave={handleExpandedMouseLeave}
       onPaste={handlePaste}
       onDragOver={(e) => e.preventDefault()}
@@ -917,7 +1041,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => imageInputRef.current?.click()}
+            onClick={() => {
+              isFileDialogOpenRef.current = true;
+              imageInputRef.current?.click();
+            }}
             className="p-1 rounded hover:bg-black/10"
             title="Anexar imagem"
           >
@@ -929,7 +1056,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
             accept="image/*"
             multiple
             className="hidden"
-            onChange={(e) => e.target.files && void handleFilesAdded(e.target.files)}
+            onChange={(e) => {
+              isFileDialogOpenRef.current = false;
+              if (e.target.files) void handleFilesAdded(e.target.files);
+            }}
           />
         </div>
       )}

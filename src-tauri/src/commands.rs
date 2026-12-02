@@ -553,24 +553,55 @@ pub async fn update_sticky_state(
     app: AppHandle,
     state: State<'_, AppState>,
     mut sticky_state: StickyWindowState,
+    expanded: Option<bool>,
 ) -> Result<StickyWindowState, String> {
     sticky_state.opacity = sticky_state.opacity.clamp(0.35, 1.0);
     sticky_state.width = sticky_state.width.clamp(220, 1200);
     sticky_state.height = sticky_state.height.clamp(180, 1000);
 
+    let label = sticky::sticky_label(&sticky_state.note_id);
+    let live_window = app.get_webview_window(&label);
+
     let (saved, dock) = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
+        let prev_docked = mgr
+            .get_sticky_state(&sticky_state.note_id)
+            .and_then(|s| s.docked_edge);
+
+        // When transitioning from free-floating to docked, snapshot live window Y and size
+        // so the collapsed tab anchors at the note's current vertical position and preserves its size.
+        if prev_docked.is_none() && sticky_state.docked_edge.is_some() {
+            if let Some(ref window) = live_window {
+                let scale = window.scale_factor().unwrap_or(1.0);
+                if let Ok(pos) = window.outer_position() {
+                    sticky_state.y = Some((pos.y as f64 / scale).round() as i32);
+                }
+                if let Ok(sz) = window.inner_size() {
+                    let lw = (sz.width as f64 / scale).round() as u32;
+                    let lh = (sz.height as f64 / scale).round() as u32;
+                    if lw >= 200 && lh >= 160 {
+                        sticky_state.width = lw.clamp(220, 1200);
+                        sticky_state.height = lh.clamp(180, 1000);
+                    }
+                }
+            }
+        }
+
         let dock = mgr.registry.settings.dock.clone();
         let saved = mgr.upsert_sticky_state(sticky_state).map_err(err_str)?;
         (saved, dock)
     };
 
-    let label = sticky::sticky_label(&saved.note_id);
-    if let Some(window) = app.get_webview_window(&label) {
+    if let Some(window) = live_window {
         let effective_top = saved.always_on_top || saved.docked_edge.is_some();
         let _ = window.set_always_on_top(effective_top);
         if saved.docked_edge.is_some() {
-            let _ = sticky::position_docked_window(&window, &saved, &dock, true);
+            let is_expanded = if saved.dock_locked_open {
+                true
+            } else {
+                expanded.unwrap_or(true)
+            };
+            let _ = sticky::position_docked_window(&window, &saved, &dock, is_expanded);
         } else {
             // Undocked: restore normal expanded size if it was previously collapsed
             let _ = window.set_size(tauri::LogicalSize::new(
@@ -582,6 +613,26 @@ pub async fn update_sticky_state(
 
     let _ = app.emit("sticky:state-updated", &saved);
     Ok(saved)
+}
+
+#[tauri::command]
+pub fn is_cursor_inside_sticky(app: AppHandle, note_id: String) -> Result<bool, String> {
+    let label = sticky::sticky_label(&note_id);
+    let Some(window) = app.get_webview_window(&label) else {
+        return Ok(false);
+    };
+    let (Ok(cursor), Ok(pos), Ok(size)) = (
+        window.cursor_position(),
+        window.outer_position(),
+        window.outer_size(),
+    ) else {
+        return Ok(false);
+    };
+    let inside = cursor.x >= pos.x as f64
+        && cursor.x <= (pos.x as f64 + size.width as f64)
+        && cursor.y >= pos.y as f64
+        && cursor.y <= (pos.y as f64 + size.height as f64);
+    Ok(inside)
 }
 
 #[tauri::command]

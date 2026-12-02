@@ -198,6 +198,7 @@ pub fn run() {
             commands::list_open_sticky_ids,
             commands::update_sticky_state,
             commands::set_sticky_dock_expanded,
+            commands::is_cursor_inside_sticky,
             commands::save_sticky_geometry,
             commands::focus_main_note,
             // Phase 3: Backup, Auto-Merge, Key Slots & Cloud OAuth Sync
