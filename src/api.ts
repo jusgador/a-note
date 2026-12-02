@@ -69,6 +69,7 @@ export async function pickSaveFileDialog(
 }
 
 export const api = {
+  isMobilePlatform: () => invoke<boolean>("is_mobile_platform").catch(() => false),
   getDefaultVaultsDir: () => invoke<string>("get_default_vaults_dir"),
   listVaults: () => invoke<VaultSummary[]>("list_vaults"),
   getActiveVaultId: () => invoke<string | null>("get_active_vault_id"),

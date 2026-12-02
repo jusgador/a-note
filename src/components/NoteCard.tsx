@@ -24,6 +24,7 @@ interface NoteCardProps {
   index: number;
   inTrash: boolean;
   isFloatingOpen: boolean;
+  isMobile?: boolean;
   isDragSource?: boolean;
   isOverlay?: boolean;
   overlayActionBadge?: {
@@ -49,6 +50,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   index,
   inTrash,
   isFloatingOpen,
+  isMobile = false,
   isDragSource = false,
   isOverlay = false,
   overlayActionBadge = null,
@@ -290,10 +292,12 @@ export const NoteCard: React.FC<NoteCardProps> = ({
         )}
       </div>
 
-      {/* Hover quick action bar */}
+      {/* Hover quick action bar (always visible on touch/mobile) */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`px-2.5 py-1.5 flex items-center justify-between border-t opacity-0 group-hover:opacity-100 transition-opacity ${
+        className={`px-2.5 py-1.5 flex items-center justify-between border-t transition-opacity ${
+          isMobile ? "opacity-100" : "opacity-100 md:opacity-0 md:group-hover:opacity-100"
+        } ${
           theme === "modern" ? "border-white/10 bg-black/20" : "border-black/10 bg-black/[0.03]"
         }`}
       >
@@ -323,17 +327,19 @@ export const NoteCard: React.FC<NoteCardProps> = ({
             </>
           ) : (
             <>
-              <button
-                onClick={() => onDetachSticky(note)}
-                title={
-                  isFloatingOpen
-                    ? t("Focar janela Post-it flutuante", "Focus floating sticky note")
-                    : t("Destacar em janela Post-it flutuante", "Pop out as floating sticky note")
-                }
-                className={`p-1 rounded hover:bg-black/10 ${isFloatingOpen ? "bg-black/15" : ""}`}
-              >
-                <PictureInPicture2 className="w-3.5 h-3.5" />
-              </button>
+              {!isMobile && (
+                <button
+                  onClick={() => onDetachSticky(note)}
+                  title={
+                    isFloatingOpen
+                      ? t("Focar janela Post-it flutuante", "Focus floating sticky note")
+                      : t("Destacar em janela Post-it flutuante", "Pop out as floating sticky note")
+                  }
+                  className={`p-1 rounded hover:bg-black/10 ${isFloatingOpen ? "bg-black/15" : ""}`}
+                >
+                  <PictureInPicture2 className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 onClick={() => onTogglePin(note)}
                 title={note.pinned ? t("Desafixar", "Unpin") : t("Fixar no topo", "Pin to top")}

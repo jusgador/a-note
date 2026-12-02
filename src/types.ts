@@ -168,6 +168,7 @@ export interface VaultSummary {
   noteCount: number | null;
   keySlotKinds: KeySlotKind[];
   keySlots?: KeySlotInfo[];
+  hasLocalBiometricSlot?: boolean;
   cloudSync?: CloudSyncConfig | null;
 }
 

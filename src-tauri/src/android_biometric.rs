@@ -1,0 +1,186 @@
+#[cfg(target_os = "android")]
+mod imp {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use jni::objects::{JClass, JObject, JString, JValue};
+    use jni::{JNIEnv, JavaVM};
+
+    fn with_helper_class<F, R>(f: F) -> Result<R, String>
+    where
+        F: FnOnce(&mut JNIEnv<'_>, &JClass<'_>) -> Result<R, String>,
+    {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
+            .map_err(|e| format!("Falha ao acessar JavaVM Android: {}", e))?;
+        let mut env = vm
+            .attach_current_thread()
+            .map_err(|e| format!("Falha ao anexar thread JNI: {}", e))?;
+
+        let context_obj = unsafe { JObject::from_raw(ctx.context().cast()) };
+        // IMPORTANT: Call `Context.getClassLoader()` on the Context INSTANCE (not on its Class,
+        // because `android.app.Application.class.getClassLoader()` is the system BootClassLoader
+        // and cannot see app classes like `com.ricardo.anote.BiometricHelper`).
+        let loader = env
+            .call_method(
+                &context_obj,
+                "getClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                &[],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                format!("JNI Context.getClassLoader falhou: {}", e)
+            })?;
+        let cls_name = env
+            .new_string("com.ricardo.anote.BiometricHelper")
+            .map_err(|e| format!("JNI new_string falhou: {}", e))?;
+        let helper_obj = env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&cls_name)],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                format!("JNI loadClass(BiometricHelper) falhou: {}", e)
+            })?;
+        let helper_cls = JClass::from(helper_obj);
+
+        let res = f(&mut env, &helper_cls);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        res
+    }
+
+    pub fn is_available() -> bool {
+        with_helper_class(|env, cls| {
+            env.call_static_method(cls, "isAvailable", "()Z", &[])
+                .and_then(|v| v.z())
+                .map_err(|e| e.to_string())
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn get_device_model() -> String {
+        with_helper_class(|env, cls| {
+            let obj = env
+                .call_static_method(cls, "getDeviceModel", "()Ljava/lang/String;", &[])
+                .and_then(|v| v.l())
+                .map_err(|e| e.to_string())?;
+            let jstr = JString::from(obj);
+            let s: String = env
+                .get_string(&jstr)
+                .map_err(|e| e.to_string())?
+                .into();
+            Ok(s)
+        })
+        .unwrap_or_else(|_| "Android".to_string())
+    }
+
+    pub fn delete_key(slot_id: &str) {
+        let _ = with_helper_class(|env, cls| {
+            let j_slot = env.new_string(slot_id).map_err(|e| e.to_string())?;
+            env.call_static_method(
+                cls,
+                "deleteKey",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&j_slot)],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        });
+    }
+
+    fn call_bio_crypto(
+        method: &str,
+        slot_id: &str,
+        payload_b64: &str,
+        title: &str,
+        subtitle: &str,
+        cancel_label: &str,
+    ) -> Result<String, String> {
+        let raw_reply = with_helper_class(|env, cls| {
+            let j_slot = env.new_string(slot_id).map_err(|e| e.to_string())?;
+            let j_payload = env.new_string(payload_b64).map_err(|e| e.to_string())?;
+            let j_title = env.new_string(title).map_err(|e| e.to_string())?;
+            let j_subtitle = env.new_string(subtitle).map_err(|e| e.to_string())?;
+            let j_cancel = env.new_string(cancel_label).map_err(|e| e.to_string())?;
+
+            let obj = env
+                .call_static_method(
+                    cls,
+                    method,
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                    &[
+                        JValue::Object(&j_slot),
+                        JValue::Object(&j_payload),
+                        JValue::Object(&j_title),
+                        JValue::Object(&j_subtitle),
+                        JValue::Object(&j_cancel),
+                    ],
+                )
+                .and_then(|v| v.l())
+                .map_err(|e| format!("Falha JNI ao chamar {}: {}", method, e))?;
+
+            let jstr = JString::from(obj);
+            let reply: String = env
+                .get_string(&jstr)
+                .map_err(|e| format!("Falha JNI ao ler resposta: {}", e))?
+                .into();
+            Ok(reply)
+        })?;
+
+        if let Some(ok_val) = raw_reply.strip_prefix("OK:") {
+            Ok(ok_val.to_string())
+        } else if let Some(err_val) = raw_reply.strip_prefix("ERR:") {
+            Err(err_val.to_string())
+        } else {
+            Err(format!("Resposta biométrica inesperada: {}", raw_reply))
+        }
+    }
+
+    pub fn encrypt_with_biometric(
+        slot_id: &str,
+        plaintext: &[u8],
+        title: &str,
+        subtitle: &str,
+        cancel_label: &str,
+    ) -> Result<String, String> {
+        let b64 = B64.encode(plaintext);
+        call_bio_crypto(
+            "encryptWithBiometric",
+            slot_id,
+            &b64,
+            title,
+            subtitle,
+            cancel_label,
+        )
+    }
+
+    pub fn decrypt_with_biometric(
+        slot_id: &str,
+        sealed_b64: &str,
+        title: &str,
+        subtitle: &str,
+        cancel_label: &str,
+    ) -> Result<Vec<u8>, String> {
+        let b64 = call_bio_crypto(
+            "decryptWithBiometric",
+            slot_id,
+            sealed_b64,
+            title,
+            subtitle,
+            cancel_label,
+        )?;
+        B64.decode(b64.trim())
+            .map_err(|e| format!("Segredo biométrico decifrado inválido: {}", e))
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use imp::{
+    decrypt_with_biometric, delete_key, encrypt_with_biometric, get_device_model, is_available,
+};

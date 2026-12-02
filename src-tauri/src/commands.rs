@@ -61,6 +61,11 @@ fn start_watching_vault(app: &AppHandle, state: &AppState, vault_id: &str) {
 }
 
 #[tauri::command]
+pub fn is_mobile_platform() -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
+}
+
+#[tauri::command]
 pub fn get_default_vaults_dir() -> String {
     VaultManager::default_vaults_root()
         .to_string_lossy()
@@ -442,7 +447,10 @@ pub fn change_vault_password(
 }
 
 #[tauri::command]
-pub fn get_settings(app: AppHandle, state: State<AppState>) -> Result<AppSettings, String> {
+pub fn get_settings(
+    #[allow(unused_variables)] app: AppHandle,
+    state: State<AppState>,
+) -> Result<AppSettings, String> {
     let mut settings = {
         let mgr = state.manager.lock().map_err(err_str)?;
         mgr.registry.settings.clone()
@@ -560,35 +568,38 @@ pub async fn update_sticky_state(
     app: AppHandle,
     state: State<'_, AppState>,
     mut sticky_state: StickyWindowState,
-    expanded: Option<bool>,
+    #[allow(unused_variables)] expanded: Option<bool>,
 ) -> Result<StickyWindowState, String> {
     sticky_state.opacity = sticky_state.opacity.clamp(0.35, 1.0);
     sticky_state.width = sticky_state.width.clamp(220, 1200);
     sticky_state.height = sticky_state.height.clamp(180, 1000);
 
-    let label = sticky::sticky_label(&sticky_state.note_id);
-    let live_window = app.get_webview_window(&label);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let live_window = app.get_webview_window(&sticky::sticky_label(&sticky_state.note_id));
 
-    let (saved, dock) = {
+    let (saved, _dock) = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
-        let prev_docked = mgr
-            .get_sticky_state(&sticky_state.note_id)
-            .and_then(|s| s.docked_edge);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let prev_docked = mgr
+                .get_sticky_state(&sticky_state.note_id)
+                .and_then(|s| s.docked_edge);
 
-        // When transitioning from free-floating to docked, snapshot live window Y and size
-        // so the collapsed tab anchors at the note's current vertical position and preserves its size.
-        if prev_docked.is_none() && sticky_state.docked_edge.is_some() {
-            if let Some(ref window) = live_window {
-                let scale = window.scale_factor().unwrap_or(1.0);
-                if let Ok(pos) = window.outer_position() {
-                    sticky_state.y = Some((pos.y as f64 / scale).round() as i32);
-                }
-                if let Ok(sz) = window.inner_size() {
-                    let lw = (sz.width as f64 / scale).round() as u32;
-                    let lh = (sz.height as f64 / scale).round() as u32;
-                    if lw >= 200 && lh >= 160 {
-                        sticky_state.width = lw.clamp(220, 1200);
-                        sticky_state.height = lh.clamp(180, 1000);
+            // When transitioning from free-floating to docked, snapshot live window Y and size
+            // so the collapsed tab anchors at the note's current vertical position and preserves its size.
+            if prev_docked.is_none() && sticky_state.docked_edge.is_some() {
+                if let Some(ref window) = live_window {
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    if let Ok(pos) = window.outer_position() {
+                        sticky_state.y = Some((pos.y as f64 / scale).round() as i32);
+                    }
+                    if let Ok(sz) = window.inner_size() {
+                        let lw = (sz.width as f64 / scale).round() as u32;
+                        let lh = (sz.height as f64 / scale).round() as u32;
+                        if lw >= 200 && lh >= 160 {
+                            sticky_state.width = lw.clamp(220, 1200);
+                            sticky_state.height = lh.clamp(180, 1000);
+                        }
                     }
                 }
             }
@@ -599,6 +610,7 @@ pub async fn update_sticky_state(
         (saved, dock)
     };
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(window) = live_window {
         let effective_top = saved.always_on_top || saved.docked_edge.is_some();
         let _ = window.set_always_on_top(effective_top);
@@ -608,7 +620,7 @@ pub async fn update_sticky_state(
             } else {
                 expanded.unwrap_or(true)
             };
-            let _ = sticky::position_docked_window(&window, &saved, &dock, is_expanded);
+            let _ = sticky::position_docked_window(&window, &saved, &_dock, is_expanded);
         } else {
             // Undocked: restore normal expanded size if it was previously collapsed
             let _ = window.set_size(tauri::LogicalSize::new(
@@ -623,89 +635,105 @@ pub async fn update_sticky_state(
 }
 
 #[tauri::command]
-pub fn is_cursor_inside_sticky(app: AppHandle, note_id: String) -> Result<bool, String> {
-    let label = sticky::sticky_label(&note_id);
-    let Some(window) = app.get_webview_window(&label) else {
-        return Ok(false);
-    };
-    let (Ok(cursor), Ok(pos), Ok(size)) = (
-        window.cursor_position(),
-        window.outer_position(),
-        window.outer_size(),
-    ) else {
-        return Ok(false);
-    };
-    let inside = cursor.x >= pos.x as f64
-        && cursor.x <= (pos.x as f64 + size.width as f64)
-        && cursor.y >= pos.y as f64
-        && cursor.y <= (pos.y as f64 + size.height as f64);
-    Ok(inside)
+pub fn is_cursor_inside_sticky(
+    #[allow(unused_variables)] app: AppHandle,
+    #[allow(unused_variables)] note_id: String,
+) -> Result<bool, String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let label = sticky::sticky_label(&note_id);
+        let Some(window) = app.get_webview_window(&label) else {
+            return Ok(false);
+        };
+        let (Ok(cursor), Ok(pos), Ok(size)) = (
+            window.cursor_position(),
+            window.outer_position(),
+            window.outer_size(),
+        ) else {
+            return Ok(false);
+        };
+        let inside = cursor.x >= pos.x as f64
+            && cursor.x <= (pos.x as f64 + size.width as f64)
+            && cursor.y >= pos.y as f64
+            && cursor.y <= (pos.y as f64 + size.height as f64);
+        Ok(inside)
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    Ok(false)
 }
 
 #[tauri::command]
 pub async fn set_sticky_dock_expanded(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    note_id: String,
-    expanded: bool,
+    #[allow(unused_variables)] app: AppHandle,
+    #[allow(unused_variables)] state: State<'_, AppState>,
+    #[allow(unused_variables)] note_id: String,
+    #[allow(unused_variables)] expanded: bool,
 ) -> Result<(), String> {
-    let (st, dock) = {
-        let mgr = state.manager.lock().map_err(err_str)?;
-        let st = mgr
-            .get_sticky_state(&note_id)
-            .ok_or_else(|| "Estado da janela Post-it não encontrado.".to_string())?;
-        (st, mgr.registry.settings.dock.clone())
-    };
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let (st, dock) = {
+            let mgr = state.manager.lock().map_err(err_str)?;
+            let st = mgr
+                .get_sticky_state(&note_id)
+                .ok_or_else(|| "Estado da janela Post-it não encontrado.".to_string())?;
+            (st, mgr.registry.settings.dock.clone())
+        };
 
-    let label = sticky::sticky_label(&note_id);
-    if let Some(window) = app.get_webview_window(&label) {
-        sticky::position_docked_window(&window, &st, &dock, expanded)?;
+        let label = sticky::sticky_label(&note_id);
+        if let Some(window) = app.get_webview_window(&label) {
+            sticky::position_docked_window(&window, &st, &dock, expanded)?;
+        }
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn save_sticky_geometry(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    note_id: String,
-    is_collapsed: bool,
+    #[allow(unused_variables)] app: AppHandle,
+    #[allow(unused_variables)] state: State<'_, AppState>,
+    #[allow(unused_variables)] note_id: String,
+    #[allow(unused_variables)] is_collapsed: bool,
 ) -> Result<Option<StickyWindowState>, String> {
-    let label = sticky::sticky_label(&note_id);
-    let Some(window) = app.get_webview_window(&label) else {
-        return Ok(None);
-    };
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let label = sticky::sticky_label(&note_id);
+        let Some(window) = app.get_webview_window(&label) else {
+            return Ok(None);
+        };
 
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let pos = window.outer_position().ok();
-    let size = window.inner_size().ok();
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let pos = window.outer_position().ok();
+        let size = window.inner_size().ok();
 
-    let mut mgr = state.manager.lock().map_err(err_str)?;
-    let Some(mut st) = mgr.get_sticky_state(&note_id) else {
-        return Ok(None);
-    };
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        let Some(mut st) = mgr.get_sticky_state(&note_id) else {
+            return Ok(None);
+        };
 
-    if let Some(p) = pos {
-        let lx = (p.x as f64 / scale).round() as i32;
-        let ly = (p.y as f64 / scale).round() as i32;
-        if st.docked_edge.is_none() {
-            st.x = Some(lx);
+        if let Some(p) = pos {
+            let lx = (p.x as f64 / scale).round() as i32;
+            let ly = (p.y as f64 / scale).round() as i32;
+            if st.docked_edge.is_none() {
+                st.x = Some(lx);
+            }
+            st.y = Some(ly);
         }
-        st.y = Some(ly);
-    }
-    if !is_collapsed {
-        if let Some(sz) = size {
-            let lw = (sz.width as f64 / scale).round() as u32;
-            let lh = (sz.height as f64 / scale).round() as u32;
-            if lw >= 200 && lh >= 160 {
-                st.width = lw;
-                st.height = lh;
+        if !is_collapsed {
+            if let Some(sz) = size {
+                let lw = (sz.width as f64 / scale).round() as u32;
+                let lh = (sz.height as f64 / scale).round() as u32;
+                if lw >= 200 && lh >= 160 {
+                    st.width = lw;
+                    st.height = lh;
+                }
             }
         }
-    }
 
-    let saved = mgr.upsert_sticky_state(st).map_err(err_str)?;
-    Ok(Some(saved))
+        let saved = mgr.upsert_sticky_state(st).map_err(err_str)?;
+        Ok(Some(saved))
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    Ok(None)
 }
 
 #[tauri::command]
@@ -1065,6 +1093,7 @@ pub fn cloud_get_account_statuses(
 
 #[tauri::command]
 pub async fn cloud_connect_account(
+    app: AppHandle,
     state: State<'_, AppState>,
     provider: CloudProvider,
 ) -> Result<CloudAccountStatus, String> {
@@ -1072,7 +1101,7 @@ pub async fn cloud_connect_account(
         let mgr = state.manager.lock().map_err(err_str)?;
         mgr.registry.settings.oauth.clone()
     };
-    cloud::connect_cloud_account(provider, &oauth).await
+    cloud::connect_cloud_account(&app, provider, &oauth).await
 }
 
 #[tauri::command]

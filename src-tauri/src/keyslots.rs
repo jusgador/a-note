@@ -15,9 +15,16 @@ use crate::models::{AuthCapabilities, KeySlot, KeySlotKind, VaultFileEnvelope};
 const HELLO_STORE_FILENAME: &str = "hello_slots.json";
 
 pub fn device_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "Este PC".to_string())
+    #[cfg(target_os = "android")]
+    {
+        return crate::android_biometric::get_device_model();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_else(|_| "Este PC".to_string())
+    }
 }
 
 pub fn get_auth_capabilities() -> AuthCapabilities {
@@ -165,11 +172,7 @@ pub fn try_unwrap_with_keyfile(
 // ============================================================================
 
 fn hello_store_path() -> PathBuf {
-    dirs::config_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("ANote")
-        .join(HELLO_STORE_FILENAME)
+    crate::paths::app_config_dir().join(HELLO_STORE_FILENAME)
 }
 
 fn load_hello_store() -> HashMap<String, String> {
@@ -189,7 +192,20 @@ fn save_hello_store(store: &HashMap<String, String>) -> Result<(), String> {
     fs::write(path, json).map_err(|e| e.to_string())
 }
 
+pub fn has_local_biometric_slot_for(slots: &[crate::models::KeySlotInfo]) -> bool {
+    let store = load_hello_store();
+    if store.is_empty() {
+        return false;
+    }
+    slots
+        .iter()
+        .any(|s| s.kind == KeySlotKind::WindowsHello && store.contains_key(&s.id))
+}
+
 pub fn cleanup_windows_hello_local_secret(slot_id: &str) {
+    #[cfg(target_os = "android")]
+    crate::android_biometric::delete_key(slot_id);
+
     let mut store = load_hello_store();
     if store.remove(slot_id).is_some() {
         let _ = save_hello_store(&store);
@@ -214,7 +230,12 @@ pub fn is_windows_hello_available() -> bool {
     res.unwrap_or(false)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "android")]
+pub fn is_windows_hello_available() -> bool {
+    crate::android_biometric::is_available()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 pub fn is_windows_hello_available() -> bool {
     false
 }
@@ -289,40 +310,97 @@ pub fn enroll_windows_hello_slot(
     vault_name: &str,
     label: Option<String>,
 ) -> Result<KeySlot, String> {
-    if !is_windows_hello_available() {
-        return Err(
-            "Windows Hello não está disponível ou configurado neste PC. Configure PIN ou biometria nas Configurações do Windows."
-                .into(),
+    #[cfg(target_os = "android")]
+    {
+        let _ = hwnd_raw;
+        if !crate::android_biometric::is_available() {
+            return Err(
+                "Biometria forte (impressão digital) não está configurada neste aparelho Android."
+                    .into(),
+            );
+        }
+
+        let dev = device_name();
+        let final_label = label
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| {
+                if crate::i18n::is_pt() {
+                    format!("Biometria ({})", dev)
+                } else {
+                    format!("Biometrics ({})", dev)
+                }
+            });
+
+        let mut raw_secret = generate_random_32();
+        let mut slot =
+            create_key_slot_bytes(dek, &raw_secret, KeySlotKind::WindowsHello, final_label)
+                .map_err(|e| e.to_string())?;
+        slot.device_name = Some(dev);
+
+        let title = crate::i18n::tr("Ativar Biometria", "Enable Biometrics");
+        let subtitle = if crate::i18n::is_pt() {
+            format!("Cofre \"{}\"", vault_name)
+        } else {
+            format!("Vault \"{}\"", vault_name)
+        };
+        let cancel = crate::i18n::tr("Cancelar", "Cancel");
+
+        let sealed_res = crate::android_biometric::encrypt_with_biometric(
+            &slot.id,
+            &raw_secret,
+            title,
+            &subtitle,
+            cancel,
         );
+        raw_secret.zeroize();
+        let sealed_b64 = sealed_res?;
+
+        let mut store = load_hello_store();
+        store.insert(slot.id.clone(), sealed_b64);
+        save_hello_store(&store)?;
+
+        return Ok(slot);
     }
 
-    request_windows_hello_verification(
-        hwnd_raw,
-        &format!(
-            "Confirme sua identidade para ativar o Windows Hello no cofre \"{}\"",
-            vault_name
-        ),
-    )?;
+    #[cfg(not(target_os = "android"))]
+    {
+        if !is_windows_hello_available() {
+            return Err(
+                "Windows Hello não está disponível ou configurado neste PC. Configure PIN ou biometria nas Configurações do Windows."
+                    .into(),
+            );
+        }
 
-    let mut raw_secret = generate_random_32();
-    let sealed_b64 = dpapi::protect_bytes_b64(&raw_secret)?;
+        request_windows_hello_verification(
+            hwnd_raw,
+            &format!(
+                "Confirme sua identidade para ativar o Windows Hello no cofre \"{}\"",
+                vault_name
+            ),
+        )?;
 
-    let dev = device_name();
-    let final_label = label
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .unwrap_or_else(|| format!("Windows Hello ({})", dev));
+        let mut raw_secret = generate_random_32();
+        let sealed_b64 = dpapi::protect_bytes_b64(&raw_secret)?;
 
-    let mut slot = create_key_slot_bytes(dek, &raw_secret, KeySlotKind::WindowsHello, final_label)
-        .map_err(|e| e.to_string())?;
-    raw_secret.zeroize();
-    slot.device_name = Some(dev);
+        let dev = device_name();
+        let final_label = label
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| format!("Windows Hello ({})", dev));
 
-    let mut store = load_hello_store();
-    store.insert(slot.id.clone(), sealed_b64);
-    save_hello_store(&store)?;
+        let mut slot =
+            create_key_slot_bytes(dek, &raw_secret, KeySlotKind::WindowsHello, final_label)
+                .map_err(|e| e.to_string())?;
+        raw_secret.zeroize();
+        slot.device_name = Some(dev);
 
-    Ok(slot)
+        let mut store = load_hello_store();
+        store.insert(slot.id.clone(), sealed_b64);
+        save_hello_store(&store)?;
+
+        Ok(slot)
+    }
 }
 
 pub fn try_unwrap_with_windows_hello(
@@ -338,33 +416,83 @@ pub fn try_unwrap_with_windows_hello(
         .filter_map(|s| store.get(&s.id).map(|sealed| (s, sealed)))
         .collect();
 
-    if matching_slots.is_empty() {
-        return Err(
-            "Nenhum vínculo do Windows Hello encontrado neste computador para este cofre. Destrave com sua senha-mestra e ative o Windows Hello nas Configurações."
-                .into(),
-        );
-    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = hwnd_raw;
+        if matching_slots.is_empty() {
+            return Err(
+                "Nenhuma biometria vinculada neste aparelho para este cofre. Destrave com sua senha-mestra e ative a biometria em Configurações > Segurança."
+                    .into(),
+            );
+        }
 
-    request_windows_hello_verification(
-        hwnd_raw,
-        &if crate::i18n::is_pt() {
-            format!("Desbloquear cofre \"{}\" no A Note", vault_name)
+        let title = crate::i18n::tr("Desbloquear A Note", "Unlock A Note");
+        let subtitle = if crate::i18n::is_pt() {
+            format!("Cofre \"{}\"", vault_name)
         } else {
-            format!("Unlock vault \"{}\" in A Note", vault_name)
-        },
-    )?;
+            format!("Vault \"{}\"", vault_name)
+        };
+        let cancel = crate::i18n::tr("Usar senha", "Use password");
 
-    for (slot, sealed_b64) in matching_slots {
-        if let Ok(mut secret) = dpapi::unprotect_bytes_b64(sealed_b64) {
-            let res = try_unwrap_key_slot_bytes(slot, &secret);
-            secret.zeroize();
-            if let Ok(dek) = res {
-                return Ok(dek);
+        let mut last_err =
+            "Não foi possível destravar o cofre com a biometria deste aparelho.".to_string();
+        for (slot, sealed_b64) in matching_slots {
+            match crate::android_biometric::decrypt_with_biometric(
+                &slot.id,
+                sealed_b64,
+                title,
+                &subtitle,
+                cancel,
+            ) {
+                Ok(mut secret) => {
+                    let res = try_unwrap_key_slot_bytes(slot, &secret);
+                    secret.zeroize();
+                    if let Ok(dek) = res {
+                        return Ok(dek);
+                    }
+                }
+                Err(e) => {
+                    last_err = e;
+                    // If user explicitly canceled, stop immediately without prompting again
+                    if last_err.contains("cancelada") || last_err.contains("canceled") {
+                        break;
+                    }
+                }
             }
         }
+        return Err(last_err);
     }
 
-    Err("Não foi possível destravar o cofre com o Windows Hello deste dispositivo.".into())
+    #[cfg(not(target_os = "android"))]
+    {
+        if matching_slots.is_empty() {
+            return Err(
+                "Nenhum vínculo do Windows Hello encontrado neste computador para este cofre. Destrave com sua senha-mestra e ative o Windows Hello nas Configurações."
+                    .into(),
+            );
+        }
+
+        request_windows_hello_verification(
+            hwnd_raw,
+            &if crate::i18n::is_pt() {
+                format!("Desbloquear cofre \"{}\" no A Note", vault_name)
+            } else {
+                format!("Unlock vault \"{}\" in A Note", vault_name)
+            },
+        )?;
+
+        for (slot, sealed_b64) in matching_slots {
+            if let Ok(mut secret) = dpapi::unprotect_bytes_b64(sealed_b64) {
+                let res = try_unwrap_key_slot_bytes(slot, &secret);
+                secret.zeroize();
+                if let Ok(dek) = res {
+                    return Ok(dek);
+                }
+            }
+        }
+
+        Err("Não foi possível destravar o cofre com o Windows Hello deste dispositivo.".into())
+    }
 }
 
 // ============================================================================

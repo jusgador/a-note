@@ -38,6 +38,7 @@ interface SettingsModalProps {
   settings: AppSettings;
   activeVault: VaultSummary | null;
   initialTab?: SettingsTab;
+  isMobile?: boolean;
   onSaveSettings: (next: AppSettings) => Promise<SaveSettingsResponse>;
   onEncryptionEnabled: (vaultName: string, recoveryKey: string) => void;
   onVaultsChanged: (preferredVaultId?: string) => void;
@@ -102,6 +103,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   activeVault,
   initialTab = "appearance",
+  isMobile = false,
   onSaveSettings,
   onEncryptionEnabled,
   onVaultsChanged,
@@ -109,7 +111,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
 }) => {
   const { t, colorLabel, setPreviewLanguage } = useI18n();
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const safeInitialTab: SettingsTab =
+    isMobile && (initialTab === "dock" || initialTab === "shortcuts") ? "appearance" : initialTab;
+  const [tab, setTab] = useState<SettingsTab>(safeInitialTab);
   const [draft, setDraft] = useState<AppSettings>({
     ...DEFAULT_SETTINGS,
     ...settings,
@@ -369,34 +373,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     },
   ];
 
+  const visibleTabs = isMobile
+    ? tabs.filter((item) => item.id !== "dock" && item.id !== "shortcuts")
+    : tabs;
+
   return (
     <div
       onClick={handleClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 md:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden"
+        className="w-full h-full md:h-auto md:max-w-4xl md:max-h-[88vh] flex flex-col rounded-none md:rounded-xl bg-[#faf7f2] text-[#292524] border-0 md:border border-[#d6cfc2] shadow-2xl overflow-hidden safe-pb"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50 text-[#422006] shrink-0">
-          <div className="flex items-center gap-2 font-bold">
-            <Settings className="w-5 h-5" />
-            <span>{t("Configurações", "Settings")}</span>
+        <div className="bg-[#fef08a] border-b border-[#eab308]/50 text-[#422006] shrink-0 safe-pt">
+          <div className="flex items-center justify-between px-4 md:px-5 py-3.5">
+            <div className="flex items-center gap-2 font-bold">
+              <Settings className="w-5 h-5" />
+              <span>{t("Configurações", "Settings")}</span>
+            </div>
+            <button onClick={handleClose} className="p-1.5 rounded-md hover:bg-black/10">
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button onClick={handleClose} className="p-1 rounded-md hover:bg-black/10">
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
-        {/* Main Split Area: Left Sidebar + Tab Body */}
-        <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* Navigation Sidebar */}
+        {/* Main Split Area: Top Tabs on Mobile / Left Sidebar on Desktop + Tab Body */}
+        <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+          {/* Navigation Sidebar / Mobile Tab Bar */}
           <aside
             aria-label={t("Seções de configuração", "Settings sections")}
-            className="w-48 sm:w-52 md:w-56 shrink-0 bg-[#f5f0e6] border-r border-[#e5dfd3] p-2.5 flex flex-col gap-1 overflow-y-auto"
+            className="w-full md:w-56 shrink-0 bg-[#f5f0e6] border-b md:border-b-0 md:border-r border-[#e5dfd3] p-2 md:p-2.5 flex flex-row md:flex-col gap-1 overflow-x-auto md:overflow-y-auto"
           >
-            {tabs.map((item) => {
+            {visibleTabs.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
               const hasConflictBadge =
@@ -407,25 +417,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`w-full text-left px-2.5 py-2 rounded-lg transition flex items-start gap-2.5 ${
+                  className={`shrink-0 md:shrink md:w-full text-left px-3 md:px-2.5 py-2 rounded-lg transition flex items-center md:items-start gap-2 md:gap-2.5 ${
                     active
                       ? "bg-[#faf7f2] text-[#422006] shadow-sm ring-1 ring-amber-400/70"
                       : "text-[#57534e] hover:bg-black/5"
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    className={`w-4 h-4 shrink-0 md:mt-0.5 ${
                       active ? "text-amber-700" : "text-[#78716c]"
                     }`}
                   />
-                  <span className="flex-1 min-w-0">
+                  <span className="md:flex-1 min-w-0">
                     <span className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-bold truncate">{item.label}</span>
+                      <span className="text-xs font-bold whitespace-nowrap md:truncate">
+                        {item.label}
+                      </span>
                       {hasConflictBadge && (
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
                       )}
                     </span>
-                    <span className="block text-[10px] text-[#78716c] truncate mt-0.5">
+                    <span className="hidden md:block text-[10px] text-[#78716c] truncate mt-0.5">
                       {item.desc}
                     </span>
                   </span>
@@ -435,7 +447,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </aside>
 
           {/* Tab Body */}
-          <div className="flex-1 min-w-0 overflow-y-auto p-5 space-y-6">
+          <div className="flex-1 min-w-0 overflow-y-auto p-4 md:p-5 space-y-6">
           {saveFeedback && (
             <div className="p-3 rounded-lg bg-amber-100 border border-amber-400 text-[#422006] text-xs flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
@@ -1001,6 +1013,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               draft={draft}
               setDraft={setDraft}
               activeVault={activeVault}
+              isMobile={isMobile}
               onSaveSettings={onSaveSettings}
               onVaultsChanged={onVaultsChanged}
               onOpenImportBackupModal={onOpenImportBackupModal}
@@ -1013,6 +1026,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               draft={draft}
               setDraft={setDraft}
               activeVault={activeVault}
+              isMobile={isMobile}
               onEncryptionEnabled={onEncryptionEnabled}
               onVaultsChanged={() => onVaultsChanged(activeVault?.id)}
             />

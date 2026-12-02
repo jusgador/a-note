@@ -272,6 +272,8 @@ pub struct VaultSummary {
     pub key_slot_kinds: Vec<KeySlotKind>,
     #[serde(default)]
     pub key_slots: Vec<KeySlotInfo>,
+    #[serde(default)]
+    pub has_local_biometric_slot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_sync: Option<CloudSyncConfig>,
 }

@@ -23,6 +23,7 @@ interface SecurityKeysTabProps {
   draft: AppSettings;
   setDraft: React.Dispatch<React.SetStateAction<AppSettings>>;
   activeVault: VaultSummary | null;
+  isMobile?: boolean;
   onEncryptionEnabled: (vaultName: string, recoveryKey: string) => void;
   onVaultsChanged: () => void;
 }
@@ -44,8 +45,8 @@ const SLOT_BADGE: Record<KeySlotKind, { pt: string; en: string; color: string }>
     color: "bg-sky-100 text-sky-900 border-sky-300",
   },
   windowsHello: {
-    pt: "Windows Hello",
-    en: "Windows Hello",
+    pt: "Biometria / Hello",
+    en: "Biometrics / Hello",
     color: "bg-emerald-100 text-emerald-900 border-emerald-300",
   },
   fido2Hmac: {
@@ -59,6 +60,7 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
   draft,
   setDraft,
   activeVault,
+  isMobile = false,
   onEncryptionEnabled,
   onVaultsChanged,
 }) => {
@@ -250,10 +252,15 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     try {
       const info = await api.enrollWindowsHelloSlot(activeVault.id, null);
       setSlotMsg(
-        t(
-          `Windows Hello ativado ("${info.label}")! Da próxima vez você poderá destravar com PIN ou biometria.`,
-          `Windows Hello enabled ("${info.label}")! Next time you can unlock with PIN or biometrics.`
-        )
+        isMobile
+          ? t(
+              `Biometria ativada ("${info.label}")! Da próxima vez você poderá destravar com sua impressão digital.`,
+              `Biometrics enabled ("${info.label}")! Next time you can unlock with your fingerprint.`
+            )
+          : t(
+              `Windows Hello ativado ("${info.label}")! Da próxima vez você poderá destravar com PIN ou biometria.`,
+              `Windows Hello enabled ("${info.label}")! Next time you can unlock with PIN or biometrics.`
+            )
       );
       await reloadSlots();
       onVaultsChanged();
@@ -571,27 +578,39 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
             </button>
           </form>
 
-          {/* 2. Windows Hello + 3. FIDO2 / YubiKey */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* Windows Hello */}
+          {/* 2. Platform Biometrics (Windows Hello / Android Keystore) + 3. FIDO2 / YubiKey */}
+          <div className={`grid grid-cols-1 ${isMobile ? "" : "sm:grid-cols-2"} gap-3`}>
+            {/* Windows Hello / Android Biometrics */}
             <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] flex flex-col justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                   <Fingerprint className="w-4 h-4 text-emerald-600" />
-                  {t("Windows Hello (PIN / Biometria)", "Windows Hello (PIN / Biometrics)")}
+                  {isMobile
+                    ? t("Biometria (Android Keystore)", "Biometrics (Android Keystore)")
+                    : t("Windows Hello (PIN / Biometria)", "Windows Hello (PIN / Biometrics)")}
                 </div>
                 <p className="text-[11px] text-[#57534e]">
-                  {t(
-                    `Desbloqueio rápido neste computador (${caps?.deviceName ?? "Windows"}) com proteção nativa DPAPI + verificação do Windows Hello.`,
-                    `Quick unlock on this computer (${caps?.deviceName ?? "Windows"}) with native DPAPI protection + Windows Hello verification.`
-                  )}
+                  {isMobile
+                    ? t(
+                        `Desbloqueio rápido neste aparelho (${caps?.deviceName ?? "Android"}) com chave AES-256-GCM protegida por hardware no Android Keystore.`,
+                        `Quick unlock on this device (${caps?.deviceName ?? "Android"}) with hardware-backed AES-256-GCM key in Android Keystore.`
+                      )
+                    : t(
+                        `Desbloqueio rápido neste computador (${caps?.deviceName ?? "Windows"}) com proteção nativa DPAPI + verificação do Windows Hello.`,
+                        `Quick unlock on this computer (${caps?.deviceName ?? "Windows"}) with native DPAPI protection + Windows Hello verification.`
+                      )}
                 </p>
                 {caps && !caps.windowsHelloAvailable && (
                   <p className="text-[11px] text-amber-700 font-medium">
-                    {t(
-                      "Windows Hello não detectado. Ative PIN ou biometria nas Configurações do Windows.",
-                      "Windows Hello not detected. Enable PIN or biometrics in Windows Settings."
-                    )}
+                    {isMobile
+                      ? t(
+                          "Biometria forte (impressão digital) não detectada. Configure nas Configurações do Android.",
+                          "Strong biometrics (fingerprint) not detected. Enable it in Android Settings."
+                        )
+                      : t(
+                          "Windows Hello não detectado. Ative PIN ou biometria nas Configurações do Windows.",
+                          "Windows Hello not detected. Enable PIN or biometrics in Windows Settings."
+                        )}
                   </p>
                 )}
               </div>
@@ -599,56 +618,62 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                 type="button"
                 disabled={slotBusy !== null || (caps !== null && !caps.windowsHelloAvailable)}
                 onClick={() => void handleEnrollWindowsHello()}
-                className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-45"
+                className="w-full py-2 sm:py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-45"
               >
                 {slotBusy === "hello"
-                  ? t("Aguardando Windows Hello...", "Waiting for Windows Hello...")
+                  ? isMobile
+                    ? t("Aguardando Biometria...", "Waiting for Biometrics...")
+                    : t("Aguardando Windows Hello...", "Waiting for Windows Hello...")
+                  : isMobile
+                  ? t("Ativar Biometria neste aparelho", "Enable Biometrics on this device")
                   : t("Ativar Windows Hello neste PC", "Enable Windows Hello on this PC")}
               </button>
             </div>
 
-            {/* FIDO2 / YubiKey */}
-            <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] flex flex-col justify-between gap-2.5">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-violet-900">
-                  <Usb className="w-4 h-4 text-violet-600" />
-                  {t("Chave Física FIDO2 / YubiKey", "FIDO2 / YubiKey Hardware Key")}
-                </div>
-                <p className="text-[11px] text-[#57534e]">
-                  {t("Usa extensão ", "Uses native Windows ")}
-                  <code>hmac-secret</code>
-                  {t(
-                    " nativa do Windows (100% offline, sem precisar de administrador).",
-                    " extension (100% offline, no administrator privileges required)."
-                  )}
-                </p>
-                <input
-                  type="text"
-                  value={fidoLabel}
-                  onChange={(e) => setFidoLabel(e.target.value)}
-                  placeholder={t("Nome da chave (ex: YubiKey 5C)", "Key name (e.g. YubiKey 5C)")}
-                  className="w-full px-2.5 py-1 rounded-md border border-[#d6cfc2] text-xs"
-                />
-                {caps && !caps.fido2Available && (
-                  <p className="text-[11px] text-amber-700 font-medium">
+            {/* FIDO2 / YubiKey (Desktop Windows WebAuthn) */}
+            {!isMobile && (
+              <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] flex flex-col justify-between gap-2.5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-violet-900">
+                    <Usb className="w-4 h-4 text-violet-600" />
+                    {t("Chave Física FIDO2 / YubiKey", "FIDO2 / YubiKey Hardware Key")}
+                  </div>
+                  <p className="text-[11px] text-[#57534e]">
+                    {t("Usa extensão ", "Uses native Windows ")}
+                    <code>hmac-secret</code>
                     {t(
-                      "API WebAuthn hmac-secret não detectada nesta versão do Windows.",
-                      "WebAuthn hmac-secret API not detected on this version of Windows."
+                      " nativa do Windows (100% offline, sem precisar de administrador).",
+                      " extension (100% offline, no administrator privileges required)."
                     )}
                   </p>
-                )}
+                  <input
+                    type="text"
+                    value={fidoLabel}
+                    onChange={(e) => setFidoLabel(e.target.value)}
+                    placeholder={t("Nome da chave (ex: YubiKey 5C)", "Key name (e.g. YubiKey 5C)")}
+                    className="w-full px-2.5 py-1 rounded-md border border-[#d6cfc2] text-xs"
+                  />
+                  {caps && !caps.fido2Available && (
+                    <p className="text-[11px] text-amber-700 font-medium">
+                      {t(
+                        "API WebAuthn hmac-secret não detectada nesta versão do Windows.",
+                        "WebAuthn hmac-secret API not detected on this version of Windows."
+                      )}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={slotBusy !== null || (caps !== null && !caps.fido2Available)}
+                  onClick={() => void handleEnrollFido2()}
+                  className="w-full py-1.5 px-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold disabled:opacity-45"
+                >
+                  {slotBusy === "fido2"
+                    ? t("Toque sua chave FIDO2...", "Touch your FIDO2 key...")
+                    : t("Cadastrar YubiKey / FIDO2", "Register YubiKey / FIDO2")}
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={slotBusy !== null || (caps !== null && !caps.fido2Available)}
-                onClick={() => void handleEnrollFido2()}
-                className="w-full py-1.5 px-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold disabled:opacity-45"
-              >
-                {slotBusy === "fido2"
-                  ? t("Toque sua chave FIDO2...", "Touch your FIDO2 key...")
-                  : t("Cadastrar YubiKey / FIDO2", "Register YubiKey / FIDO2")}
-              </button>
-            </div>
+            )}
           </div>
         </section>
       )}

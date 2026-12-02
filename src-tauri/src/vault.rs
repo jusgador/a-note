@@ -73,18 +73,11 @@ impl VaultManager {
     }
 
     pub fn default_vaults_root() -> PathBuf {
-        dirs::document_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("A Note")
+        crate::paths::default_vaults_dir()
     }
 
     fn registry_path() -> PathBuf {
-        dirs::config_dir()
-            .or_else(dirs::data_local_dir)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("ANote")
-            .join("registry.json")
+        crate::paths::app_config_dir().join("registry.json")
     }
 
     pub fn save_registry(&self) -> Result<(), VaultError> {
@@ -123,6 +116,8 @@ impl VaultManager {
                 };
                 let key_slot_kinds: Vec<KeySlotKind> =
                     key_slots.iter().map(|s| s.kind.clone()).collect();
+                let has_local_biometric_slot =
+                    crate::keyslots::has_local_biometric_slot_for(&key_slots);
 
                 VaultSummary {
                     id: entry.id.clone(),
@@ -134,6 +129,7 @@ impl VaultManager {
                     note_count,
                     key_slot_kinds,
                     key_slots,
+                    has_local_biometric_slot,
                     cloud_sync: entry.cloud_sync.clone(),
                 }
             })

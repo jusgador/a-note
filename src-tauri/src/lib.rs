@@ -1,3 +1,4 @@
+mod android_biometric;
 mod backup;
 mod cloud;
 mod commands;
@@ -6,24 +7,30 @@ mod dpapi;
 mod i18n;
 mod keyslots;
 mod models;
+mod paths;
 mod shortcuts;
 mod sticky;
 mod vault;
 mod watcher;
 
 use std::sync::Mutex;
+use tauri::{AppHandle, Manager};
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, WindowEvent,
+    WindowEvent,
 };
 
 use commands::AppState;
 use vault::VaultManager;
 use watcher::VaultWatcherManager;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub const MAIN_TRAY_ID: &str = "main-tray";
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let open_item = MenuItem::with_id(
         app,
@@ -57,7 +64,8 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[&open_item, &new_note_item, &lock_all_item, &quit_item])
 }
 
-pub fn refresh_tray_menu(app: &AppHandle) {
+pub fn refresh_tray_menu(#[allow(unused_variables)] app: &AppHandle) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) {
         if let Ok(menu) = build_tray_menu(app) {
             let _ = tray.set_menu(Some(menu));
@@ -76,24 +84,9 @@ pub fn run() {
         std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-gpu");
     }
 
-    let manager = VaultManager::load();
-    i18n::set_current_lang(&manager.registry.settings.language);
-    let initial_shortcuts = manager.registry.settings.shortcuts.clone();
-    let initial_minimize_to_tray = manager.registry.settings.minimize_to_tray;
-    let initial_unlocked_dirs: Vec<(String, std::path::PathBuf)> = manager
-        .unlocked
-        .keys()
-        .filter_map(|id| manager.get_vault_dir(id).ok().map(|p| (id.clone(), p)))
-        .collect();
-
-    let state = AppState {
-        manager: Mutex::new(manager),
-        shortcut_statuses: Mutex::new(vec![]),
-        watcher: VaultWatcherManager::default(),
-    };
-
     let mut builder = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init());
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
@@ -105,9 +98,34 @@ pub fn run() {
             ));
     }
 
-    builder
-        .manage(state)
-        .setup(move |app| {
+    builder = builder.setup(move |app| {
+        if let Ok(data_dir) = app.path().app_data_dir() {
+            let _ = std::fs::create_dir_all(&data_dir);
+            paths::init_app_data_dir(data_dir);
+        }
+
+        let manager = VaultManager::load();
+        i18n::set_current_lang(&manager.registry.settings.language);
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let initial_shortcuts = manager.registry.settings.shortcuts.clone();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let initial_minimize_to_tray = manager.registry.settings.minimize_to_tray;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let initial_unlocked_dirs: Vec<(String, std::path::PathBuf)> = manager
+            .unlocked
+            .keys()
+            .filter_map(|id| manager.get_vault_dir(id).ok().map(|p| (id.clone(), p)))
+            .collect();
+
+        app.manage(AppState {
+            manager: Mutex::new(manager),
+            shortcut_statuses: Mutex::new(vec![]),
+            watcher: VaultWatcherManager::default(),
+        });
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
             let menu = build_tray_menu(app.handle())?;
 
             let mut tray_builder = TrayIconBuilder::with_id(MAIN_TRAY_ID)
@@ -169,10 +187,14 @@ pub fn run() {
 
             // Restore any open floating Post-its from currently unlocked vaults off the main thread
             sticky::restore_all_unlocked_stickies_async(app.handle().clone());
+        }
 
-            Ok(())
-        })
-        .on_window_event(|window, event| {
+        Ok(())
+    });
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder.on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label().to_string();
                 if label == "main" {
@@ -200,8 +222,12 @@ pub fn run() {
                     }
                 }
             }
-        })
+        });
+    }
+
+    builder
         .invoke_handler(tauri::generate_handler![
+            commands::is_mobile_platform,
             commands::get_default_vaults_dir,
             commands::list_vaults,
             commands::get_active_vault_id,

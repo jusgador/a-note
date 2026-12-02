@@ -44,6 +44,7 @@ interface NoteEditorModalProps {
   note: Note;
   theme: ThemePreset;
   customColors: CustomColor[];
+  isMobile?: boolean;
   onSave: (note: Note) => Promise<Note>;
   onDetachSticky: (note: Note) => Promise<void>;
   onClose: () => void;
@@ -56,6 +57,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   note: initialNote,
   theme,
   customColors,
+  isMobile = false,
   onSave,
   onDetachSticky,
   onClose,
@@ -318,7 +320,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   return (
     <div
       onClick={() => void handleClose()}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -326,7 +328,13 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
         style={appearance.cardStyle}
-        className={`w-full max-w-2xl max-h-[88vh] flex flex-col border shadow-2xl overflow-hidden ${appearance.cardClass} ${modalShapeClass}`}
+        className={`w-full h-full sm:h-auto sm:max-w-2xl sm:max-h-[88vh] flex flex-col border-0 sm:border shadow-2xl overflow-hidden safe-pt safe-pb ${appearance.cardClass} ${
+          isMobile
+            ? "rounded-none"
+            : theme === "classic"
+            ? "rounded-none sm:rounded-md postit-fold"
+            : "rounded-none sm:rounded-2xl"
+        }`}
       >
         {/* Classic Post-it header band */}
         {theme === "classic" && (
@@ -348,13 +356,15 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             placeholder={t("Título da nota...", "Note title...")}
             className="flex-1 bg-transparent text-lg font-bold focus:outline-none placeholder:opacity-45 select-text"
           />
-          <button
-            onClick={() => void handleDetach()}
-            title={t("Destacar em janela Post-it flutuante", "Pop out as floating sticky note")}
-            className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
-          >
-            <PictureInPicture2 className="w-4 h-4" />
-          </button>
+          {!isMobile && (
+            <button
+              onClick={() => void handleDetach()}
+              title={t("Destacar em janela Post-it flutuante", "Pop out as floating sticky note")}
+              className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+          )}
           <button
             onClick={() => {
               const next = !pinned;
@@ -398,7 +408,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
         {/* Rich Formatting Toolbar */}
         {editor && (
-          <div className="px-4 py-1.5 border-y border-black/10 flex flex-wrap items-center gap-0.5 bg-black/[0.03]">
+          <div className="px-3 sm:px-4 py-1.5 border-y border-black/10 flex flex-nowrap sm:flex-wrap overflow-x-auto items-center gap-0.5 bg-black/[0.03] shrink-0">
             <button
               type="button"
               onClick={() => editor.chain().focus().toggleBold().run()}

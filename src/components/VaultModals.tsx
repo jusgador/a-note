@@ -504,12 +504,14 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
 interface UnlockVaultViewProps {
   vault: VaultSummary;
   isModern: boolean;
+  isMobile?: boolean;
   onUnlocked: (summary: VaultSummary) => void;
 }
 
 export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
   vault,
   isModern,
+  isMobile = false,
   onUnlocked,
 }) => {
   const { t, locale } = useI18n();
@@ -519,7 +521,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const hasKeyfile = vault.keySlotKinds.includes("keyfile");
-  const hasWindowsHello = vault.keySlotKinds.includes("windowsHello");
+  const hasWindowsHello = Boolean(vault.hasLocalBiometricSlot);
   const hasFido2 = vault.keySlotKinds.includes("fido2Hmac");
   const has2faKeyfile = (vault.keySlots ?? []).some(
     (s) => s.kind === "keyfile" && s.requiresPassword
@@ -614,7 +616,11 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
           <div className="min-w-0">
             <h2 className="text-lg font-bold truncate">{vault.name}</h2>
             <p className="text-xs opacity-75 truncate font-mono" title={vault.path}>
-              {vault.path}
+              {isMobile
+                ? vault.cloudSync
+                  ? `${vault.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"} · ${vault.cloudSync.remoteFolderName}`
+                  : t("Armazenamento seguro do aparelho", "Secure device storage")
+                : vault.path}
             </p>
           </div>
         </div>
@@ -728,10 +734,11 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                   )}
                   {hasWindowsHello && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/10">
-                      <Fingerprint className="w-3 h-3" /> Windows Hello
+                      <Fingerprint className="w-3 h-3" />{" "}
+                      {isMobile ? t("Biometria", "Biometrics") : "Windows Hello"}
                     </span>
                   )}
-                  {hasFido2 && (
+                  {!isMobile && hasFido2 && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/10">
                       <Usb className="w-3 h-3" /> FIDO2 / YubiKey
                     </span>
@@ -748,7 +755,13 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
             )}
 
             {error && (
-              <div className="p-2.5 rounded-lg bg-rose-600/15 border border-rose-600/30 text-xs font-medium text-rose-900 dark:text-rose-200">
+              <div
+                className={`p-2.5 rounded-lg border text-xs font-medium ${
+                  isModern
+                    ? "bg-rose-500/20 border-rose-400/40 text-rose-100"
+                    : "bg-rose-50 border-rose-300 text-rose-900"
+                }`}
+              >
                 {error}
               </div>
             )}
@@ -770,14 +783,14 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
             </button>
 
             {/* Quick 1-click hardware / biometric unlock buttons */}
-            {vault.encrypted && (hasWindowsHello || hasFido2) && (
+            {vault.encrypted && (hasWindowsHello || (!isMobile && hasFido2)) && (
               <div className="pt-2 border-t border-current/15 grid grid-cols-1 gap-2">
                 {hasWindowsHello && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleUnlockWindowsHello()}
-                    className={`w-full py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 border transition disabled:opacity-50 ${
+                    className={`w-full py-2.5 sm:py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 border transition disabled:opacity-50 ${
                       isModern
                         ? "bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/40 text-emerald-100"
                         : "bg-emerald-700 hover:bg-emerald-800 border-emerald-900/20 text-white"
@@ -785,12 +798,16 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                   >
                     <Fingerprint className="w-4 h-4" />
                     {busyMode === "hello"
-                      ? t("Aguardando Windows Hello...", "Waiting for Windows Hello...")
+                      ? isMobile
+                        ? t("Aguardando Biometria...", "Waiting for Biometrics...")
+                        : t("Aguardando Windows Hello...", "Waiting for Windows Hello...")
+                      : isMobile
+                      ? t("Desbloquear com Biometria", "Unlock with Biometrics")
                       : t("Desbloquear com Windows Hello", "Unlock with Windows Hello")}
                   </button>
                 )}
 
-                {hasFido2 && (
+                {!isMobile && hasFido2 && (
                   <button
                     type="button"
                     disabled={busy}

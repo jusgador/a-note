@@ -57,11 +57,7 @@ fn now_epoch_secs() -> u64 {
 }
 
 fn token_store_path() -> PathBuf {
-    dirs::config_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("ANote")
-        .join(CLOUD_TOKENS_FILENAME)
+    crate::paths::app_config_dir().join(CLOUD_TOKENS_FILENAME)
 }
 
 fn load_token_store() -> CloudTokenStore {
@@ -167,9 +163,10 @@ pub fn generate_pkce_pair() -> (String, String) {
     (verifier, challenge)
 }
 
-fn open_system_browser(url: &str) -> Result<(), String> {
+fn open_system_browser(app: &tauri::AppHandle, url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
+        let _ = app;
         use windows::core::{w, PCWSTR};
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::Shell::ShellExecuteW;
@@ -196,8 +193,10 @@ fn open_system_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = url;
-        Err("Abertura de navegador desktop disponível apenas no Windows/Desktop.".into())
+        use tauri_plugin_opener::OpenerExt;
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| format!("Não foi possível abrir o navegador: {}", e))
     }
 }
 
@@ -231,12 +230,76 @@ fn parse_oauth_callback_request(request_line: &str) -> Result<(String, String), 
     }
 }
 
+fn format_reqwest_err(e: &reqwest::Error) -> String {
+    use std::error::Error;
+    let mut parts = vec![e.to_string()];
+    let mut src = e.source();
+    while let Some(cause) = src {
+        parts.push(cause.to_string());
+        src = cause.source();
+    }
+    parts.join(" | ")
+}
+
+async fn post_oauth_token_with_retry<T: Serialize + ?Sized>(
+    http: &Client,
+    url: &str,
+    form: &T,
+    err_prefix: &str,
+) -> Result<reqwest::Response, String> {
+    #[cfg(target_os = "android")]
+    let max_attempts: u32 = 30;
+    #[cfg(not(target_os = "android"))]
+    let max_attempts: u32 = 1;
+
+    let mut last_err = String::new();
+    for attempt in 1..=max_attempts {
+        match http.post(url).form(form).send().await {
+            Ok(resp) => return Ok(resp),
+            Err(e) => {
+                last_err = format_reqwest_err(&e);
+                if attempt < max_attempts {
+                    // Android 15/16 blocks outbound sockets while the browser is still
+                    // in foreground during OAuth loopback; wait briefly for foreground return.
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                }
+            }
+        }
+    }
+    Err(format!("{}: {}", err_prefix, last_err))
+}
+
+fn build_http_client() -> Client {
+    Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap_or_else(|_| Client::new())
+}
+
+fn oauth_success_html() -> &'static str {
+    #[cfg(target_os = "android")]
+    {
+        crate::i18n::tr(
+            "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>A Note</title></head><body style='font-family:sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px'><div style='background:#fef08a;border:1px solid #eab308;border-radius:14px;padding:24px;max-width:380px;width:100%;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Autorizado!</h2><p style='margin:0 0 18px;font-size:14px;color:#44403c'>Voltando para o <strong>A Note</strong> para concluir a conexão...</p><a id='back' href='intent://oauth-done#Intent;scheme=anote;package=com.ricardo.anote;end' style='display:inline-block;background:#422006;color:#fef08a;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;font-size:14px'>Voltar para o A Note</a></div><script>setTimeout(function(){window.location.href='intent://oauth-done#Intent;scheme=anote;package=com.ricardo.anote;end';},150);</script></body></html>",
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>A Note</title></head><body style='font-family:sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px'><div style='background:#fef08a;border:1px solid #eab308;border-radius:14px;padding:24px;max-width:380px;width:100%;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Authorized!</h2><p style='margin:0 0 18px;font-size:14px;color:#44403c'>Returning to <strong>A Note</strong> to finish connecting...</p><a id='back' href='intent://oauth-done#Intent;scheme=anote;package=com.ricardo.anote;end' style='display:inline-block;background:#422006;color:#fef08a;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;font-size:14px'>Return to A Note</a></div><script>setTimeout(function(){window.location.href='intent://oauth-done#Intent;scheme=anote;package=com.ricardo.anote;end';},150);</script></body></html>",
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        crate::i18n::tr(
+            "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>A Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fef08a;border:1px solid #eab308;border-radius:12px;padding:28px 32px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Conta conectada com sucesso!</h2><p style='margin:0;font-size:14px;color:#44403c'>Você já pode fechar esta aba e voltar para o <strong>A Note</strong>.</p></div></body></html>",
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>A Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fef08a;border:1px solid #eab308;border-radius:12px;padding:28px 32px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Account connected successfully!</h2><p style='margin:0;font-size:14px;color:#44403c'>You can close this tab and return to <strong>A Note</strong>.</p></div></body></html>",
+        )
+    }
+}
+
 async fn run_loopback_oauth_flow(
+    app: &tauri::AppHandle,
     auth_url: &str,
     expected_state: &str,
     listener: TcpListener,
 ) -> Result<String, String> {
-    open_system_browser(auth_url)?;
+    open_system_browser(app, auth_url)?;
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
 
@@ -273,13 +336,7 @@ async fn run_loopback_oauth_flow(
         let parsed = parse_oauth_callback_request(first_line);
 
         let (status_line, body_html) = match &parsed {
-            Ok((_, st)) if st == expected_state => (
-                "HTTP/1.1 200 OK",
-                crate::i18n::tr(
-                    "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>A Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fef08a;border:1px solid #eab308;border-radius:12px;padding:28px 32px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Conta conectada com sucesso!</h2><p style='margin:0;font-size:14px;color:#44403c'>Você já pode fechar esta aba e voltar para o <strong>A Note</strong>.</p></div></body></html>",
-                    "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>A Note</title></head><body style='font-family:Segoe UI,sans-serif;background:#faf7f2;color:#292524;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#fef08a;border:1px solid #eab308;border-radius:12px;padding:28px 32px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.1)'><h2 style='margin:0 0 8px;color:#422006'>Account connected successfully!</h2><p style='margin:0;font-size:14px;color:#44403c'>You can close this tab and return to <strong>A Note</strong>.</p></div></body></html>",
-                ),
-            ),
+            Ok((_, st)) if st == expected_state => ("HTTP/1.1 200 OK", oauth_success_html()),
             _ => (
                 "HTTP/1.1 400 Bad Request",
                 crate::i18n::tr(
@@ -314,6 +371,7 @@ struct OAuthTokenResponse {
 }
 
 pub async fn connect_cloud_account(
+    app: &tauri::AppHandle,
     provider: CloudProvider,
     oauth: &OAuthClientSettings,
 ) -> Result<CloudAccountStatus, String> {
@@ -328,7 +386,7 @@ pub async fn connect_cloud_account(
 
     let (verifier, challenge) = generate_pkce_pair();
     let state = B64URL.encode(generate_random_32());
-    let http = Client::new();
+    let http = build_http_client();
 
     match provider {
         CloudProvider::GoogleDrive => {
@@ -356,7 +414,7 @@ pub async fn connect_cloud_account(
                 .append_pair("code_challenge_method", "S256")
                 .append_pair("state", &state);
 
-            let code = run_loopback_oauth_flow(auth_url.as_str(), &state, listener).await?;
+            let code = run_loopback_oauth_flow(app, auth_url.as_str(), &state, listener).await?;
 
             let mut form: Vec<(&str, String)> = vec![
                 ("client_id", client_id.clone()),
@@ -369,12 +427,13 @@ pub async fn connect_cloud_account(
                 form.push(("client_secret", client_secret));
             }
 
-            let resp = http
-                .post(GOOGLE_TOKEN_URL)
-                .form(&form)
-                .send()
-                .await
-                .map_err(|e| format!("Erro ao trocar token do Google: {}", e))?;
+            let resp = post_oauth_token_with_retry(
+                &http,
+                GOOGLE_TOKEN_URL,
+                &form,
+                "Erro ao trocar token do Google",
+            )
+            .await?;
             if !resp.status().is_success() {
                 let txt = resp.text().await.unwrap_or_default();
                 return Err(format!("Google recusou a troca do token: {}", txt));
@@ -425,7 +484,7 @@ pub async fn connect_cloud_account(
                 .append_pair("code_challenge_method", "S256")
                 .append_pair("state", &state);
 
-            let code = run_loopback_oauth_flow(auth_url.as_str(), &state, listener).await?;
+            let code = run_loopback_oauth_flow(app, auth_url.as_str(), &state, listener).await?;
 
             let form = [
                 ("client_id", client_id.as_str()),
@@ -436,12 +495,13 @@ pub async fn connect_cloud_account(
                 ("scope", "Files.ReadWrite User.Read offline_access"),
             ];
 
-            let resp = http
-                .post(MS_TOKEN_URL)
-                .form(&form)
-                .send()
-                .await
-                .map_err(|e| format!("Erro ao trocar token do OneDrive: {}", e))?;
+            let resp = post_oauth_token_with_retry(
+                &http,
+                MS_TOKEN_URL,
+                &form,
+                "Erro ao trocar token do OneDrive",
+            )
+            .await?;
             if !resp.status().is_success() {
                 let txt = resp.text().await.unwrap_or_default();
                 return Err(format!("Microsoft recusou a troca do token: {}", txt));

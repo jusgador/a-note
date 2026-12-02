@@ -1,4 +1,6 @@
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::collections::HashSet;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::str::FromStr;
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -38,14 +40,19 @@ pub fn normalize_accelerator(raw: &str) -> String {
 }
 
 pub fn show_main_window(app: &AppHandle) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = app;
 }
 
+#[allow(dead_code)]
 pub fn toggle_main_window(app: &AppHandle) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(window) = app.get_webview_window("main") {
         let is_visible = window.is_visible().unwrap_or(false);
         let is_minimized = window.is_minimized().unwrap_or(false);
@@ -57,8 +64,11 @@ pub fn toggle_main_window(app: &AppHandle) {
             let _ = window.set_focus();
         }
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = app;
 }
 
+#[allow(dead_code)]
 pub fn trigger_quick_floating_note(app: &AppHandle) {
     let created = {
         let Some(state) = app.try_state::<AppState>() else {
@@ -91,6 +101,7 @@ pub fn trigger_quick_floating_note(app: &AppHandle) {
     }
 }
 
+#[allow(dead_code)]
 pub fn trigger_lock_all_vaults(app: &AppHandle) {
     let locked_ids = {
         let Some(state) = app.try_state::<AppState>() else {
@@ -110,6 +121,7 @@ pub fn trigger_lock_all_vaults(app: &AppHandle) {
     let _ = app.emit("tray:locked-all", ());
 }
 
+#[allow(dead_code)]
 pub fn execute_shortcut_action(app: &AppHandle, action: &str) {
     match action {
         "toggleBoard" => toggle_main_window(app),

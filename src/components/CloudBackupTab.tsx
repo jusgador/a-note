@@ -30,6 +30,7 @@ interface CloudBackupTabProps {
   draft: AppSettings;
   setDraft: React.Dispatch<React.SetStateAction<AppSettings>>;
   activeVault: VaultSummary | null;
+  isMobile?: boolean;
   onSaveSettings: (next: AppSettings) => Promise<SaveSettingsResponse>;
   onVaultsChanged: (preferredVaultId?: string) => void;
   onOpenImportBackupModal: () => void;
@@ -44,6 +45,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
   draft,
   setDraft,
   activeVault,
+  isMobile = false,
   onSaveSettings,
   onVaultsChanged,
   onOpenImportBackupModal,
@@ -490,45 +492,47 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
         </div>
       </section>
 
-      {/* 2. Synced Folders Auto-Merge */}
-      <section className="space-y-2.5 pt-1 border-t border-[#e5dfd3]">
-        <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
-          <RefreshCw className="w-4 h-4 text-amber-700" />
-          {t("Merge Automático em Pastas Sincronizadas", "Auto-Merge in Synced Folders")}
-        </h3>
-        <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5 max-w-md">
-            <div className="text-xs font-semibold flex items-center gap-1.5 text-emerald-800">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {t("Monitoramento ativo em segundo plano", "Active background monitoring")}
+      {/* 2. Synced Folders Auto-Merge (Desktop only) */}
+      {!isMobile && (
+        <section className="space-y-2.5 pt-1 border-t border-[#e5dfd3]">
+          <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]">
+            <RefreshCw className="w-4 h-4 text-amber-700" />
+            {t("Merge Automático em Pastas Sincronizadas", "Auto-Merge in Synced Folders")}
+          </h3>
+          <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5 max-w-md">
+              <div className="text-xs font-semibold flex items-center gap-1.5 text-emerald-800">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {t("Monitoramento ativo em segundo plano", "Active background monitoring")}
+              </div>
+              <p className="text-[11px] text-[#57534e]">
+                {t(
+                  "Se o Google Drive Desktop, OneDrive ou outro PC alterar ",
+                  "If Google Drive Desktop, OneDrive, or another PC modifies "
+                )}
+                <code>vault.snote</code>
+                {t(
+                  " (ou criar cópias de conflito), o app mescla automaticamente nota por nota sem sobrescrever suas edições.",
+                  " (or creates conflict copies), the app automatically merges note by note without overwriting your edits."
+                )}
+              </p>
             </div>
-            <p className="text-[11px] text-[#57534e]">
-              {t(
-                "Se o Google Drive Desktop, OneDrive ou outro PC alterar ",
-                "If Google Drive Desktop, OneDrive, or another PC modifies "
-              )}
-              <code>vault.snote</code>
-              {t(
-                " (ou criar cópias de conflito), o app mescla automaticamente nota por nota sem sobrescrever suas edições.",
-                " (or creates conflict copies), the app automatically merges note by note without overwriting your edits."
-              )}
-            </p>
+            {activeVault && activeVault.unlocked && (
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void handleCheckFolderMergeNow()}
+                className="px-3 py-1.5 rounded-lg border border-[#d6cfc2] hover:bg-amber-50 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${busyAction === "folder-merge" ? "animate-spin" : ""}`}
+                />
+                {t("Verificar Agora", "Check Now")}
+              </button>
+            )}
           </div>
-          {activeVault && activeVault.unlocked && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void handleCheckFolderMergeNow()}
-              className="px-3 py-1.5 rounded-lg border border-[#d6cfc2] hover:bg-amber-50 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${busyAction === "folder-merge" ? "animate-spin" : ""}`}
-              />
-              {t("Verificar Agora", "Check Now")}
-            </button>
-          )}
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* 3. Direct OAuth Cloud Connector (Google Drive & OneDrive) */}
       <section className="space-y-3 pt-1 border-t border-[#e5dfd3]">

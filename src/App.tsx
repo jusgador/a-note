@@ -8,6 +8,7 @@ import {
   HardDriveDownload,
   Lock,
   LockOpen,
+  Menu,
   PictureInPicture2,
   Pin,
   Plus,
@@ -18,6 +19,7 @@ import {
   StickyNote,
   Tag,
   Trash2,
+  X,
 } from "lucide-react";
 import { api, clearAllBlobCache, clearBlobCacheForVault } from "./api";
 import { ContextMenu, type ContextMenuEntry } from "./components/ContextMenu";
@@ -103,6 +105,8 @@ export default function App() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [defaultDir, setDefaultDir] = useState<string>("");
+  const [isMobile, setIsMobile] = useState<boolean>(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
 
   const [section, setSection] = useState<NavSection>("notes");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -175,13 +179,15 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        const [dir, savedSettings, list, lastActive, openIds] = await Promise.all([
+        const [mobileFlag, dir, savedSettings, list, lastActive, openIds] = await Promise.all([
+          api.isMobilePlatform(),
           api.getDefaultVaultsDir(),
           api.getSettings(),
           api.listVaults(),
           api.getActiveVaultId(),
           api.listOpenStickyIds(),
         ]);
+        setIsMobile(mobileFlag);
         setDefaultDir(dir);
         setSettings(savedSettings);
         applyGlobalTypography(savedSettings);
@@ -1249,6 +1255,7 @@ export default function App() {
 
   const handleNoteDragPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>, note: Note) => {
+      if (e.pointerType === "touch" || isMobile) return;
       if (e.button !== 0 || !activeVault?.unlocked) return;
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest("button, a, input, [data-no-drag='true']")) {
@@ -1337,9 +1344,21 @@ export default function App() {
       : "bg-slate-950/40 backdrop-blur-md border-b border-white/10 text-slate-100";
 
   return (
-    <div className={`h-screen w-screen flex overflow-hidden ${deskClass}`}>
-      {/* Left Sidebar: Multi-Vaults + Navigation + Tags */}
-      <aside className={`w-60 shrink-0 flex flex-col ${sidebarClass}`}>
+    <div className={`h-[100dvh] w-screen flex overflow-hidden relative safe-pt ${deskClass}`}>
+      {/* Mobile Drawer Backdrop */}
+      {mobileSidebarOpen && (
+        <div
+          onClick={() => setMobileSidebarOpen(false)}
+          className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[1px] md:hidden"
+        />
+      )}
+
+      {/* Left Sidebar (fixed on desktop, slide-over drawer on mobile) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-64 md:w-60 md:static md:z-auto shrink-0 flex flex-col safe-pt safe-pb transition-transform duration-200 ease-out ${
+          mobileSidebarOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full md:translate-x-0"
+        } ${sidebarClass}`}
+      >
         {/* Brand */}
         <div className="px-4 py-3.5 flex items-center justify-between border-b border-current/10">
           <div className="flex items-center gap-2">
@@ -1353,16 +1372,26 @@ export default function App() {
               </div>
             </div>
           </div>
-          <button
-            onClick={() => {
-              setSettingsTab("appearance");
-              setShowSettings(true);
-            }}
-            title={t("Configurações, Nuvem, Backup e Chaves", "Settings, Cloud, Backup & Keys")}
-            className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setSettingsTab("appearance");
+                setShowSettings(true);
+              }}
+              title={t("Configurações, Nuvem, Backup e Chaves", "Settings, Cloud, Backup & Keys")}
+              className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setMobileSidebarOpen(false)}
+              title={t("Fechar menu", "Close menu")}
+              className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100 md:hidden"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Vaults Section */}
@@ -1373,24 +1402,32 @@ export default function App() {
             </span>
             <div className="flex items-center gap-1">
               <button
-                onClick={() => setShowImportBackup(true)}
+                onClick={() => {
+                  setMobileSidebarOpen(false);
+                  setShowImportBackup(true);
+                }}
                 title={t("Restaurar backup único (.sbackup)", "Restore backup archive (.sbackup)")}
                 className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
               >
                 <HardDriveDownload className="w-3.5 h-3.5" />
               </button>
+              {!isMobile && (
+                <button
+                  onClick={() => setShowOpenVault(true)}
+                  title={t(
+                    "Abrir cofre existente (Drive/OneDrive/Local)",
+                    "Open existing vault (Drive/OneDrive/Local)"
+                  )}
+                  className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
-                onClick={() => setShowOpenVault(true)}
-                title={t(
-                  "Abrir cofre existente (Drive/OneDrive/Local)",
-                  "Open existing vault (Drive/OneDrive/Local)"
-                )}
-                className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => setShowCreateVault(true)}
+                onClick={() => {
+                  setMobileSidebarOpen(false);
+                  setShowCreateVault(true);
+                }}
                 title={t("Criar novo cofre", "Create new vault")}
                 className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
               >
@@ -1420,6 +1457,7 @@ export default function App() {
                       setActiveVaultId(v.id);
                       setSelectedTag(null);
                       setSection("notes");
+                      setMobileSidebarOpen(false);
                     }}
                     className="flex-1 min-w-0 px-2.5 py-2 text-left flex items-center justify-between gap-2"
                   >
@@ -1542,6 +1580,7 @@ export default function App() {
                 onClick={() => {
                   setSection(item.id);
                   setSelectedTag(null);
+                  setMobileSidebarOpen(false);
                 }}
                 className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium transition-all duration-150 ${
                   isDropHover || isValidDrop
@@ -1593,6 +1632,7 @@ export default function App() {
                   onClick={() => {
                     setSection("notes");
                     setSelectedTag(active ? null : tag);
+                    setMobileSidebarOpen(false);
                   }}
                   className={`w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs transition ${
                     active
@@ -1614,27 +1654,37 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col min-w-0">
         {/* Topbar */}
-        <header className={`px-5 py-3 flex items-center justify-between gap-3 ${topbarClass}`}>
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t(
-                "Buscar por título, conteúdo ou #tag...",
-                "Search by title, content, or #tag..."
-              )}
-              disabled={!activeVault || !activeVault.unlocked}
-              className={`w-full pl-9 pr-3 py-1.5 rounded-lg text-xs focus:outline-none focus:ring-2 ${
-                isModern
-                  ? "bg-white/10 border border-white/15 text-white placeholder:text-slate-400 focus:ring-cyan-400"
-                  : "bg-white border border-[#d6cfc2] text-[#292524] placeholder:text-[#a8a29e] focus:ring-amber-400"
-              }`}
-            />
+        <header className={`px-3 md:px-5 py-2.5 md:py-3 flex items-center justify-between gap-2 md:gap-3 ${topbarClass}`}>
+          <div className="flex items-center gap-2 flex-1 min-w-0 max-w-md">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              title={t("Abrir menu de cofres", "Open vaults menu")}
+              className="p-2 rounded-lg hover:bg-black/10 md:hidden shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t(
+                  "Buscar por título, conteúdo ou #tag...",
+                  "Search by title, content, or #tag..."
+                )}
+                disabled={!activeVault || !activeVault.unlocked}
+                className={`w-full pl-9 pr-3 py-1.5 rounded-lg text-xs focus:outline-none focus:ring-2 ${
+                  isModern
+                    ? "bg-white/10 border border-white/15 text-white placeholder:text-slate-400 focus:ring-cyan-400"
+                    : "bg-white border border-[#d6cfc2] text-[#292524] placeholder:text-[#a8a29e] focus:ring-amber-400"
+                }`}
+              />
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
             {activeVault?.unlocked && activeVault.cloudSync && (
               <button
                 onClick={() => void handleCloudSyncNow()}
@@ -1642,14 +1692,16 @@ export default function App() {
                 title={`${t("Sincronizar agora com", "Sync now with")} ${
                   activeVault.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
                 } (${activeVault.cloudSync.remoteFolderName})`}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50 ${
+                className={`px-2.5 md:px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50 ${
                   isModern
                     ? "bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/25"
                     : "bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-300/60"
                 }`}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? "animate-spin" : ""}`} />
-                {cloudSyncing ? t("Sincronizando...", "Syncing...") : t("Nuvem", "Cloud")}
+                <span className="hidden sm:inline">
+                  {cloudSyncing ? t("Sincronizando...", "Syncing...") : t("Nuvem", "Cloud")}
+                </span>
               </button>
             )}
 
@@ -1657,37 +1709,39 @@ export default function App() {
               <button
                 onClick={() => void handleLockCurrent()}
                 title={t("Trancar cofre atual (limpa chave da RAM)", "Lock current vault (clears key from RAM)")}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                className={`px-2.5 md:px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
                   isModern
                     ? "bg-white/10 hover:bg-white/15 text-slate-200"
                     : "bg-black/5 hover:bg-black/10"
                 }`}
               >
                 <Lock className="w-3.5 h-3.5" />
-                {t("Trancar", "Lock")}
+                <span className="hidden sm:inline">{t("Trancar", "Lock")}</span>
               </button>
             )}
 
             {activeVault?.unlocked && section !== "trash" && (
               <>
-                <button
-                  onClick={() => void handleQuickFloatingNote()}
-                  title={t(
-                    "Criar nota rápida em janela Post-it flutuante",
-                    "Create quick note in a floating sticky window"
-                  )}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
-                    isModern
-                      ? "bg-white/10 hover:bg-white/15 text-slate-100 border border-white/10"
-                      : "bg-black/5 hover:bg-black/10"
-                  }`}
-                >
-                  <PictureInPicture2 className="w-3.5 h-3.5" />
-                  {t("Flutuante", "Floating")}
-                </button>
+                {!isMobile && (
+                  <button
+                    onClick={() => void handleQuickFloatingNote()}
+                    title={t(
+                      "Criar nota rápida em janela Post-it flutuante",
+                      "Create quick note in a floating sticky window"
+                    )}
+                    className={`hidden sm:flex px-3 py-1.5 rounded-lg text-xs font-semibold items-center gap-1.5 transition ${
+                      isModern
+                        ? "bg-white/10 hover:bg-white/15 text-slate-100 border border-white/10"
+                        : "bg-black/5 hover:bg-black/10"
+                    }`}
+                  >
+                    <PictureInPicture2 className="w-3.5 h-3.5" />
+                    {t("Flutuante", "Floating")}
+                  </button>
+                )}
                 <button
                   onClick={createNewNote}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition ${
+                  className={`hidden md:flex px-3.5 py-1.5 rounded-lg text-xs font-bold items-center gap-1.5 shadow-sm transition ${
                     isModern
                       ? "bg-gradient-to-r from-cyan-500 to-indigo-500 text-white"
                       : "bg-[#eab308] hover:bg-[#ca8a04] text-[#422006]"
@@ -1722,13 +1776,26 @@ export default function App() {
                   <Plus className="w-4 h-4" />
                   {t("Criar Primeiro Cofre", "Create First Vault")}
                 </button>
-                <button
-                  onClick={() => setShowOpenVault(true)}
-                  className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <FolderOpen className="w-4 h-4" />
-                  {t("Abrir Cofre Existente", "Open Existing Vault")}
-                </button>
+                {!isMobile ? (
+                  <button
+                    onClick={() => setShowOpenVault(true)}
+                    className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <FolderOpen className="w-4 h-4" />
+                    {t("Abrir Cofre Existente", "Open Existing Vault")}
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setSettingsTab("cloud");
+                      setShowSettings(true);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Cloud className="w-4 h-4" />
+                    {t("Conectar Nuvem", "Connect Cloud")}
+                  </button>
+                )}
                 <button
                   onClick={() => setShowImportBackup(true)}
                   className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
@@ -1743,6 +1810,7 @@ export default function App() {
           <UnlockVaultView
             vault={activeVault}
             isModern={isModern}
+            isMobile={isMobile}
             onUnlocked={(updated) => {
               void refreshVaults(updated.id);
               void loadNotes(updated.id);
@@ -1752,7 +1820,7 @@ export default function App() {
           <div
             ref={boardScrollRef}
             onContextMenu={openBoardContextMenu}
-            className="flex-1 overflow-y-auto p-5 space-y-6"
+            className="flex-1 overflow-y-auto p-3 pb-24 md:p-5 md:pb-5 space-y-5 md:space-y-6 safe-pb"
           >
             {/* Trash banner */}
             {section === "trash" && (
@@ -1825,6 +1893,7 @@ export default function App() {
                       index={i}
                       inTrash={false}
                       isFloatingOpen={openStickyIds.includes(n.id)}
+                      isMobile={isMobile}
                       isDragSource={activeDrag?.note.id === n.id}
                       onOpen={handleOpenNote}
                       onDetachSticky={(note) => void handleDetachSticky(note)}
@@ -1864,6 +1933,7 @@ export default function App() {
                       index={i + pinnedNotes.length}
                       inTrash={section === "trash"}
                       isFloatingOpen={openStickyIds.includes(n.id)}
+                      isMobile={isMobile}
                       isDragSource={activeDrag?.note.id === n.id}
                       onOpen={handleOpenNote}
                       onDetachSticky={(note) => void handleDetachSticky(note)}
@@ -1904,6 +1974,22 @@ export default function App() {
         )}
       </main>
 
+      {/* Mobile Floating Action Button (+) for thumb-friendly quick note capture */}
+      {activeVault?.unlocked && section !== "trash" && !editingNote && !showSettings && (
+        <button
+          type="button"
+          onClick={createNewNote}
+          title={t("Novo Post-it", "New Note")}
+          className={`md:hidden fixed right-4 bottom-5 z-20 w-14 h-14 rounded-2xl shadow-xl flex items-center justify-center active:scale-95 transition ${
+            isModern
+              ? "bg-gradient-to-br from-cyan-500 to-indigo-600 text-white"
+              : "bg-[#eab308] active:bg-[#ca8a04] text-[#422006] border border-[#ca8a04]/40"
+          }`}
+        >
+          <Plus className="w-7 h-7 stroke-[2.5]" />
+        </button>
+      )}
+
       {/* Modals */}
       {editingNote && activeVault && (
         <NoteEditorModal
@@ -1912,6 +1998,7 @@ export default function App() {
           note={editingNote}
           theme={theme}
           customColors={settings.customColors}
+          isMobile={isMobile}
           onSave={handleSaveNote}
           onDetachSticky={handleDetachSticky}
           onClose={() => setEditingNote(null)}
@@ -2036,6 +2123,7 @@ export default function App() {
           settings={settings}
           activeVault={activeVault}
           initialTab={settingsTab}
+          isMobile={isMobile}
           onSaveSettings={async (next): Promise<SaveSettingsResponse> => {
             const res = await api.saveSettings(next);
             setSettings(res.settings);
