@@ -2,7 +2,8 @@
 name = "a-note"
 version = "0.1.0"
 description = "Personal, lightweight, encrypted sticky-notes app"
-authors = ["Ricardo"]
+authors = ["Ricardo Campos"]
+license = "GPL-3.0-or-later"
 edition = "2021"
 
 [lib]
