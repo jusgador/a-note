@@ -104,12 +104,20 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * **Chave física FIDO2 / YubiKey** (`hmac-secret` 100% offline via API nativa `webauthn.dll` do Windows, sem privilégios de administrador).
 - [x] **Validação & Notas técnicas Windows:** `pnpm build` (0 erros) e `cargo test` (14/14 testes passando, 0 warnings). Windows Hello, FIDO2/YubiKey e OAuth Google Drive testados e aprovados em hardware real no Windows. No Windows desktop Win32, `UserConsentVerifier` exige `IUserConsentVerifierInterop` com `HWND` + `RoInitialize(RO_INIT_MULTITHREADED)` (em `spawn_blocking`), e a abertura do navegador para URLs OAuth longas deve usar `ShellExecuteW` (não `explorer.exe`).
 
-### ⏸️ Fase 4 — Versão Mobile (**Android**) (ADIADA TEMPORARIAMENTE)
-> **Status:** Adiada por enquanto para priorizar testes e uso diário da versão **Windows** (Fases 0–3 concluídas e aprovadas). Retomar quando o app desktop estiver validado em uso real.
+### 🚧 Fase 4 — Versão Mobile (**Android**) (EM ANDAMENTO — MVP COMPILADO)
+> **Status:** Ambiente Android leve instalado em `D:\Android` (JDK 17 + SDK 35/36 + NDK 28 + cache Gradle no `D:`), projeto Tauri v2 Android inicializado e **primeiro APK `aarch64` compilado e pronto para teste em aparelho real**.
 
-- [ ] Empacotamento com **Tauri v2 Android** (compilado diretamente no Windows), compartilhando o mesmo núcleo Rust (criptografia + sync Google Drive/OneDrive).
-- [ ] Interface responsiva/adaptada ao toque (captura rápida, checklists, busca, fotos/anexos).
-- [ ] Desbloqueio por **biometria nativa (Android Keystore)** e **YubiKey (NFC/USB)** (com *Key Slots* preparados para Passkey PRF futura).
+- [x] **Empacotamento com Tauri v2 Android** (`src-tauri/gen/android` gerado com `pnpm tauri android init`):
+  * Backend Rust adaptado com `src-tauri/src/paths.rs` (`app.path().app_data_dir()` no Android mantendo `%APPDATA%\ANote` e `Documentos\A Note` inalterados no Windows).
+  * Recursos desktop-only (`tray-icon`, `global-shortcut`, `autostart`, `notify`, janelas Post-it flutuantes e Win32/DPAPI) isolados via `#[cfg(...)]` + `capabilities/desktop.json`.
+  * Conector OAuth direto (Google Drive / OneDrive) com `tauri-plugin-opener` no Android (mantendo `ShellExecuteW` no Windows).
+  * Primeiro APK debug assinado compilado com sucesso (`aarch64-linux-android`, `app-universal-debug.apk`) + `pnpm build` e `cargo test` (18/18, 0 warnings) validados no Windows.
+- [x] **Interface responsiva/adaptada ao toque (MVP):**
+  * Menu de cofres/navegação como gaveta lateral retrátil (*drawer*) no mobile, topbar compacta, botão flutuante (`+`) para captura rápida, editor e configurações em tela cheia com *safe-area insets* (`viewport-fit=cover`), barra de ações sempre visível nos cartões e rolagem suave sem conflito de arraste por toque.
+  * Opções exclusivas de PC (Post-it flutuante, borda lateral, atalhos globais, abrir pasta local) ocultadas automaticamente via `is_mobile_platform()`.
+- [x] **Conector OAuth Google Drive / OneDrive validado no Android 16 (Galaxy S23 Ultra):** retorno automático ao app via intent `anote://oauth-done` + retry na troca de token para contornar bloqueio de rede em segundo plano do Android 15/16.
+- [x] **Biometria nativa Android validada em aparelho real:** `BiometricHelper.kt` (**BiometricPrompt + Android Keystore AES-256-GCM** vinculado a `AUTH_BIOMETRIC_STRONG` + `CryptoObject` + `setInvalidatedByBiometricEnrollment(true)`) integrada aos *Key Slots* via JNI (`android_biometric.rs`), 100% compatível com cofres sincronizados do Windows.
+- [ ] **Pendente na Fase 4:** build `release` leve assinado com keystore própria (~10–15 MB), refinamentos de seleção/importação `.sbackup`/`.skey` via SAF `content://` e suporte futuro a **YubiKey (NFC/USB)** / Passkey PRF.
 
 ---
 
