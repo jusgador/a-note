@@ -2,9 +2,14 @@
 use std::collections::HashSet;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::str::FromStr;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::background::{self, PendingMainAction};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use crate::background::MainWindowGeometry;
 use crate::commands::AppState;
 use crate::models::{NoteUpdatedEvent, ShortcutActionStatus, ShortcutConfig};
 use crate::sticky;
@@ -39,29 +44,218 @@ pub fn normalize_accelerator(raw: &str) -> String {
         .join("+")
 }
 
-pub fn show_main_window(app: &AppHandle) {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn save_main_window_geometry_from_window(window: &tauri::Window) {
+    // Do not overwrite saved geometry with Windows minimized sentinel coordinates (-32000)
+    if window.is_minimized().unwrap_or(false) {
+        return;
     }
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+    let maximized = window.is_maximized().unwrap_or(false);
+    let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+        return;
+    };
+    let lx = pos.x as f64 / scale;
+    let ly = pos.y as f64 / scale;
+    let lw = (size.width as f64 / scale).clamp(760.0, 3840.0);
+    let lh = (size.height as f64 / scale).clamp(520.0, 2160.0);
+
+    // Ignore bogus off-screen coordinates
+    if lx < -10_000.0 || ly < -10_000.0 {
+        return;
+    }
+
+    if let Some(state) = window.app_handle().try_state::<AppState>() {
+        if let Ok(mut guard) = state.last_main_geometry.lock() {
+            let prev = *guard;
+            // When maximized, preserve previous normal size/pos if known so unmaximize feels natural
+            let geom = if maximized {
+                if let Some(p) = prev {
+                    MainWindowGeometry {
+                        maximized: true,
+                        ..p
+                    }
+                } else {
+                    MainWindowGeometry {
+                        x: lx,
+                        y: ly,
+                        width: 1120.0,
+                        height: 740.0,
+                        maximized: true,
+                    }
+                }
+            } else {
+                MainWindowGeometry {
+                    x: lx,
+                    y: ly,
+                    width: lw,
+                    height: lh,
+                    maximized: false,
+                }
+            };
+            *guard = Some(geom);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+struct CreatingFlagReset {
+    app: AppHandle,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl Drop for CreatingFlagReset {
+    fn drop(&mut self) {
+        if let Some(st) = self.app.try_state::<AppState>() {
+            st.main_window_creating.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn dispatch_pending_action_live(app: &AppHandle, action: PendingMainAction) {
+    match action {
+        PendingMainAction::OpenNote { vault_id, note_id } => {
+            let _ = app.emit(
+                "main:open-note",
+                serde_json::json!({ "vaultId": vault_id, "noteId": note_id }),
+            );
+        }
+        PendingMainAction::NeedUnlockToast => {
+            let _ = app.emit("shortcut:need-unlock", ());
+        }
+    }
+}
+
+/// Ensures the `main` window is visible and focused. If it was hibernated (destroyed to
+/// release WebView2 RAM while minimized to tray), recreates it safely off the UI thread.
+pub fn ensure_main_window_visible(app: &AppHandle, pending_action: Option<PendingMainAction>) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.background.touch_activity();
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            if let Some(action) = pending_action {
+                dispatch_pending_action_live(app, action);
+            }
+            return;
+        }
+
+        // Main window was hibernated: queue any pending action for bootstrap pickup
+        if let Some(state) = app.try_state::<AppState>() {
+            if let Some(action) = pending_action {
+                if let Ok(mut slot) = state.pending_main_action.lock() {
+                    *slot = Some(action);
+                }
+            }
+            // Prevent concurrent duplicate builds from rapid tray double-clicks
+            if state
+                .main_window_creating
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+        }
+
+        // CRITICAL on Windows: always construct WebviewWindowBuilder off the main UI thread
+        // so WebView2 COM initialization never deadlocks when called from tray callbacks.
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let _reset = CreatingFlagReset {
+                app: handle.clone(),
+            };
+
+            if let Some(existing) = handle.get_webview_window("main") {
+                let _ = existing.show();
+                let _ = existing.unminimize();
+                let _ = existing.set_focus();
+                return;
+            }
+
+            let saved_geom = handle
+                .try_state::<AppState>()
+                .and_then(|st| st.last_main_geometry.lock().ok().and_then(|g| *g));
+
+            let mut builder = tauri::WebviewWindowBuilder::new(
+                &handle,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title("A Note")
+            .resizable(true)
+            .min_inner_size(760.0, 520.0)
+            .focused(true);
+
+            if let Some(geom) = saved_geom {
+                builder = builder
+                    .inner_size(geom.width.max(760.0), geom.height.max(520.0))
+                    .position(geom.x, geom.y);
+            } else {
+                builder = builder.inner_size(1120.0, 740.0).center();
+            }
+
+            if let Ok(window) = builder.build() {
+                if saved_geom.map(|g| g.maximized).unwrap_or(false) {
+                    let _ = window.maximize();
+                }
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        });
+    }
+
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    let _ = app;
+    let _ = pending_action;
+}
+
+pub fn show_main_window(app: &AppHandle) {
+    ensure_main_window_visible(app, None);
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn hide_or_hibernate_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let should_hibernate = app
+        .try_state::<AppState>()
+        .and_then(|st| {
+            st.manager
+                .lock()
+                .ok()
+                .map(|m| m.registry.settings.minimize_to_tray && m.registry.settings.hibernate_in_tray)
+        })
+        .unwrap_or(false);
+
+    if should_hibernate {
+        save_main_window_geometry_from_window(&window.as_ref().window());
+        let _ = window.destroy();
+    } else {
+        let _ = window.hide();
+    }
 }
 
 #[allow(dead_code)]
 pub fn toggle_main_window(app: &AppHandle) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Some(window) = app.get_webview_window("main") {
-        let is_visible = window.is_visible().unwrap_or(false);
-        let is_minimized = window.is_minimized().unwrap_or(false);
-        if is_visible && !is_minimized {
-            let _ = window.hide();
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let is_visible = window.is_visible().unwrap_or(false);
+            let is_minimized = window.is_minimized().unwrap_or(false);
+            if is_visible && !is_minimized {
+                hide_or_hibernate_main_window(app);
+            } else {
+                ensure_main_window_visible(app, None);
+            }
         } else {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+            // Main window was hibernated -> recreate and show it
+            ensure_main_window_visible(app, None);
         }
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -74,13 +268,13 @@ pub fn trigger_quick_floating_note(app: &AppHandle) {
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
+        state.background.touch_activity();
         let Ok(mut mgr) = state.manager.lock() else {
             return;
         };
         let Some(vault_id) = mgr.find_unlocked_vault_for_quick_note() else {
             drop(mgr);
-            show_main_window(app);
-            let _ = app.emit("shortcut:need-unlock", ());
+            ensure_main_window_visible(app, Some(PendingMainAction::NeedUnlockToast));
             return;
         };
         match mgr.create_quick_note(&vault_id) {
@@ -97,6 +291,7 @@ pub fn trigger_quick_floating_note(app: &AppHandle) {
                 note: note.clone(),
             },
         );
+        background::schedule_cloud_sync_on_save_if_enabled(app, &vault_id);
         let _ = sticky::open_sticky_window(app, &vault_id, &note.id);
     }
 }
@@ -114,6 +309,7 @@ pub fn trigger_lock_all_vaults(app: &AppHandle) {
             mgr.lock_all_encrypted_vaults()
         };
         state.watcher.unwatch_vaults(&ids);
+        state.background.clear_vaults_timers(&ids);
         ids
     };
 

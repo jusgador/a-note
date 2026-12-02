@@ -439,6 +439,8 @@ pub struct AppSettings {
     pub theme: String,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub hibernate_in_tray: bool,
     #[serde(default = "default_auto_lock_minutes")]
     pub auto_lock_minutes: u32,
     #[serde(default = "default_font_family")]
@@ -465,6 +467,7 @@ impl Default for AppSettings {
             language: default_language(),
             theme: default_theme(),
             minimize_to_tray: true,
+            hibernate_in_tray: false,
             auto_lock_minutes: default_auto_lock_minutes(),
             font_family: default_font_family(),
             font_size: default_font_size(),
@@ -605,6 +608,7 @@ mod tests {
         assert_eq!(reg.settings.dock.hover_delay_ms, 180);
         assert_eq!(reg.settings.dock.peek_width_px, 20);
         assert!(!reg.settings.autostart);
+        assert!(!reg.settings.hibernate_in_tray);
         assert!(reg.settings.restore_stickies_on_launch);
         assert!(reg.sticky_windows.is_empty());
         assert!(reg.vaults[0].cloud_sync.is_none());

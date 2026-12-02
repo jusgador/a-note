@@ -879,6 +879,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-4 h-4 accent-amber-600"
                   />
                 </label>
+
+                <label
+                  className={`flex items-center justify-between gap-3 p-3 rounded-lg bg-white border border-[#d6cfc2] transition ${
+                    draft.minimizeToTray ? "cursor-pointer" : "opacity-55 cursor-not-allowed"
+                  }`}
+                >
+                  <div>
+                    <div className="text-xs font-semibold">
+                      {t(
+                        "Modo econômico na bandeja (liberar memória ao ocultar)",
+                        "Tray power-saver mode (release memory when hidden)"
+                      )}
+                    </div>
+                    <div className="text-[11px] text-[#78716c]">
+                      {t(
+                        "Descarrega o WebView2 ao ocultar o mural na bandeja, reduzindo a RAM ociosa de ~73 MB para ~4–10 MB. Atalhos, bloqueio automático e sincronização continuam ativos; reabrir leva ~0,3s.",
+                        "Unloads WebView2 when minimizing the board to the tray, reducing idle RAM from ~73 MB to ~4–10 MB. Shortcuts, auto-lock, and cloud sync stay active; reopening takes ~0.3s."
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    disabled={!draft.minimizeToTray}
+                    checked={Boolean(draft.hibernateInTray)}
+                    onChange={(e) => setDraft({ ...draft, hibernateInTray: e.target.checked })}
+                    className="w-4 h-4 shrink-0 accent-amber-600"
+                  />
+                </label>
               </section>
             </>
           )}

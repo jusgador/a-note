@@ -144,6 +144,22 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     };
   }, []);
 
+  // Report user activity from floating stickies to the Rust auto-lock timer
+  useEffect(() => {
+    let lastSent = 0;
+    const reportActivity = () => {
+      const now = Date.now();
+      if (now - lastSent < 15_000) return;
+      lastSent = now;
+      void api.reportUserActivity();
+    };
+    const events = ["mousemove", "keydown", "mousedown", "wheel"];
+    events.forEach((ev) => window.addEventListener(ev, reportActivity, { passive: true }));
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, reportActivity));
+    };
+  }, []);
+
   const editorRef = useRef<ReturnType<typeof useEditor>>(null);
 
   const applyRemoteNote = useCallback((remote: Note) => {

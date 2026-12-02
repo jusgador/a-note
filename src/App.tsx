@@ -128,7 +128,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const cloudSyncInFlightRef = useRef(false);
-  const syncOnSaveTimerRef = useRef<number | null>(null);
+  const bootstrappedRef = useRef(false);
   const [pendingRecovery, setPendingRecovery] = useState<{
     vaultName: string;
     recoveryKey: string;
@@ -179,14 +179,16 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        const [mobileFlag, dir, savedSettings, list, lastActive, openIds] = await Promise.all([
-          api.isMobilePlatform(),
-          api.getDefaultVaultsDir(),
-          api.getSettings(),
-          api.listVaults(),
-          api.getActiveVaultId(),
-          api.listOpenStickyIds(),
-        ]);
+        const [mobileFlag, dir, savedSettings, list, lastActive, openIds, pendingAction] =
+          await Promise.all([
+            api.isMobilePlatform(),
+            api.getDefaultVaultsDir(),
+            api.getSettings(),
+            api.listVaults(),
+            api.getActiveVaultId(),
+            api.listOpenStickyIds(),
+            api.takePendingMainAction(),
+          ]);
         setIsMobile(mobileFlag);
         setDefaultDir(dir);
         setSettings(savedSettings);
@@ -194,15 +196,40 @@ export default function App() {
         setVaults(list);
         setOpenStickyIds(openIds);
         const initialId =
-          lastActive && list.some((v) => v.id === lastActive)
+          pendingAction?.kind === "openNote" && list.some((v) => v.id === pendingAction.vaultId)
+            ? pendingAction.vaultId
+            : lastActive && list.some((v) => v.id === lastActive)
             ? lastActive
             : list[0]?.id ?? null;
         setActiveVaultId(initialId);
+        bootstrappedRef.current = true;
+
+        if (pendingAction?.kind === "openNote") {
+          try {
+            const n = await api.getNote(pendingAction.vaultId, pendingAction.noteId);
+            setEditingNote(n);
+          } catch {
+            // Vault may be locked
+          }
+        } else if (pendingAction?.kind === "needUnlockToast") {
+          setToastMsg(
+            tRef.current(
+              "Destrave um cofre primeiro para criar uma nota rápida flutuante.",
+              "Unlock a vault first to create a quick floating note."
+            )
+          );
+        }
       } catch (err) {
         console.error("Erro ao inicializar app:", err);
       }
     })();
   }, []);
+
+  // Persist active vault selection so waking from Tray Hibernate restores the same vault
+  useEffect(() => {
+    if (!bootstrappedRef.current) return;
+    void api.setActiveVaultId(activeVaultId).catch(() => {});
+  }, [activeVaultId]);
 
   // Keep global typography synced with settings
   useEffect(() => {
@@ -246,54 +273,6 @@ export default function App() {
     setEditingNote(blank);
   }, [activeVault, selectedTag]);
 
-  const runBackgroundCloudSync = useCallback(
-    async (vid: string) => {
-      if (cloudSyncInFlightRef.current) return;
-      cloudSyncInFlightRef.current = true;
-      setCloudSyncing(true);
-      try {
-        await api.cloudSyncVault(vid);
-        await refreshVaults(vid);
-      } catch {
-        // Silent in background; manual button surfaces detailed errors
-      } finally {
-        cloudSyncInFlightRef.current = false;
-        setCloudSyncing(false);
-      }
-    },
-    [refreshVaults]
-  );
-
-  const scheduleCloudSyncOnSave = useCallback(
-    (vid: string) => {
-      if (
-        !activeVault ||
-        activeVault.id !== vid ||
-        !activeVault.unlocked ||
-        !activeVault.cloudSync ||
-        activeVault.cloudSync.syncOnSave === false
-      ) {
-        return;
-      }
-      if (syncOnSaveTimerRef.current !== null) {
-        window.clearTimeout(syncOnSaveTimerRef.current);
-      }
-      syncOnSaveTimerRef.current = window.setTimeout(() => {
-        syncOnSaveTimerRef.current = null;
-        void runBackgroundCloudSync(vid);
-      }, 3000);
-    },
-    [activeVault, runBackgroundCloudSync]
-  );
-
-  useEffect(() => {
-    return () => {
-      if (syncOnSaveTimerRef.current !== null) {
-        window.clearTimeout(syncOnSaveTimerRef.current);
-      }
-    };
-  }, []);
-
   // Tray, global shortcut & real-time multi-window sync events
   useEffect(() => {
     let unlistenNew: (() => void) | undefined;
@@ -306,6 +285,7 @@ export default function App() {
     let unlistenVaultLocked: (() => void) | undefined;
     let unlistenMainOpen: (() => void) | undefined;
     let unlistenReloaded: (() => void) | undefined;
+    let unlistenCloudStatus: (() => void) | undefined;
 
     api
       .onTrayEvent("tray:new-note", () => {
@@ -347,7 +327,6 @@ export default function App() {
           return [ev.note, ...prev];
         });
         void refreshVaults(ev.vaultId);
-        scheduleCloudSyncOnSave(ev.vaultId);
       })
       .then((fn) => (unlistenNoteUpd = fn));
 
@@ -357,7 +336,6 @@ export default function App() {
         setNotes((prev) => prev.filter((n) => n.id !== ev.noteId));
         setEditingNote((curr) => (curr && curr.id === ev.noteId ? null : curr));
         void refreshVaults(ev.vaultId);
-        scheduleCloudSyncOnSave(ev.vaultId);
       })
       .then((fn) => (unlistenNoteDel = fn));
 
@@ -434,6 +412,18 @@ export default function App() {
       })
       .then((fn) => (unlistenReloaded = fn));
 
+    api
+      .onCloudSyncStatus((ev) => {
+        if (ev.vaultId === activeVaultId) {
+          cloudSyncInFlightRef.current = ev.syncing;
+          setCloudSyncing(ev.syncing);
+        }
+        if (!ev.syncing) {
+          void refreshVaults();
+        }
+      })
+      .then((fn) => (unlistenCloudStatus = fn));
+
     return () => {
       unlistenNew?.();
       unlistenLock?.();
@@ -445,56 +435,29 @@ export default function App() {
       unlistenVaultLocked?.();
       unlistenMainOpen?.();
       unlistenReloaded?.();
+      unlistenCloudStatus?.();
     };
-  }, [createNewNote, refreshVaults, loadNotes, activeVaultId, scheduleCloudSyncOnSave]);
+  }, [createNewNote, refreshVaults, loadNotes, activeVaultId]);
 
-  // Periodic background cloud sync using user-configured interval (seconds / minutes)
+  // Throttled user activity heartbeat for the Rust-managed inactivity auto-lock timer
+  // (auto-lock & periodic cloud sync run in Rust so they stay active even when hibernated in tray)
   useEffect(() => {
-    const syncCfg = activeVault?.cloudSync;
-    if (!activeVault?.unlocked || !syncCfg) return;
-    const secs = syncCfg.syncIntervalSeconds ?? (syncCfg.autoSync ? 300 : 0);
-    if (secs <= 0) return;
-    const intervalMs = Math.max(10, secs) * 1000;
-    const vid = activeVault.id;
-    const timer = window.setInterval(() => {
-      void runBackgroundCloudSync(vid);
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [
-    activeVault?.id,
-    activeVault?.unlocked,
-    activeVault?.cloudSync?.autoSync,
-    activeVault?.cloudSync?.syncIntervalSeconds,
-    runBackgroundCloudSync,
-  ]);
-
-  // Auto-lock timer by inactivity
-  useEffect(() => {
-    if (!settings.autoLockMinutes || settings.autoLockMinutes <= 0) return;
-    const hasUnlockedEncrypted = vaults.some((v) => v.encrypted && v.unlocked);
-    if (!hasUnlockedEncrypted) return;
-
-    let timerId: number;
-    const resetTimer = () => {
-      window.clearTimeout(timerId);
-      timerId = window.setTimeout(async () => {
-        await api.lockAllVaults();
-        clearAllBlobCache();
-        setEditingNote(null);
-        setNotes([]);
-        await refreshVaults();
-      }, settings.autoLockMinutes * 60 * 1000);
+    let lastSent = 0;
+    const reportActivity = () => {
+      const now = Date.now();
+      if (now - lastSent < 15_000) return;
+      lastSent = now;
+      void api.reportUserActivity();
     };
 
-    const events = ["mousemove", "keydown", "mousedown", "wheel"];
-    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
-    resetTimer();
+    const events = ["mousemove", "keydown", "mousedown", "wheel", "touchstart"];
+    events.forEach((ev) => window.addEventListener(ev, reportActivity, { passive: true }));
+    reportActivity();
 
     return () => {
-      window.clearTimeout(timerId);
-      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+      events.forEach((ev) => window.removeEventListener(ev, reportActivity));
     };
-  }, [settings.autoLockMinutes, vaults, refreshVaults]);
+  }, []);
 
   const handleSaveNote = async (note: Note): Promise<Note> => {
     if (!activeVault) throw new Error(t("Nenhum cofre ativo", "No active vault"));
@@ -835,7 +798,6 @@ export default function App() {
     activeVault,
     handleSaveNote,
     handleMoveToTrash,
-    scheduleCloudSyncOnSave,
   });
   dragContextRef.current = {
     notes,
@@ -843,7 +805,6 @@ export default function App() {
     activeVault,
     handleSaveNote,
     handleMoveToTrash,
-    scheduleCloudSyncOnSave,
   };
 
   const stopAutoScroll = useCallback(() => {
@@ -1170,7 +1131,6 @@ export default function App() {
         .reorderNotes(vaultId, orderedIds, pinChange)
         .then((persisted) => {
           setNotes(persisted);
-          ctx.scheduleCloudSyncOnSave(vaultId);
         })
         .catch((err) => {
           console.error("Erro ao reordenar notas:", err);
@@ -2072,10 +2032,6 @@ export default function App() {
               setEditingNote(null);
               setNotes([]);
               setSelectedTag(null);
-              if (syncOnSaveTimerRef.current !== null) {
-                window.clearTimeout(syncOnSaveTimerRef.current);
-                syncOnSaveTimerRef.current = null;
-              }
             }
             void refreshVaults();
 

@@ -12,11 +12,13 @@ import type {
   CloudFolderInfo,
   CloudProvider,
   CloudSyncReport,
+  CloudSyncStatusEvent,
   CreateVaultResponse,
   KeySlotInfo,
   Note,
   NoteDeletedEvent,
   NoteUpdatedEvent,
+  PendingMainAction,
   RemoveVaultReport,
   SaveSettingsResponse,
   ShortcutActionStatus,
@@ -73,6 +75,11 @@ export const api = {
   getDefaultVaultsDir: () => invoke<string>("get_default_vaults_dir"),
   listVaults: () => invoke<VaultSummary[]>("list_vaults"),
   getActiveVaultId: () => invoke<string | null>("get_active_vault_id"),
+  setActiveVaultId: (vaultId: string | null) =>
+    invoke<void>("set_active_vault_id", { vaultId }),
+  reportUserActivity: () => invoke<void>("report_user_activity").catch(() => {}),
+  takePendingMainAction: () =>
+    invoke<PendingMainAction | null>("take_pending_main_action").catch(() => null),
   createVault: (params: {
     name: string;
     folderPath?: string | null;
@@ -317,6 +324,13 @@ export const api = {
     return listen<VaultNotesReloadedEvent>("vault:notes-reloaded", (e) =>
       handler(e.payload)
     );
+  },
+
+  onCloudSyncStatus: async (
+    handler: (ev: CloudSyncStatusEvent) => void
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<CloudSyncStatusEvent>("cloud:sync-status", (e) => handler(e.payload));
   },
 };
 

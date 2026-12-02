@@ -1,8 +1,10 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use chrono::Utc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::background::{self, BackgroundServices, MainWindowGeometry, PendingMainAction};
 use crate::backup;
 use crate::cloud;
 use crate::keyslots;
@@ -25,6 +27,11 @@ pub struct AppState {
     pub manager: Mutex<VaultManager>,
     pub shortcut_statuses: Mutex<Vec<ShortcutActionStatus>>,
     pub watcher: VaultWatcherManager,
+    pub background: BackgroundServices,
+    pub is_quitting: AtomicBool,
+    pub main_window_creating: AtomicBool,
+    pub last_main_geometry: Mutex<Option<MainWindowGeometry>>,
+    pub pending_main_action: Mutex<Option<PendingMainAction>>,
 }
 
 fn err_str<E: std::fmt::Display>(e: E) -> String {
@@ -82,6 +89,34 @@ pub fn list_vaults(state: State<AppState>) -> Result<Vec<VaultSummary>, String> 
 pub fn get_active_vault_id(state: State<AppState>) -> Result<Option<String>, String> {
     let mgr = state.manager.lock().map_err(err_str)?;
     Ok(mgr.registry.active_vault_id.clone())
+}
+
+#[tauri::command]
+pub fn set_active_vault_id(
+    state: State<AppState>,
+    vault_id: Option<String>,
+) -> Result<(), String> {
+    state.background.touch_activity();
+    let mut mgr = state.manager.lock().map_err(err_str)?;
+    if mgr.registry.active_vault_id != vault_id {
+        mgr.registry.active_vault_id = vault_id;
+        let _ = mgr.save_registry();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn report_user_activity(state: State<AppState>) {
+    state.background.touch_activity();
+}
+
+#[tauri::command]
+pub fn take_pending_main_action(state: State<AppState>) -> Option<PendingMainAction> {
+    state
+        .pending_main_action
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
 }
 
 #[tauri::command]
@@ -154,6 +189,7 @@ pub async fn remove_vault(
 
     // 2. Stop watcher (releasing directory handles on Windows) and close open stickies
     state.watcher.unwatch_vault(&vault_id);
+    state.background.clear_vault_timers(&vault_id);
     sticky::hide_stickies_for_vaults(&app, &[vault_id.clone()]);
 
     // 3. Delete local vault files safely (if requested)
@@ -199,6 +235,7 @@ pub async fn unlock_vault(
     vault_id: String,
     secret: Option<String>,
 ) -> Result<VaultSummary, String> {
+    state.background.touch_activity();
     let summary = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         mgr.unlock_vault(&vault_id, secret).map_err(err_str)?
@@ -216,6 +253,7 @@ pub async fn lock_vault(
     vault_id: String,
 ) -> Result<(), String> {
     state.watcher.unwatch_vault(&vault_id);
+    state.background.clear_vault_timers(&vault_id);
     {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         mgr.lock_vault(&vault_id);
@@ -235,6 +273,7 @@ pub async fn lock_all_vaults(
         mgr.lock_all_encrypted_vaults()
     };
     state.watcher.unwatch_vaults(&locked_ids);
+    state.background.clear_vaults_timers(&locked_ids);
     sticky::hide_stickies_for_vaults(&app, &locked_ids);
     let _ = app.emit("tray:locked-all", ());
     Ok(())
@@ -263,6 +302,7 @@ pub async fn save_note(
     vault_id: String,
     note: Note,
 ) -> Result<Note, String> {
+    state.background.touch_activity();
     let saved = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         mgr.save_note(&vault_id, note).map_err(err_str)?
@@ -280,6 +320,8 @@ pub async fn save_note(
         let _ = sticky::close_sticky_window(&app, &saved.id, true);
     }
 
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
+
     Ok(saved)
 }
 
@@ -292,6 +334,7 @@ pub async fn reorder_notes(
     pinned_note_id: Option<String>,
     pinned_value: Option<bool>,
 ) -> Result<Vec<Note>, String> {
+    state.background.touch_activity();
     let pin_change = pinned_note_id.zip(pinned_value);
     let notes = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
@@ -312,6 +355,8 @@ pub async fn reorder_notes(
         }
     }
 
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
+
     Ok(notes)
 }
 
@@ -321,6 +366,7 @@ pub async fn create_quick_sticky_note(
     state: State<'_, AppState>,
     vault_id: Option<String>,
 ) -> Result<Note, String> {
+    state.background.touch_activity();
     let (target_vault, note) = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         let vid = match vault_id {
@@ -340,6 +386,7 @@ pub async fn create_quick_sticky_note(
             note: note.clone(),
         },
     );
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &target_vault);
     let _ = sticky::open_sticky_window(&app, &target_vault, &note.id)?;
     Ok(note)
 }
@@ -351,6 +398,7 @@ pub async fn delete_note_permanently(
     vault_id: String,
     note_id: String,
 ) -> Result<(), String> {
+    state.background.touch_activity();
     {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         mgr.delete_note_permanently(&vault_id, &note_id)
@@ -358,6 +406,7 @@ pub async fn delete_note_permanently(
         let _ = mgr.remove_sticky_state(&note_id);
     }
     let _ = sticky::close_sticky_window(&app, &note_id, false);
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
     let _ = app.emit(
         "note:deleted",
         NoteDeletedEvent {
@@ -374,6 +423,7 @@ pub async fn empty_trash(
     state: State<'_, AppState>,
     vault_id: String,
 ) -> Result<(), String> {
+    state.background.touch_activity();
     let trashed_ids: Vec<String> = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         let ids: Vec<String> = mgr
@@ -389,6 +439,7 @@ pub async fn empty_trash(
         }
         ids
     };
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
     for note_id in trashed_ids {
         let _ = sticky::close_sticky_window(&app, &note_id, false);
         let _ = app.emit(
@@ -742,10 +793,9 @@ pub async fn focus_main_note(
     vault_id: String,
     note_id: String,
 ) -> Result<(), String> {
-    shortcuts::show_main_window(&app);
-    let _ = app.emit(
-        "main:open-note",
-        serde_json::json!({ "vaultId": vault_id, "noteId": note_id }),
+    shortcuts::ensure_main_window_visible(
+        &app,
+        Some(PendingMainAction::OpenNote { vault_id, note_id }),
     );
     Ok(())
 }
@@ -923,6 +973,7 @@ pub async fn unlock_vault_with_keyfile(
         mgr.finish_unlock_vault(&vault_id, envelope, Some(dek), disk_hash)
             .map_err(err_str)?
     };
+    state.background.touch_activity();
     start_watching_vault(&app, &state, &vault_id);
     sticky::restore_stickies_for_vault_async(app, vault_id, true);
     Ok(summary)
@@ -993,6 +1044,7 @@ pub async fn unlock_vault_with_windows_hello(
         mgr.finish_unlock_vault(&vault_id, envelope, Some(dek), disk_hash)
             .map_err(err_str)?
     };
+    state.background.touch_activity();
     start_watching_vault(&app, &state, &vault_id);
     sticky::restore_stickies_for_vault_async(app, vault_id, true);
     Ok(summary)
@@ -1055,6 +1107,7 @@ pub async fn unlock_vault_with_fido2(
         mgr.finish_unlock_vault(&vault_id, envelope, Some(dek), disk_hash)
             .map_err(err_str)?
     };
+    state.background.touch_activity();
     start_watching_vault(&app, &state, &vault_id);
     sticky::restore_stickies_for_vault_async(app, vault_id, true);
     Ok(summary)
@@ -1196,6 +1249,7 @@ pub fn cloud_unlink_vault(
     state: State<AppState>,
     vault_id: String,
 ) -> Result<VaultSummary, String> {
+    state.background.clear_vault_timers(&vault_id);
     let mut mgr = state.manager.lock().map_err(err_str)?;
     mgr.set_cloud_sync(&vault_id, None).map_err(err_str)
 }
@@ -1206,130 +1260,8 @@ pub async fn cloud_sync_vault(
     state: State<'_, AppState>,
     vault_id: String,
 ) -> Result<CloudSyncReport, String> {
-    let (cfg, oauth, local_dir, is_unlocked) = {
-        let mgr = state.manager.lock().map_err(err_str)?;
-        let entry = mgr
-            .registry
-            .vaults
-            .iter()
-            .find(|v| v.id == vault_id)
-            .ok_or_else(|| "Cofre não encontrado.".to_string())?;
-        let cfg = entry
-            .cloud_sync
-            .clone()
-            .ok_or_else(|| "Este cofre não está vinculado ao Google Drive nem ao OneDrive.".to_string())?;
-        let oauth = mgr.registry.settings.oauth.clone();
-        let dir = PathBuf::from(&entry.path);
-        let unlocked = mgr.unlocked.contains_key(&vault_id);
-        (cfg, oauth, dir, unlocked)
-    };
-
-    if !is_unlocked {
-        return Err(
-            "Destrave o cofre primeiro para executar o merge seguro nota-por-nota com a nuvem."
-                .into(),
-        );
-    }
-
-    // 1. Download remote vault.snote snapshot (if exists)
-    let snap = cloud::download_remote_vault_snapshot(&cfg, &oauth).await?;
-    let source_label = match cfg.provider {
-        CloudProvider::GoogleDrive => "google-drive",
-        CloudProvider::OneDrive => "onedrive",
-    };
-
-    // 2. Note-by-note merge in VaultManager if remote vault.snote existed
-    let (merge_added, merge_updated, conflicts, should_upload, updated_sticky_notes) = {
-        let mut mgr = state.manager.lock().map_err(err_str)?;
-        let res = if let Some(ref remote_bytes) = snap.remote_vault_bytes {
-            let (rep, upload) = mgr
-                .merge_remote_envelope_bytes(&vault_id, remote_bytes, source_label)
-                .map_err(err_str)?;
-            (
-                rep.notes_added,
-                rep.notes_updated,
-                rep.conflicts_created,
-                upload,
-            )
-        } else {
-            // Remote doesn't have vault.snote yet -> upload our local vault
-            (0, 0, 0, true)
-        };
-
-        let mut sticky_notes = Vec::new();
-        if res.0 > 0 || res.1 > 0 || res.2 > 0 {
-            let open_ids = sticky::list_currently_open_sticky_ids(&app);
-            for nid in open_ids {
-                if let Ok(n) = mgr.get_note(&vault_id, &nid) {
-                    sticky_notes.push(n);
-                }
-            }
-        }
-        (res.0, res.1, res.2, res.3, sticky_notes)
-    };
-
-    // 3. Upload merged vault.snote (if needed) + incremental blobs/*.sblob sync
-    let (final_file_id, blobs_uploaded, blobs_downloaded) =
-        cloud::finish_cloud_sync_upload_and_blobs(
-            &cfg,
-            &snap.token,
-            &local_dir,
-            snap.remote_vault_file_id.as_deref(),
-            should_upload,
-        )
-        .await?;
-
-    let synced_at = Utc::now().to_rfc3339();
-    let msg = format!(
-        "Sincronizado (+{} novas, {} atualizadas, {} conflitos, {} anexos enviados, {} baixados)",
-        merge_added, merge_updated, conflicts, blobs_uploaded, blobs_downloaded
-    );
-
-    // 4. Persist sync timestamp & status in registry
-    {
-        let mut mgr = state.manager.lock().map_err(err_str)?;
-        let mut next_cfg = cfg.clone();
-        next_cfg.last_synced_at = Some(synced_at.clone());
-        next_cfg.last_sync_status = Some(msg.clone());
-        next_cfg.remote_vault_file_id = final_file_id;
-        let _ = mgr.set_cloud_sync(&vault_id, Some(next_cfg));
-    }
-
-    // 5. Notify main board & floating stickies if anything changed
-    if merge_added > 0 || merge_updated > 0 || conflicts > 0 || blobs_downloaded > 0 {
-        let _ = app.emit(
-            "vault:notes-reloaded",
-            VaultNotesReloadedEvent {
-                vault_id: vault_id.clone(),
-                source: source_label.to_string(),
-                notes_added: merge_added,
-                notes_updated: merge_updated,
-                conflicts_created: conflicts,
-            },
-        );
-        for note in updated_sticky_notes {
-            let _ = app.emit(
-                "note:updated",
-                NoteUpdatedEvent {
-                    vault_id: vault_id.clone(),
-                    note,
-                },
-            );
-        }
-    }
-
-    Ok(CloudSyncReport {
-        vault_id,
-        provider: cfg.provider,
-        merged_notes_added: merge_added,
-        merged_notes_updated: merge_updated,
-        conflicts_created: conflicts,
-        blobs_uploaded,
-        blobs_downloaded,
-        uploaded_vault: should_upload,
-        synced_at,
-        message: msg,
-    })
+    state.background.touch_activity();
+    background::run_cloud_sync_for_vault(&app, &vault_id).await
 }
 
 #[tauri::command]

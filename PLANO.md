@@ -43,7 +43,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * `sticky.rs` — Gerenciador de janelas Post-it destacáveis (`sticky-<note_id>` frameless e transparentes), posicionamento e recolhimento na borda lateral estilo **Stiki** (compatível com DPI e múltiplos monitores), restauração ao iniciar/destravar e ocultação/destruição segura ao trancar cofres.
 * `shortcuts.rs` — Registro, normalização e detecção de conflitos de atalhos globais (`tauri-plugin-global-shortcut`) com execução das ações (Abrir/Ocultar Mural, Nova Nota Rápida Flutuante, Trancar Todos os Cofres).
 * `commands.rs` — Comandos IPC Tauri expostos ao frontend (cofres, notas, anexos, stickies, atalhos, backup `.sbackup`, merge de pasta, Key Slots avançados e nuvem OAuth) e eventos em tempo real (`note:updated`, `note:deleted`, `settings:updated`, `sticky:state-updated`, `vault:locked`, `vault:notes-reloaded`).
-* `lib.rs` — Inicialização Tauri v2, `tauri-plugin-dialog`, `tauri-plugin-global-shortcut`, `tauri-plugin-autostart`, **System Tray**, watchers iniciais de pastas sincronizadas, restauração de post-its abertos e comportamento `minimize_to_tray`.
+* `lib.rs` — Inicialização Tauri v2, `tauri-plugin-dialog`, `tauri-plugin-global-shortcut`, `tauri-plugin-autostart`, **System Tray**, watchers iniciais de pastas sincronizadas, restauração de post-its abertos, comportamento `minimize_to_tray` e descarregamento do WebView2 na bandeja (*Tray Hibernate* via `RunEvent::ExitRequested`).
+* `background.rs` — Serviço em segundo plano no Rust (`tokio` via `tauri::async_runtime::spawn`) para bloqueio automático por inatividade (`autoLockMinutes`), sync periódico na nuvem de todos os cofres destravados e sync automático com debounce ao salvar notas — mantendo tudo ativo mesmo quando o WebView2 principal é descarregado na bandeja.
 
 ### Frontend React (`src/`)
 * `types.ts` — Tipagens TypeScript (incluindo `KeySlotInfo`, `CloudSyncConfig`, `OAuthClientSettings`, `BackupManifest`, `AuthCapabilities` e `VaultNotesReloadedEvent`), paleta de 8 cores padrão + resolvedor inteligente de cores customizadas (HEX) e helper de tipografia global.
@@ -134,29 +135,13 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * **Teste temporário sem recompilar:** rodar com `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=""` definido no ambiente.
   * **Reverter definitivamente:** remover o bloco `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` no início de `run()` em `src-tauri/src/lib.rs`.
 
-### 🔎 Otimização de Memória na Bandeja — Descarregamento do WebView2 (*Tray Hibernate*)
-> **Status:** Em análise (não implementado).
+### ✅ Otimização de Memória na Bandeja — Descarregamento do WebView2 (*Tray Hibernate*)
+> **Status:** Implementada como opção configurável em *Configurações → Post-its & Borda → Inicialização & Bandeja do Windows* (**"Modo econômico na bandeja (liberar memória ao ocultar)"**).
 
 **Contexto e medição real (build `release`, `anote-e-note.exe` de 5,98 MB):**
-* Hoje, ao minimizar o mural principal para a bandeja (`minimize_to_tray`), o app executa apenas `main_win.hide()`, mantendo o WebView2 carregado em memória.
-* Consumo real medido em segundo plano (Gerenciador de Tarefas / *Private Working Set*):
-  * `anote-e-note.exe` (núcleo Rust): **3,67–3,72 MB** (0% CPU)
-  * Com `--disable-gpu` ativo: **~73,6 MB** no total na bandeja (antes: **~108 MB**).
-
-**Ideia proposta:**
-Quando o usuário fechar/minimizar o mural para a bandeja **e não houver nenhum Post-it flutuante aberto**, destruir a janela WebView2 principal (usando `RunEvent::ExitRequested` com `api.prevent_exit()` no Tauri para manter o processo vivo), deixando apenas o núcleo Rust + ícone da bandeja + atalhos globais + *watchers* ativos — e recriar a janela sob demanda ao clicar na bandeja ou acionar o atalho global.
-
-**Benefícios:**
-* **Redução drástica de RAM em segundo plano:** de **~73 MB** (com `--disable-gpu`) / **~108 MB** (com GPU) para **~4–10 MB** (economia de ~85–90% de memória ociosa).
-* **Segurança adicional:** enquanto minimizado sem Post-its flutuantes, nenhum DOM com texto decifrado ou cache de imagens em memória do frontend permanece ativo.
-* **Ideal para máquinas com pouca RAM** ou quando o app fica o dia inteiro aberto com *autostart*.
-
-**Desvantagens e trade-offs eventuais:**
-* **Abertura um pouco menos instantânea:** reabrir o mural pela bandeja/atalho passa de instantâneo (`<50 ms` com `show()`) para **~200–400 ms** (tempo de recriar a instância do WebView2 e montar o React).
-* **Perda de estado transitório da interface:** filtro de busca digitado, posição de rolagem, aba de configurações aberta ou rascunho não salvo em modal seriam reiniciados ao fechar para a bandeja (salvo se persistidos explicitamente).
-* **Migração necessária de timers para o Rust:** hoje o bloqueio automático por inatividade (`autoLockMinutes`) e o agendador periódico de sincronização com a nuvem rodam no frontend (`App.tsx`); com o WebView2 destruído, ambos precisariam ser movidos para tarefas em segundo plano no backend Rust (`tokio::spawn`) para continuar funcionando enquanto o app estiver na bandeja.
-* **Ganho anulado enquanto houver Post-it flutuante aberto:** se o usuário mantiver ao menos um Post-it flutuante/ancorado na borda, o WebView2 continua ativo para renderizá-lo (ainda assim, destruir apenas a janela `main` economizaria o `renderer` do mural).
-* **Maior complexidade de ciclo de vida:** exige controle cuidadoso de `ExitRequested` para diferenciar "minimizar para bandeja" de "Sair" de fato (e encerramento do Windows).
-
-**Possível caminho futuro:**
-Implementar como uma opção configurável em *Configurações* (ex.: **"Modo econômico na bandeja (liberar memória ao ocultar)"**), mantendo o comportamento atual instantâneo como padrão ou permitindo alternar conforme a preferência do usuário.
+* No modo padrão instantâneo (`hibernateInTray: false`), ao minimizar o mural principal para a bandeja (`minimize_to_tray`), o app executa apenas `main_win.hide()`, mantendo o WebView2 carregado em memória (~73,6 MB com `--disable-gpu`, antes ~108 MB) com reabertura instantânea (`<50 ms`).
+* Com o **Modo econômico na bandeja** ativado (`hibernateInTray: true`):
+  * Ao fechar o mural para a bandeja (`X`), alternar pelo atalho global (`toggleBoard`) ou iniciar via `--autostart`, a geometria (posição, tamanho e estado maximizado) e o cofre ativo são preservados e a janela WebView2 principal (`main`) é destruída, enquanto `RunEvent::ExitRequested` (`api.prevent_exit()`) mantém vivo apenas o núcleo Rust (~4–10 MB de RAM quando não houver Post-its flutuantes abertos), o ícone da bandeja, os atalhos globais e os *watchers*.
+  * Ao clicar na bandeja, usar o atalho global ou clicar em "Expandir no mural" a partir de um Post-it flutuante, a janela `main` é recriada fora da thread principal (evitando deadlock do WebView2 no Windows) na mesma geometria e já entrega qualquer ação pendente (como abrir a nota específica ou exibir aviso de desbloqueio).
+  * Os cronômetros de **bloqueio automático por inatividade (`autoLockMinutes`)**, **sincronização periódica na nuvem** e **sincronização ao salvar (`sync_on_save`)** foram migrados para o backend Rust (`src-tauri/src/background.rs`), com *heartbeat* leve de atividade do mural e dos Post-its flutuantes, continuando ativos mesmo com o WebView2 hibernado.
+  * Clicar em **"Sair"** na bandeja (ou fechar com `minimizeToTray: false`) encerra o processo normalmente.

@@ -1,4 +1,5 @@
 mod android_biometric;
+mod background;
 mod backup;
 mod cloud;
 mod commands;
@@ -13,8 +14,11 @@ mod sticky;
 mod vault;
 mod watcher;
 
+use std::sync::atomic::AtomicBool;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, RunEvent};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::{
@@ -23,6 +27,7 @@ use tauri::{
     WindowEvent,
 };
 
+use background::BackgroundServices;
 use commands::AppState;
 use vault::VaultManager;
 use watcher::VaultWatcherManager;
@@ -112,6 +117,8 @@ pub fn run() {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let initial_minimize_to_tray = manager.registry.settings.minimize_to_tray;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let initial_hibernate_in_tray = manager.registry.settings.hibernate_in_tray;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let initial_unlocked_dirs: Vec<(String, std::path::PathBuf)> = manager
             .unlocked
             .keys()
@@ -122,7 +129,16 @@ pub fn run() {
             manager: Mutex::new(manager),
             shortcut_statuses: Mutex::new(vec![]),
             watcher: VaultWatcherManager::default(),
+            background: BackgroundServices::default(),
+            is_quitting: AtomicBool::new(false),
+            main_window_creating: AtomicBool::new(false),
+            last_main_geometry: Mutex::new(None),
+            pending_main_action: Mutex::new(None),
         });
+
+        // Start Rust background service (inactivity auto-lock + periodic & on-save cloud sync)
+        // so these continue running even when the main WebView2 is hibernated in the tray.
+        background::start_background_loop(app.handle().clone());
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
@@ -146,6 +162,9 @@ pub fn run() {
                         });
                     }
                     "quit" => {
+                        if let Some(st) = app.try_state::<AppState>() {
+                            st.is_quitting.store(true, Ordering::SeqCst);
+                        }
                         app.exit(0);
                     }
                     _ => {}
@@ -170,11 +189,19 @@ pub fn run() {
             // Register configured global shortcuts
             let _ = shortcuts::apply_global_shortcuts(app.handle(), &initial_shortcuts);
 
-            // If started via Windows autostart and minimize_to_tray is enabled, keep board hidden in tray
+            // If started via Windows autostart and minimize_to_tray is enabled, keep board hidden/hibernated in tray
             let started_via_autostart = std::env::args().any(|a| a == "--autostart");
             if started_via_autostart && initial_minimize_to_tray {
                 if let Some(main_win) = app.get_webview_window("main") {
                     let _ = main_win.hide();
+                    if initial_hibernate_in_tray {
+                        let handle = app.handle().clone();
+                        std::thread::spawn(move || {
+                            if let Some(w) = handle.get_webview_window("main") {
+                                let _ = w.destroy();
+                            }
+                        });
+                    }
                 }
             }
 
@@ -198,20 +225,28 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label().to_string();
                 if label == "main" {
-                    let minimize_to_tray = window
+                    let (minimize_to_tray, hibernate_in_tray) = window
                         .app_handle()
                         .try_state::<AppState>()
                         .and_then(|st| {
-                            st.manager
-                                .lock()
-                                .ok()
-                                .map(|m| m.registry.settings.minimize_to_tray)
+                            st.manager.lock().ok().map(|m| {
+                                (
+                                    m.registry.settings.minimize_to_tray,
+                                    m.registry.settings.hibernate_in_tray,
+                                )
+                            })
                         })
-                        .unwrap_or(true);
+                        .unwrap_or((true, false));
 
                     if minimize_to_tray {
-                        api.prevent_close();
-                        let _ = window.hide();
+                        if hibernate_in_tray {
+                            // Snapshot window geometry and allow WebView2 to destroy cleanly.
+                            // RunEvent::ExitRequested keeps the Rust tray backend alive.
+                            shortcuts::save_main_window_geometry_from_window(window);
+                        } else {
+                            api.prevent_close();
+                            let _ = window.hide();
+                        }
                     }
                 } else if let Some(note_id) = label.strip_prefix("sticky-") {
                     // Explicit Alt+F4 or OS close on a sticky window marks it closed
@@ -225,12 +260,15 @@ pub fn run() {
         });
     }
 
-    builder
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             commands::is_mobile_platform,
             commands::get_default_vaults_dir,
             commands::list_vaults,
             commands::get_active_vault_id,
+            commands::set_active_vault_id,
+            commands::report_user_activity,
+            commands::take_pending_main_action,
             commands::create_vault,
             commands::open_existing_vault,
             commands::remove_vault,
@@ -287,6 +325,31 @@ pub fn run() {
             commands::cloud_sync_vault,
             commands::cloud_import_vault,
         ])
-        .run(tauri::generate_context!())
-        .expect("Failed to start A Note");
+        .build(tauri::generate_context!())
+        .expect("Failed to build A Note");
+
+    app.run(|#[allow(unused_variables)] app_handle, event| {
+        if let RunEvent::ExitRequested { code, api, .. } = event {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if code.is_none() {
+                let keep_alive = app_handle
+                    .try_state::<AppState>()
+                    .map(|st| {
+                        !st.is_quitting.load(Ordering::SeqCst)
+                            && st
+                                .manager
+                                .lock()
+                                .ok()
+                                .map(|m| m.registry.settings.minimize_to_tray)
+                                .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if keep_alive {
+                    api.prevent_exit();
+                }
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let _ = (code, api);
+        }
+    });
 }

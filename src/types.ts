@@ -158,6 +158,15 @@ export interface VaultNotesReloadedEvent {
   conflictsCreated: number;
 }
 
+export interface CloudSyncStatusEvent {
+  vaultId: string;
+  syncing: boolean;
+}
+
+export type PendingMainAction =
+  | { kind: "openNote"; vaultId: string; noteId: string }
+  | { kind: "needUnlockToast" };
+
 export interface VaultSummary {
   id: string;
   name: string;
@@ -216,6 +225,7 @@ export interface AppSettings {
   language: AppLanguage;
   theme: ThemePreset;
   minimizeToTray: boolean;
+  hibernateInTray: boolean;
   autoLockMinutes: number;
   fontFamily: "sans" | "hand" | "mono";
   fontSize: number;
@@ -261,6 +271,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: "auto",
   theme: "classic",
   minimizeToTray: true,
+  hibernateInTray: false,
   autoLockMinutes: 15,
   fontFamily: "sans",
   fontSize: 14,
