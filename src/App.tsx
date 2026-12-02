@@ -2,13 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Archive,
   Cloud,
+  Copy,
+  ExternalLink,
   FolderOpen,
   HardDriveDownload,
   Lock,
   LockOpen,
   PictureInPicture2,
+  Pin,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   StickyNote,
@@ -16,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, clearAllBlobCache, clearBlobCacheForVault } from "./api";
+import { ContextMenu, type ContextMenuEntry } from "./components/ContextMenu";
 import { NoteCard } from "./components/NoteCard";
 import { NoteEditorModal } from "./components/NoteEditorModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
@@ -57,6 +62,11 @@ export default function App() {
   const [showOpenVault, setShowOpenVault] = useState(false);
   const [showImportBackup, setShowImportBackup] = useState(false);
   const [vaultToDelete, setVaultToDelete] = useState<VaultSummary | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    entries: ContextMenuEntry[];
+  } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [cloudSyncing, setCloudSyncing] = useState(false);
@@ -463,6 +473,219 @@ export default function App() {
     }
   };
 
+  const handleChangeNoteColor = async (note: Note, colorId: string) => {
+    await handleSaveNote({ ...note, color: colorId });
+  };
+
+  const openNoteContextMenu = (e: React.MouseEvent, note: Note, inTrash: boolean) => {
+    const isFloating = openStickyIds.includes(note.id);
+    const entries: ContextMenuEntry[] = inTrash
+      ? [
+          {
+            type: "item",
+            id: "open",
+            label: "Visualizar nota",
+            icon: <ExternalLink className="w-3.5 h-3.5" />,
+            onSelect: () => setEditingNote(note),
+          },
+          {
+            type: "item",
+            id: "restore",
+            label: "Restaurar da lixeira",
+            icon: <RotateCcw className="w-3.5 h-3.5" />,
+            onSelect: () => void handleRestore(note),
+          },
+          { type: "divider", id: "div-trash" },
+          {
+            type: "item",
+            id: "delete-perm",
+            label: "Excluir permanentemente",
+            icon: <Trash2 className="w-3.5 h-3.5" />,
+            danger: true,
+            onSelect: () => void handleDeletePermanent(note),
+          },
+        ]
+      : [
+          {
+            type: "item",
+            id: "open",
+            label: "Abrir nota",
+            icon: <ExternalLink className="w-3.5 h-3.5" />,
+            onSelect: () => setEditingNote(note),
+          },
+          {
+            type: "item",
+            id: "sticky",
+            label: isFloating ? "Focar Post-it flutuante" : "Destacar como Post-it flutuante",
+            icon: <PictureInPicture2 className="w-3.5 h-3.5" />,
+            onSelect: () => void handleDetachSticky(note),
+          },
+          { type: "divider", id: "div-1" },
+          {
+            type: "item",
+            id: "pin",
+            label: note.pinned ? "Desafixar do topo" : "Fixar no topo",
+            icon: <Pin className="w-3.5 h-3.5" />,
+            onSelect: () => void handleTogglePin(note),
+          },
+          {
+            type: "item",
+            id: "archive",
+            label: note.archived ? "Desarquivar" : "Arquivar nota",
+            icon: <Archive className="w-3.5 h-3.5" />,
+            onSelect: () => void handleToggleArchive(note),
+          },
+          {
+            type: "item",
+            id: "copy-text",
+            label: "Copiar texto da nota",
+            icon: <Copy className="w-3.5 h-3.5" />,
+            onSelect: () => {
+              const text = [note.title, note.plainText].filter(Boolean).join("\n\n");
+              void navigator.clipboard.writeText(text).then(() => {
+                setToastMsg("Texto da nota copiado para a área de transferência.");
+              });
+            },
+          },
+          { type: "divider", id: "div-colors" },
+          {
+            type: "colors",
+            id: "colors",
+            currentColor: note.color,
+            customColors: settings.customColors,
+            onSelectColor: (colorId) => void handleChangeNoteColor(note, colorId),
+          },
+          { type: "divider", id: "div-danger" },
+          {
+            type: "item",
+            id: "trash",
+            label: "Mover para a lixeira",
+            icon: <Trash2 className="w-3.5 h-3.5" />,
+            danger: true,
+            onSelect: () => void handleMoveToTrash(note),
+          },
+        ];
+
+    setContextMenu({ x: e.clientX, y: e.clientY, entries });
+  };
+
+  const openVaultContextMenu = (e: React.MouseEvent, v: VaultSummary) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const entries: ContextMenuEntry[] = [];
+
+    if (v.id !== activeVaultId) {
+      entries.push({
+        type: "item",
+        id: "select",
+        label: "Abrir cofre",
+        icon: <FolderOpen className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          setActiveVaultId(v.id);
+          setSelectedTag(null);
+          setSection("notes");
+        },
+      });
+    }
+
+    if (v.encrypted && v.unlocked) {
+      entries.push({
+        type: "item",
+        id: "lock",
+        label: "Trancar cofre",
+        icon: <Lock className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          void (async () => {
+            await api.lockVault(v.id);
+            clearBlobCacheForVault(v.id);
+            if (activeVaultId === v.id) {
+              setEditingNote(null);
+              setNotes([]);
+            }
+            await refreshVaults(activeVaultId);
+          })();
+        },
+      });
+    }
+
+    if (v.unlocked && v.cloudSync) {
+      entries.push({
+        type: "item",
+        id: "sync",
+        label: "Sincronizar com a nuvem",
+        icon: <RefreshCw className="w-3.5 h-3.5" />,
+        disabled: cloudSyncing,
+        onSelect: () => {
+          if (cloudSyncInFlightRef.current) return;
+          cloudSyncInFlightRef.current = true;
+          setCloudSyncing(true);
+          void (async () => {
+            try {
+              const rep = await api.cloudSyncVault(v.id);
+              await refreshVaults(activeVaultId);
+              if (activeVaultId === v.id) await loadNotes(v.id);
+              setToastMsg(`Nuvem (${v.name}): ${rep.message}`);
+            } catch (err) {
+              setToastMsg(`Erro na nuvem: ${String(err)}`);
+            } finally {
+              cloudSyncInFlightRef.current = false;
+              setCloudSyncing(false);
+            }
+          })();
+        },
+      });
+    }
+
+    entries.push({
+      type: "item",
+      id: "copy-path",
+      label: "Copiar caminho da pasta",
+      icon: <Copy className="w-3.5 h-3.5" />,
+      onSelect: () => {
+        void navigator.clipboard.writeText(v.path).then(() => {
+          setToastMsg("Caminho da pasta do cofre copiado.");
+        });
+      },
+    });
+
+    entries.push({ type: "divider", id: "div-del" });
+    entries.push({
+      type: "item",
+      id: "delete",
+      label: "Remover / Excluir cofre...",
+      icon: <Trash2 className="w-3.5 h-3.5" />,
+      danger: true,
+      onSelect: () => setVaultToDelete(v),
+    });
+
+    setContextMenu({ x: e.clientX, y: e.clientY, entries });
+  };
+
+  const openBoardContextMenu = (e: React.MouseEvent) => {
+    if (!activeVault || !activeVault.unlocked || section === "trash") return;
+    e.preventDefault();
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      entries: [
+        {
+          type: "item",
+          id: "new-note",
+          label: "Novo Post-it",
+          icon: <Plus className="w-3.5 h-3.5" />,
+          onSelect: createNewNote,
+        },
+        {
+          type: "item",
+          id: "new-floating",
+          label: "Novo Post-it flutuante",
+          icon: <PictureInPicture2 className="w-3.5 h-3.5" />,
+          onSelect: () => void handleQuickFloatingNote(),
+        },
+      ],
+    });
+  };
+
   const handleLockCurrent = async () => {
     if (!activeVault) return;
     await api.lockVault(activeVault.id);
@@ -612,6 +835,7 @@ export default function App() {
               return (
                 <div
                   key={v.id}
+                  onContextMenu={(e) => openVaultContextMenu(e, v)}
                   className={`group w-full rounded-lg flex items-center gap-1 pr-1 text-xs transition ${
                     active
                       ? isModern
@@ -875,7 +1099,10 @@ export default function App() {
             }}
           />
         ) : (
-          <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          <div
+            onContextMenu={openBoardContextMenu}
+            className="flex-1 overflow-y-auto p-5 space-y-6"
+          >
             {/* Trash banner */}
             {section === "trash" && (
               <div
@@ -944,6 +1171,7 @@ export default function App() {
                       onMoveToTrash={(note) => void handleMoveToTrash(note)}
                       onRestore={(note) => void handleRestore(note)}
                       onDeletePermanent={(note) => void handleDeletePermanent(note)}
+                      onContextMenu={(e, note) => openNoteContextMenu(e, note, false)}
                     />
                   ))}
                 </div>
@@ -980,6 +1208,9 @@ export default function App() {
                       onMoveToTrash={(note) => void handleMoveToTrash(note)}
                       onRestore={(note) => void handleRestore(note)}
                       onDeletePermanent={(note) => void handleDeletePermanent(note)}
+                      onContextMenu={(e, note) =>
+                        openNoteContextMenu(e, note, section === "trash")
+                      }
                     />
                   ))}
                 </div>
@@ -1149,6 +1380,16 @@ export default function App() {
             setShowImportBackup(true);
           }}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          theme={theme}
+          entries={contextMenu.entries}
+          onClose={() => setContextMenu(null)}
         />
       )}
 

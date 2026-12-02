@@ -30,6 +30,7 @@ interface NoteCardProps {
   onMoveToTrash: (note: Note) => void;
   onRestore: (note: Note) => void;
   onDeletePermanent: (note: Note) => void;
+  onContextMenu?: (e: React.MouseEvent, note: Note) => void;
 }
 
 export const NoteCard: React.FC<NoteCardProps> = ({
@@ -47,6 +48,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   onMoveToTrash,
   onRestore,
   onDeletePermanent,
+  onContextMenu,
 }) => {
   const appearance = resolveNoteAppearance(note.color, customColors, theme, "card");
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
@@ -92,6 +94,12 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   return (
     <div
       onClick={() => onOpen(note)}
+      onContextMenu={(e) => {
+        if (!onContextMenu) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenu(e, note);
+      }}
       style={appearance.cardStyle}
       className={`group relative border cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:rotate-0 flex flex-col overflow-hidden ${appearance.cardClass} ${shapeClass} ${rotationClass}`}
     >
