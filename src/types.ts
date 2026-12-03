@@ -115,6 +115,7 @@ export interface SyncMergeReport {
   notesAdded: number;
   notesUpdated: number;
   conflictsCreated: number;
+  removedNoteIds: string[];
   syncedAt: string;
 }
 
@@ -155,6 +156,7 @@ export interface VaultNotesReloadedEvent {
   source: string;
   notesAdded: number;
   notesUpdated: number;
+  notesRemoved: number;
   conflictsCreated: number;
 }
 

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,13 +11,14 @@ use crate::backup;
 use crate::crypto::{
     create_key_slot, decrypt_blob, decrypt_payload_bytes, encrypt_blob, encrypt_payload_bytes,
     generate_recovery_key, normalize_recovery_key, sha256_hex, try_unwrap_key_slot, CryptoError,
-    Dek,
+    Dek, BLOB_MAGIC,
 };
+use crate::keyslots::UnwrappedKey;
 use crate::models::{
     AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudSyncConfig,
-    CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, Note, RegistryFile, StickyWindowState,
-    SyncMergeReport, VaultFileEnvelope, VaultPayload, VaultRegistryEntry, VaultSummary,
-    VAULT_MAGIC, VAULT_SCHEMA_VERSION,
+    CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, Note, NoteTombstone, RegistryFile,
+    RevokedKeySlot, StickyWindowState, SyncMergeReport, VaultFileEnvelope, VaultPayload,
+    VaultRegistryEntry, VaultSummary, VAULT_MAGIC, VAULT_SCHEMA_VERSION,
 };
 
 pub const VAULT_FILENAME: &str = "vault.snote";
@@ -44,6 +45,26 @@ pub struct UnlockedVault {
     pub envelope: VaultFileEnvelope,
     pub payload: VaultPayload,
     pub last_disk_hash: String,
+}
+
+/// Result of merging a cloud copy of `vault.snote` into an unlocked vault.
+pub struct RemoteMergeOutcome {
+    pub report: SyncMergeReport,
+    pub should_upload: bool,
+    /// The cloud still holds an unencrypted copy that must be deleted, not just overwritten
+    /// (overwriting would keep it readable in the provider's version history).
+    pub replace_remote: bool,
+}
+
+/// What an external copy of `vault.snote` turned out to be, relative to the unlocked vault.
+enum ForeignPayload {
+    Readable(VaultPayload),
+    /// Our vault is encrypted but the copy is not: anyone able to write to the folder could
+    /// have forged it, so its content is never trusted.
+    OpenCopyOfEncryptedVault,
+    /// Our vault is still open here, but was encrypted on another device.
+    EncryptedElsewhere,
+    Unreadable,
 }
 
 pub struct VaultManager {
@@ -81,6 +102,10 @@ impl VaultManager {
     }
 
     pub fn save_registry(&self) -> Result<(), VaultError> {
+        // Unit tests must never touch the real registry of whoever runs them.
+        if cfg!(test) {
+            return Ok(());
+        }
         let path = Self::registry_path();
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -221,6 +246,7 @@ impl VaultManager {
             vault_id: vault_id.clone(),
             updated_at: now.clone(),
             notes: vec![welcome_note],
+            ..Default::default()
         };
 
         let (envelope, dek, recovery_key) = if encrypted {
@@ -283,6 +309,7 @@ impl VaultManager {
             created_at: now.clone(),
             last_opened_at: now,
             cloud_sync: None,
+            accept_open_remote: false,
         };
 
         self.registry.vaults.push(entry);
@@ -362,6 +389,7 @@ impl VaultManager {
             created_at: now.clone(),
             last_opened_at: now,
             cloud_sync: None,
+            accept_open_remote: false,
         };
         let id = entry.id.clone();
         self.registry.vaults.push(entry);
@@ -411,6 +439,8 @@ impl VaultManager {
         if !envelope.encrypted {
             return self.finish_unlock_vault(vault_id, envelope, None, disk_hash);
         }
+        // The vault may have been encrypted on another device since it was registered here.
+        self.mark_vault_encrypted(vault_id)?;
 
         let raw_secret = secret.unwrap_or_default();
         if raw_secret.is_empty() {
@@ -424,18 +454,24 @@ impl VaultManager {
         }
         let normalized_rec = normalize_recovery_key(&raw_secret);
 
-        let mut unwrapped_dek: Option<Dek> = None;
+        let mut unwrapped: Option<UnwrappedKey> = None;
         for slot in &envelope.key_slots {
             match slot.kind {
                 KeySlotKind::Password => {
                     if let Ok(d) = try_unwrap_key_slot(slot, raw_secret.as_str()) {
-                        unwrapped_dek = Some(d);
+                        unwrapped = Some(UnwrappedKey {
+                            dek: d,
+                            slot_id: slot.id.clone(),
+                        });
                         break;
                     }
                 }
                 KeySlotKind::RecoveryKey => {
                     if let Ok(d) = try_unwrap_key_slot(slot, normalized_rec.as_str()) {
-                        unwrapped_dek = Some(d);
+                        unwrapped = Some(UnwrappedKey {
+                            dek: d,
+                            slot_id: slot.id.clone(),
+                        });
                         break;
                     }
                 }
@@ -443,8 +479,19 @@ impl VaultManager {
             }
         }
 
-        let dek = unwrapped_dek.ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
-        self.finish_unlock_vault(vault_id, envelope, Some(dek), disk_hash)
+        let key = unwrapped.ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
+        self.finish_unlock_vault(vault_id, envelope, Some(key), disk_hash)
+    }
+
+    fn mark_vault_encrypted(&mut self, vault_id: &str) -> Result<(), VaultError> {
+        let Some(entry) = self.registry.vaults.iter_mut().find(|v| v.id == vault_id) else {
+            return Ok(());
+        };
+        if !entry.encrypted {
+            entry.encrypted = true;
+            self.save_registry()?;
+        }
+        Ok(())
     }
 
     /// Completes unlocking an encrypted or open vault once the `Dek` has been unwrapped
@@ -452,28 +499,51 @@ impl VaultManager {
     pub fn finish_unlock_vault(
         &mut self,
         vault_id: &str,
-        envelope: VaultFileEnvelope,
-        dek: Option<Dek>,
+        mut envelope: VaultFileEnvelope,
+        key: Option<UnwrappedKey>,
         disk_hash: String,
     ) -> Result<VaultSummary, VaultError> {
-        let payload = if !envelope.encrypted {
-            envelope
-                .plaintext_payload
-                .clone()
-                .ok_or_else(|| VaultError::Invalid("Cofre aberto sem payload.".into()))?
-        } else {
-            let dek_ref = dek
-                .as_ref()
-                .ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
-            decrypt_envelope_payload(&envelope, dek_ref)?
-        };
-
         let entry = self
             .registry
             .vaults
             .iter_mut()
             .find(|v| v.id == vault_id)
             .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
+
+        // An encrypted vault never becomes open by itself: there is no such feature, so the file
+        // was replaced by someone else. Opening it would save every new note in clear text.
+        if entry.encrypted && !envelope.encrypted {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este cofre é criptografado, mas o arquivo vault.snote na pasta foi trocado por uma versão sem criptografia. Por segurança ele não será aberto. Restaure um backup ou uma versão anterior do arquivo. Se foi você quem trocou o arquivo, remova o cofre da lista e abra a pasta novamente.",
+                    "This vault is encrypted, but the vault.snote file in its folder was replaced by an unencrypted version. For safety it will not be opened. Restore a backup or a previous version of the file. If you replaced the file yourself, remove the vault from the list and open the folder again.",
+                )
+                .into(),
+            ));
+        }
+
+        let (payload, dek) = if !envelope.encrypted {
+            let payload = envelope
+                .plaintext_payload
+                .clone()
+                .ok_or_else(|| VaultError::Invalid("Cofre aberto sem payload.".into()))?;
+            (payload, None)
+        } else {
+            let key = key.ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
+            let payload = decrypt_envelope_payload(&envelope, &key.dek)?;
+            envelope.key_slots = live_key_slots(envelope.key_slots, &payload.revoked_key_slots);
+            if !envelope.key_slots.iter().any(|s| s.id == key.slot_id) {
+                return Err(VaultError::Invalid(
+                    crate::i18n::tr(
+                        "Esta senha ou chave foi revogada. Use o método de desbloqueio atual do cofre.",
+                        "This password or key was revoked. Use the vault's current unlock method.",
+                    )
+                    .into(),
+                ));
+            }
+            (payload, Some(key.dek))
+        };
+
         entry.encrypted = envelope.encrypted;
         entry.last_opened_at = Utc::now().to_rfc3339();
 
@@ -563,6 +633,7 @@ impl VaultManager {
             .position(|s| s.id == slot_id)
             .ok_or_else(|| VaultError::NotFound(format!("KeySlot {}", slot_id)))?;
         let removed = uv.envelope.key_slots.remove(pos);
+        revoke_key_slots(&mut uv.payload, [removed.id.as_str()]);
         persist_unlocked_vault(&vault_path, uv)?;
         Ok(removed.kind)
     }
@@ -646,6 +717,7 @@ impl VaultManager {
             created_at: now.clone(),
             last_opened_at: now,
             cloud_sync: None,
+            accept_open_remote: false,
         };
         self.registry.vaults.push(entry);
         self.registry.active_vault_id = Some(reg_id.clone());
@@ -704,9 +776,7 @@ impl VaultManager {
             None => return Ok(None),
         };
 
-        let mut total_added = 0usize;
-        let mut total_updated = 0usize;
-        let mut total_conflicts = 0usize;
+        let mut total = MergeStats::default();
         let mut need_write_back = false;
         let mut disk_changed = false;
 
@@ -714,29 +784,31 @@ impl VaultManager {
         let raw_bytes = fs::read(&vault_file)?;
         let disk_hash = sha256_hex(&raw_bytes);
         if disk_hash != uv.last_disk_hash {
-            if let Ok(remote_env) = serde_json::from_slice::<VaultFileEnvelope>(&raw_bytes) {
-                if remote_env.magic == VAULT_MAGIC {
-                    let remote_payload_opt = extract_payload_with_dek(&remote_env, uv.dek.as_ref()).ok();
-                    if let Some(remote_payload) = remote_payload_opt {
-                        let (merged, stats) = merge_payloads_detailed(&uv.payload, &remote_payload);
-                        let merged_slots = merge_key_slots(&uv.envelope.key_slots, &remote_env.key_slots);
-                        let slots_changed = merged_slots.len() != remote_env.key_slots.len();
-
-                        uv.payload = merged;
-                        uv.envelope.key_slots = merged_slots;
-                        total_added += stats.notes_added;
-                        total_updated += stats.notes_updated;
-                        total_conflicts += stats.conflicts_created;
+            if let Some(disk_env) = parse_envelope(&raw_bytes) {
+                match read_foreign_payload(&disk_env, uv) {
+                    ForeignPayload::Readable(disk_payload) => {
+                        let stats = merge_foreign_copy(uv, &disk_env, &disk_payload);
                         disk_changed = true;
-
-                        // If local had notes or newer revisions than remote, write merged state back to disk
-                        if stats.local_had_newer || stats.conflicts_created > 0 || slots_changed {
+                        // If local had newer data than disk, write the merged state back
+                        if stats.local_had_newer || stats.conflicts_created > 0 {
                             need_write_back = true;
                         } else {
-                            uv.envelope = remote_env;
                             uv.last_disk_hash = disk_hash;
                         }
+                        total.absorb(stats);
                     }
+                    ForeignPayload::OpenCopyOfEncryptedVault => {
+                        set_aside_rejected_copy(&vault_file, &disk_hash)?;
+                        need_write_back = true;
+                        disk_changed = true;
+                    }
+                    ForeignPayload::EncryptedElsewhere => {
+                        // Everything saved here is already on disk; require the password from now on.
+                        self.unlocked.remove(vault_id);
+                        self.mark_vault_encrypted(vault_id)?;
+                        return Ok(None);
+                    }
+                    ForeignPayload::Unreadable => {}
                 }
             }
         }
@@ -756,30 +828,21 @@ impl VaultManager {
                     continue;
                 }
                 let lower = fname.to_ascii_lowercase();
-                if lower.starts_with("vault") && lower.ends_with(".snote") {
-                    if let Ok(conflict_bytes) = fs::read(&p) {
-                        if let Ok(conflict_env) = serde_json::from_slice::<VaultFileEnvelope>(&conflict_bytes) {
-                            if conflict_env.magic == VAULT_MAGIC {
-                                if let Ok(conflict_payload) =
-                                    extract_payload_with_dek(&conflict_env, uv.dek.as_ref())
-                                {
-                                    let (merged, stats) =
-                                        merge_payloads_detailed(&uv.payload, &conflict_payload);
-                                    uv.payload = merged;
-                                    uv.envelope.key_slots =
-                                        merge_key_slots(&uv.envelope.key_slots, &conflict_env.key_slots);
-                                    total_added += stats.notes_added;
-                                    total_updated += stats.notes_updated;
-                                    total_conflicts += stats.conflicts_created;
-                                    need_write_back = true;
-                                    disk_changed = true;
-                                    // Archive conflict copy so it isn't re-merged repeatedly
-                                    let archived = p.with_extension("snote.merged");
-                                    let _ = fs::rename(&p, &archived);
-                                }
-                            }
-                        }
-                    }
+                if !lower.starts_with("vault") || !lower.ends_with(".snote") {
+                    continue;
+                }
+                let Some(conflict_env) = fs::read(&p).ok().and_then(|b| parse_envelope(&b)) else {
+                    continue;
+                };
+                if let ForeignPayload::Readable(conflict_payload) =
+                    read_foreign_payload(&conflict_env, uv)
+                {
+                    total.absorb(merge_foreign_copy(uv, &conflict_env, &conflict_payload));
+                    need_write_back = true;
+                    disk_changed = true;
+                    // Archive conflict copy so it isn't re-merged repeatedly
+                    let archived = p.with_extension("snote.merged");
+                    let _ = fs::rename(&p, &archived);
                 }
             }
         }
@@ -787,30 +850,34 @@ impl VaultManager {
         if need_write_back {
             persist_unlocked_vault_raw(&vault_path, uv)?;
         }
+        remove_dead_blobs(&vault_path, &uv.payload, &total.freed_blobs);
 
-        if disk_changed && (total_added > 0 || total_updated > 0 || total_conflicts > 0 || need_write_back) {
-            Ok(Some(SyncMergeReport {
-                vault_id: vault_id.to_string(),
-                source: "folder-watcher".to_string(),
-                notes_added: total_added,
-                notes_updated: total_updated,
-                conflicts_created: total_conflicts,
-                synced_at: Utc::now().to_rfc3339(),
-            }))
+        if disk_changed
+            && (need_write_back
+                || total.notes_added > 0
+                || total.notes_updated > 0
+                || total.conflicts_created > 0
+                || !total.removed_note_ids.is_empty())
+        {
+            Ok(Some(total.into_report(vault_id, "folder-watcher")))
         } else {
             Ok(None)
         }
     }
 
     /// Merges remote `vault.snote` bytes downloaded from Google Drive or OneDrive into an unlocked vault.
-    /// Returns `(SyncMergeReport, should_upload_vault_to_cloud)`.
     pub fn merge_remote_envelope_bytes(
         &mut self,
         vault_id: &str,
         remote_bytes: &[u8],
         source: &str,
-    ) -> Result<(SyncMergeReport, bool), VaultError> {
+    ) -> Result<RemoteMergeOutcome, VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
+        let accept_open_remote = self
+            .registry
+            .vaults
+            .iter()
+            .any(|v| v.id == vault_id && v.accept_open_remote);
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
         let remote_env: VaultFileEnvelope = serde_json::from_slice(remote_bytes)?;
@@ -820,30 +887,75 @@ impl VaultManager {
             ));
         }
 
-        let remote_payload = extract_payload_with_dek(&remote_env, uv.dek.as_ref())?;
-        let (merged, stats) = merge_payloads_detailed(&uv.payload, &remote_payload);
-        let merged_slots = merge_key_slots(&uv.envelope.key_slots, &remote_env.key_slots);
-        let slots_diff = merged_slots.len() != remote_env.key_slots.len();
+        let mut replace_remote = false;
+        let remote_payload = match read_foreign_payload(&remote_env, uv) {
+            ForeignPayload::Readable(p) => p,
+            ForeignPayload::OpenCopyOfEncryptedVault
+                if accept_open_remote && remote_env.vault_id == uv.envelope.vault_id =>
+            {
+                replace_remote = true;
+                remote_env
+                    .plaintext_payload
+                    .clone()
+                    .ok_or_else(|| VaultError::Invalid("Cofre aberto sem payload.".into()))?
+            }
+            ForeignPayload::OpenCopyOfEncryptedVault => {
+                return Err(VaultError::Invalid(
+                    crate::i18n::tr(
+                        "Sincronização bloqueada: a cópia deste cofre na nuvem está sem criptografia e pode ter sido adulterada. Seus dados locais não foram alterados. Confira a pasta na nuvem, apague o vault.snote de lá e sincronize de novo.",
+                        "Sync blocked: the cloud copy of this vault is not encrypted and may have been tampered with. Your local data was not changed. Check the cloud folder, delete its vault.snote and sync again.",
+                    )
+                    .into(),
+                ));
+            }
+            ForeignPayload::EncryptedElsewhere => {
+                return Err(VaultError::Invalid(
+                    crate::i18n::tr(
+                        "Este cofre foi criptografado em outro dispositivo. Remova-o da lista neste dispositivo (sem apagar os arquivos da nuvem) e importe-o novamente da nuvem com a senha.",
+                        "This vault was encrypted on another device. Remove it from the list on this device (without deleting the cloud files) and import it from the cloud again with the password.",
+                    )
+                    .into(),
+                ));
+            }
+            ForeignPayload::Unreadable => {
+                return Err(VaultError::Crypto(CryptoError::DecryptionFailed));
+            }
+        };
 
-        uv.payload = merged;
-        uv.envelope.key_slots = merged_slots;
-
-        let should_upload = stats.local_had_newer || stats.conflicts_created > 0 || slots_diff;
-        if stats.notes_added > 0 || stats.notes_updated > 0 || stats.conflicts_created > 0 || should_upload {
+        let stats = merge_foreign_copy(uv, &remote_env, &remote_payload);
+        let should_upload =
+            replace_remote || stats.local_had_newer || stats.conflicts_created > 0;
+        if should_upload || stats.local_changed {
             persist_unlocked_vault_raw(&vault_path, uv)?;
         }
+        remove_dead_blobs(&vault_path, &uv.payload, &stats.freed_blobs);
 
-        Ok((
-            SyncMergeReport {
-                vault_id: vault_id.to_string(),
-                source: source.to_string(),
-                notes_added: stats.notes_added,
-                notes_updated: stats.notes_updated,
-                conflicts_created: stats.conflicts_created,
-                synced_at: Utc::now().to_rfc3339(),
-            },
+        Ok(RemoteMergeOutcome {
+            report: stats.into_report(vault_id, source),
             should_upload,
-        ))
+            replace_remote,
+        })
+    }
+
+    /// Called once the cloud holds the encrypted vault: from here on, unencrypted copies are refused.
+    pub fn clear_accept_open_remote(&mut self, vault_id: &str) -> Result<(), VaultError> {
+        if let Some(entry) = self.registry.vaults.iter_mut().find(|v| v.id == vault_id) {
+            if entry.accept_open_remote {
+                entry.accept_open_remote = false;
+                self.save_registry()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Everything the cloud sync needs to decide, blob by blob, what may be sent, kept or removed.
+    pub fn blob_sync_policy(&self, vault_id: &str) -> Result<BlobSyncPolicy, VaultError> {
+        let uv = self.unlocked.get(vault_id).ok_or(VaultError::Locked)?;
+        Ok(BlobSyncPolicy {
+            encrypted: uv.envelope.encrypted,
+            dek: uv.dek.clone(),
+            dead: dead_blob_hashes(&uv.payload),
+        })
     }
 
     pub fn lock_vault(&mut self, vault_id: &str) {
@@ -933,6 +1045,9 @@ impl VaultManager {
             }
             note.revision = existing.revision + 1;
             *existing = note.clone();
+        } else if uv.payload.deleted_notes.iter().any(|t| t.id == note.id) {
+            // Late autosave from a window that was still showing a permanently deleted note
+            return Err(VaultError::NotFound(format!("Nota {}", note.id)));
         } else {
             if note.sort_order.is_none() {
                 if let Some(min_order) = uv.payload.notes.iter().filter_map(|n| n.sort_order).min()
@@ -1030,9 +1145,9 @@ impl VaultManager {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
-        uv.payload.notes.retain(|n| n.id != note_id);
-        uv.payload.updated_at = Utc::now().to_rfc3339();
+        let freed = bury_notes(&mut uv.payload, |n| n.id == note_id);
         persist_unlocked_vault(&vault_path, uv)?;
+        remove_dead_blobs(&vault_path, &uv.payload, &freed);
         Ok(())
     }
 
@@ -1040,9 +1155,9 @@ impl VaultManager {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
-        uv.payload.notes.retain(|n| n.deleted_at.is_none());
-        uv.payload.updated_at = Utc::now().to_rfc3339();
+        let freed = bury_notes(&mut uv.payload, |n| n.deleted_at.is_some());
         persist_unlocked_vault(&vault_path, uv)?;
+        remove_dead_blobs(&vault_path, &uv.payload, &freed);
         Ok(())
     }
 
@@ -1113,6 +1228,8 @@ impl VaultManager {
             ));
         }
         let vault_path = self.get_vault_path(vault_id)?;
+        // Last chance to merge pending unencrypted edits: after this point they are refused.
+        self.sync_external_disk_change(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         if uv.envelope.encrypted {
             return Err(VaultError::Invalid("Este cofre já está criptografado.".into()));
@@ -1152,9 +1269,11 @@ impl VaultManager {
         uv.envelope.plaintext_payload = None;
         uv.dek = Some(dek);
         persist_unlocked_vault(&vault_path, uv)?;
+        remove_open_merged_copies(&vault_path, &uv.envelope.vault_id);
 
         if let Some(reg) = self.registry.vaults.iter_mut().find(|v| v.id == vault_id) {
             reg.encrypted = true;
+            reg.accept_open_remote = reg.cloud_sync.is_some();
         }
         self.save_registry()?;
         Ok(rec_key)
@@ -1185,13 +1304,11 @@ impl VaultManager {
         )?;
 
         // Replace existing password slot(s) while preserving RecoveryKey and future hardware slots
-        let mut kept: Vec<KeySlot> = uv
-            .envelope
-            .key_slots
-            .iter()
-            .filter(|s| s.kind != KeySlotKind::Password)
-            .cloned()
-            .collect();
+        let (old, mut kept): (Vec<KeySlot>, Vec<KeySlot>) =
+            std::mem::take(&mut uv.envelope.key_slots)
+                .into_iter()
+                .partition(|s| s.kind == KeySlotKind::Password);
+        revoke_key_slots(&mut uv.payload, old.iter().map(|s| s.id.as_str()));
         kept.insert(0, new_slot);
         uv.envelope.key_slots = kept;
 
@@ -1309,7 +1426,190 @@ pub struct MergeStats {
     pub notes_added: usize,
     pub notes_updated: usize,
     pub conflicts_created: usize,
+    /// Notes that existed locally and were permanently deleted on another device.
+    pub removed_note_ids: Vec<String>,
+    /// Local state holds something the other copy lacks, so it must be written / uploaded.
     pub local_had_newer: bool,
+    /// Local state differs from what it was before the merge.
+    pub local_changed: bool,
+    /// Attachments of deleted notes learned in this merge (candidates for removal).
+    pub freed_blobs: Vec<String>,
+}
+
+impl MergeStats {
+    fn absorb(&mut self, other: MergeStats) {
+        self.notes_added += other.notes_added;
+        self.notes_updated += other.notes_updated;
+        self.conflicts_created += other.conflicts_created;
+        self.removed_note_ids.extend(other.removed_note_ids);
+        self.local_had_newer |= other.local_had_newer;
+        self.local_changed |= other.local_changed;
+        self.freed_blobs.extend(other.freed_blobs);
+    }
+
+    fn into_report(self, vault_id: &str, source: &str) -> SyncMergeReport {
+        SyncMergeReport {
+            vault_id: vault_id.to_string(),
+            source: source.to_string(),
+            notes_added: self.notes_added,
+            notes_updated: self.notes_updated,
+            conflicts_created: self.conflicts_created,
+            removed_note_ids: self.removed_note_ids,
+            synced_at: Utc::now().to_rfc3339(),
+        }
+    }
+}
+
+/// True when RFC 3339 timestamp `a` is strictly later than `b`.
+fn is_later(a: &str, b: &str) -> bool {
+    match (
+        chrono::DateTime::parse_from_rfc3339(a),
+        chrono::DateTime::parse_from_rfc3339(b),
+    ) {
+        (Ok(a), Ok(b)) => a > b,
+        _ => a > b,
+    }
+}
+
+/// Union of two tombstone lists, in a canonical order so equal sets compare equal.
+fn merge_tombstones(a: &[NoteTombstone], b: &[NoteTombstone]) -> Vec<NoteTombstone> {
+    let mut by_id: HashMap<&str, NoteTombstone> = HashMap::new();
+    for t in a.iter().chain(b) {
+        match by_id.get_mut(t.id.as_str()) {
+            None => {
+                by_id.insert(&t.id, t.clone());
+            }
+            Some(known) => {
+                if is_later(&t.deleted_at, &known.deleted_at) {
+                    known.deleted_at = t.deleted_at.clone();
+                }
+                known.blob_hashes.extend(t.blob_hashes.iter().cloned());
+            }
+        }
+    }
+    let mut out: Vec<NoteTombstone> = by_id.into_values().collect();
+    for t in &mut out {
+        t.blob_hashes.sort();
+        t.blob_hashes.dedup();
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// Union of two revocation lists, in a canonical order so equal sets compare equal.
+fn merge_revocations(a: &[RevokedKeySlot], b: &[RevokedKeySlot]) -> Vec<RevokedKeySlot> {
+    let mut by_id: HashMap<&str, RevokedKeySlot> = HashMap::new();
+    for r in a.iter().chain(b) {
+        match by_id.get_mut(r.id.as_str()) {
+            None => {
+                by_id.insert(&r.id, r.clone());
+            }
+            Some(known) => {
+                if is_later(&r.revoked_at, &known.revoked_at) {
+                    known.revoked_at = r.revoked_at.clone();
+                }
+            }
+        }
+    }
+    let mut out: Vec<RevokedKeySlot> = by_id.into_values().collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+fn revoke_key_slots<'a>(payload: &mut VaultPayload, ids: impl IntoIterator<Item = &'a str>) {
+    let now = Utc::now().to_rfc3339();
+    let new: Vec<RevokedKeySlot> = ids
+        .into_iter()
+        .map(|id| RevokedKeySlot {
+            id: id.to_string(),
+            revoked_at: now.clone(),
+        })
+        .collect();
+    payload.revoked_key_slots = merge_revocations(&payload.revoked_key_slots, &new);
+    payload.updated_at = now;
+}
+
+/// Drops revoked slots. If two devices each revoked what the other one kept, nothing would be
+/// left and the vault could never be opened again; the slot revoked last is then preserved.
+fn live_key_slots(slots: Vec<KeySlot>, revoked: &[RevokedKeySlot]) -> Vec<KeySlot> {
+    let revoked_at: HashMap<&str, &str> = revoked
+        .iter()
+        .map(|r| (r.id.as_str(), r.revoked_at.as_str()))
+        .collect();
+    let (dead, live): (Vec<KeySlot>, Vec<KeySlot>) = slots
+        .into_iter()
+        .partition(|s| revoked_at.contains_key(s.id.as_str()));
+    if !live.is_empty() {
+        return live;
+    }
+    dead.into_iter()
+        .max_by(|a, b| {
+            (revoked_at[a.id.as_str()], &a.id).cmp(&(revoked_at[b.id.as_str()], &b.id))
+        })
+        .into_iter()
+        .collect()
+}
+
+/// Permanently deletes the matching notes, leaving tombstones behind.
+/// Returns the attachment hashes they referenced.
+fn bury_notes(payload: &mut VaultPayload, matches: impl Fn(&Note) -> bool) -> Vec<String> {
+    let now = Utc::now().to_rfc3339();
+    let (buried, kept): (Vec<Note>, Vec<Note>) = std::mem::take(&mut payload.notes)
+        .into_iter()
+        .partition(|n| matches(n));
+    payload.notes = kept;
+
+    let tombstones: Vec<NoteTombstone> = buried
+        .iter()
+        .map(|n| NoteTombstone {
+            id: n.id.clone(),
+            // Never earlier than the note itself, even if another device's clock runs ahead
+            deleted_at: if is_later(&n.updated_at, &now) {
+                n.updated_at.clone()
+            } else {
+                now.clone()
+            },
+            blob_hashes: n.attachments.iter().map(|a| a.hash.clone()).collect(),
+        })
+        .collect();
+    let freed = tombstones
+        .iter()
+        .flat_map(|t| t.blob_hashes.iter().cloned())
+        .collect();
+    payload.deleted_notes = merge_tombstones(&payload.deleted_notes, &tombstones);
+    payload.updated_at = now;
+    freed
+}
+
+/// Attachments that belonged to deleted notes and are not used by any remaining note.
+fn dead_blob_hashes(payload: &VaultPayload) -> HashSet<String> {
+    let in_use: HashSet<&str> = payload
+        .notes
+        .iter()
+        .flat_map(|n| n.attachments.iter().map(|a| a.hash.as_str()))
+        .collect();
+    payload
+        .deleted_notes
+        .iter()
+        .flat_map(|t| t.blob_hashes.iter())
+        .filter(|h| !in_use.contains(h.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// Removes from disk those `candidates` that are really dead. Limited to hashes freed by the
+/// current operation, so an attachment being re-added right now is not swept away.
+fn remove_dead_blobs(vault_dir: &Path, payload: &VaultPayload, candidates: &[String]) {
+    if candidates.is_empty() {
+        return;
+    }
+    let dead = dead_blob_hashes(payload);
+    for hash in candidates {
+        let filename = format!("{}.sblob", hash);
+        if dead.contains(hash) && is_safe_blob_file(&filename) {
+            let _ = fs::remove_file(vault_dir.join(BLOBS_DIRNAME).join(filename));
+        }
+    }
 }
 
 /// Note-by-note merge helper with detailed statistics (used by folder watcher & cloud sync).
@@ -1318,14 +1618,42 @@ pub fn merge_payloads_detailed(
     remote: &VaultPayload,
 ) -> (VaultPayload, MergeStats) {
     let mut stats = MergeStats::default();
+
+    let mut deleted_notes = merge_tombstones(&local.deleted_notes, &remote.deleted_notes);
+    let deleted_at: HashMap<String, String> = deleted_notes
+        .iter()
+        .map(|t| (t.id.clone(), t.deleted_at.clone()))
+        .collect();
+    // A note edited on another device *after* the deletion survives: the edit is newer.
+    let is_deleted = |n: &Note| {
+        deleted_at
+            .get(&n.id)
+            .is_some_and(|at| !is_later(&n.updated_at, at))
+    };
+    for note in local.notes.iter().chain(&remote.notes) {
+        if is_deleted(note) {
+            if let Some(t) = deleted_notes.iter_mut().find(|t| t.id == note.id) {
+                t.blob_hashes
+                    .extend(note.attachments.iter().map(|a| a.hash.clone()));
+            }
+        }
+    }
+    let deleted_notes = merge_tombstones(&deleted_notes, &[]);
+    let revoked_key_slots =
+        merge_revocations(&local.revoked_key_slots, &remote.revoked_key_slots);
+
     let mut by_id: HashMap<String, Note> = HashMap::new();
-    for note in &local.notes {
+    for note in local.notes.iter().filter(|n| !is_deleted(n)) {
         by_id.insert(note.id.clone(), note.clone());
     }
 
-    let mut seen_remote_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_remote_ids: HashSet<String> = HashSet::new();
 
     for r_note in &remote.notes {
+        if is_deleted(r_note) {
+            stats.local_had_newer = true;
+            continue;
+        }
         seen_remote_ids.insert(r_note.id.clone());
         match by_id.get(&r_note.id) {
             None => {
@@ -1366,10 +1694,37 @@ pub fn merge_payloads_detailed(
         }
     }
 
-    // Check if local has any note that didn't exist on remote at all
-    if local.notes.iter().any(|n| !seen_remote_ids.contains(&n.id)) {
-        stats.local_had_newer = true;
-    }
+    stats.removed_note_ids = local
+        .notes
+        .iter()
+        .filter(|n| !by_id.contains_key(&n.id))
+        .map(|n| n.id.clone())
+        .collect();
+
+    // Anything the local side knows and the remote copy lacks (notes, deletions, revocations)
+    stats.local_had_newer |= by_id.keys().any(|id| {
+        !seen_remote_ids.contains(id) && local.notes.iter().any(|n| &n.id == id)
+    }) || deleted_notes != merge_tombstones(&remote.deleted_notes, &[])
+        || revoked_key_slots != merge_revocations(&remote.revoked_key_slots, &[]);
+
+    stats.local_changed = stats.notes_added > 0
+        || stats.notes_updated > 0
+        || stats.conflicts_created > 0
+        || !stats.removed_note_ids.is_empty()
+        || deleted_notes != merge_tombstones(&local.deleted_notes, &[])
+        || revoked_key_slots != merge_revocations(&local.revoked_key_slots, &[]);
+
+    let known_blobs: HashSet<&String> = local
+        .deleted_notes
+        .iter()
+        .flat_map(|t| &t.blob_hashes)
+        .collect();
+    stats.freed_blobs = deleted_notes
+        .iter()
+        .flat_map(|t| &t.blob_hashes)
+        .filter(|h| !known_blobs.contains(h))
+        .cloned()
+        .collect();
 
     let mut notes: Vec<Note> = by_id.into_values().collect();
     notes.sort_by(|a, b| match (a.sort_order, b.sort_order) {
@@ -1383,23 +1738,145 @@ pub fn merge_payloads_detailed(
         vault_id: local.vault_id.clone(),
         updated_at: Utc::now().to_rfc3339(),
         notes,
+        deleted_notes,
+        revoked_key_slots,
     };
     (payload, stats)
 }
 
-#[allow(dead_code)]
-pub fn merge_payloads(local: &VaultPayload, remote: &VaultPayload) -> VaultPayload {
-    merge_payloads_detailed(local, remote).0
+/// Merges an already authenticated external copy (notes, deletions and key slots) into `uv`.
+fn merge_foreign_copy(
+    uv: &mut UnlockedVault,
+    other_env: &VaultFileEnvelope,
+    other_payload: &VaultPayload,
+) -> MergeStats {
+    let (merged, mut stats) = merge_payloads_detailed(&uv.payload, other_payload);
+    let slots = merge_key_slots(
+        &uv.envelope.key_slots,
+        &other_env.key_slots,
+        &merged.revoked_key_slots,
+    );
+    stats.local_had_newer |= !same_slot_ids(&slots, &other_env.key_slots);
+    stats.local_changed |= !same_slot_ids(&slots, &uv.envelope.key_slots);
+    uv.payload = merged;
+    uv.envelope.key_slots = slots;
+    stats
 }
 
-fn merge_key_slots(local_slots: &[KeySlot], remote_slots: &[KeySlot]) -> Vec<KeySlot> {
+fn merge_key_slots(
+    local_slots: &[KeySlot],
+    remote_slots: &[KeySlot],
+    revoked: &[RevokedKeySlot],
+) -> Vec<KeySlot> {
     let mut merged: Vec<KeySlot> = local_slots.to_vec();
     for r in remote_slots {
         if !merged.iter().any(|l| l.id == r.id) {
             merged.push(r.clone());
         }
     }
-    merged
+    live_key_slots(merged, revoked)
+}
+
+fn same_slot_ids(a: &[KeySlot], b: &[KeySlot]) -> bool {
+    let ids = |s: &[KeySlot]| s.iter().map(|k| k.id.clone()).collect::<HashSet<_>>();
+    ids(a) == ids(b)
+}
+
+fn parse_envelope(bytes: &[u8]) -> Option<VaultFileEnvelope> {
+    serde_json::from_slice::<VaultFileEnvelope>(bytes)
+        .ok()
+        .filter(|env| env.magic == VAULT_MAGIC)
+}
+
+/// Single gate through which any external copy of the vault (disk, conflict file, cloud) is read.
+fn read_foreign_payload(env: &VaultFileEnvelope, uv: &UnlockedVault) -> ForeignPayload {
+    match (&uv.dek, env.encrypted) {
+        (Some(_), false) => ForeignPayload::OpenCopyOfEncryptedVault,
+        (None, true) if env.vault_id == uv.envelope.vault_id => ForeignPayload::EncryptedElsewhere,
+        (None, true) => ForeignPayload::Unreadable,
+        (Some(dek), true) => decrypt_envelope_payload(env, dek)
+            .map(ForeignPayload::Readable)
+            .unwrap_or(ForeignPayload::Unreadable),
+        (None, false) => env
+            .plaintext_payload
+            .clone()
+            .map(ForeignPayload::Readable)
+            .unwrap_or(ForeignPayload::Unreadable),
+    }
+}
+
+/// Keeps a refused unencrypted `vault.snote` next to the vault instead of destroying it:
+/// it may come from an outdated device and hold edits the user wants to recover by hand.
+fn set_aside_rejected_copy(vault_file: &Path, disk_hash: &str) -> Result<(), VaultError> {
+    let short = &disk_hash[..8.min(disk_hash.len())];
+    fs::rename(
+        vault_file,
+        vault_file.with_extension(format!("snote.rejected-{}", short)),
+    )?;
+    Ok(())
+}
+
+/// Deletes conflict copies this app had already merged and archived while the vault was still
+/// open: they would keep the notes readable after encryption is enabled.
+fn remove_open_merged_copies(vault_dir: &Path, vault_id: &str) {
+    let Ok(entries) = fs::read_dir(vault_dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
+        let is_archive = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.to_ascii_lowercase())
+            .is_some_and(|n| n.starts_with("vault") && n.ends_with(".snote.merged"));
+        if !is_archive {
+            continue;
+        }
+        let is_open_copy = fs::read(&path)
+            .ok()
+            .and_then(|b| parse_envelope(&b))
+            .is_some_and(|env| !env.encrypted && env.vault_id == vault_id);
+        if is_open_copy {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+/// Rules applied to each `blobs/*.sblob` during cloud sync.
+///
+/// Blob names are the hash of the *plain* content, so the name alone cannot tell an encrypted
+/// blob from an unencrypted one: the bytes have to be checked.
+pub struct BlobSyncPolicy {
+    pub encrypted: bool,
+    /// `None` on an encrypted vault that is being imported and was not unlocked yet.
+    pub dek: Option<Dek>,
+    /// Hashes whose notes were permanently deleted: never transferred, removed from the cloud.
+    pub dead: HashSet<String>,
+}
+
+impl BlobSyncPolicy {
+    /// Are these bytes a proper blob for this vault (encrypted when it must be, right content)?
+    pub fn is_valid(&self, hash: &str, bytes: &[u8]) -> bool {
+        match (self.encrypted, &self.dek) {
+            (false, _) => sha256_hex(bytes) == hash,
+            (true, Some(dek)) => {
+                decrypt_blob(dek, bytes).is_ok_and(|plain| sha256_hex(&plain) == hash)
+            }
+            (true, None) => bytes.starts_with(BLOB_MAGIC),
+        }
+    }
+
+    /// Turns downloaded bytes into what may be stored locally, or `None` if they must be discarded.
+    /// An unencrypted leftover with the right content is encrypted before touching the disk.
+    pub fn accept_download(&self, hash: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
+        if self.is_valid(hash, &bytes) {
+            return Some(bytes);
+        }
+        let dek = self.dek.as_ref().filter(|_| self.encrypted)?;
+        if sha256_hex(&bytes) != hash {
+            return None;
+        }
+        encrypt_blob(dek, &bytes).ok()
+    }
 }
 
 fn decrypt_envelope_payload(
@@ -1420,44 +1897,43 @@ fn decrypt_envelope_payload(
     Ok(payload)
 }
 
-fn extract_payload_with_dek(
-    envelope: &VaultFileEnvelope,
-    dek: Option<&Dek>,
-) -> Result<VaultPayload, VaultError> {
-    if !envelope.encrypted {
-        envelope
-            .plaintext_payload
-            .clone()
-            .ok_or_else(|| VaultError::Invalid("Cofre aberto sem payload.".into()))
-    } else {
-        let dek = dek.ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
-        decrypt_envelope_payload(envelope, dek)
-    }
-}
-
 /// Persists an unlocked vault, first checking if `vault.snote` on disk changed externally
 /// (e.g. synced by Google Drive Desktop / OneDrive) and merging note-by-note before writing.
 fn persist_unlocked_vault(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<(), VaultError> {
     let vault_file = vault_dir.join(VAULT_FILENAME);
+    let mut freed_blobs = Vec::new();
     if vault_file.exists() && !uv.last_disk_hash.is_empty() {
         if let Ok(raw_bytes) = fs::read(&vault_file) {
             let current_hash = sha256_hex(&raw_bytes);
             if current_hash != uv.last_disk_hash {
-                if let Ok(disk_env) = serde_json::from_slice::<VaultFileEnvelope>(&raw_bytes) {
-                    if disk_env.magic == VAULT_MAGIC {
-                        if let Ok(disk_payload) =
-                            extract_payload_with_dek(&disk_env, uv.dek.as_ref())
-                        {
-                            let (merged, _stats) =
-                                merge_payloads_detailed(&uv.payload, &disk_payload);
-                            uv.payload = merged;
+                if let Some(disk_env) = parse_envelope(&raw_bytes) {
+                    match read_foreign_payload(&disk_env, uv) {
+                        ForeignPayload::Readable(disk_payload) => {
+                            freed_blobs =
+                                merge_foreign_copy(uv, &disk_env, &disk_payload).freed_blobs;
                         }
+                        ForeignPayload::OpenCopyOfEncryptedVault => {
+                            set_aside_rejected_copy(&vault_file, &current_hash)?;
+                        }
+                        ForeignPayload::EncryptedElsewhere => {
+                            // Writing now would replace the encrypted vault by clear text
+                            return Err(VaultError::Invalid(
+                                crate::i18n::tr(
+                                    "Este cofre foi criptografado em outro dispositivo. Destrave-o com a senha para continuar.",
+                                    "This vault was encrypted on another device. Unlock it with the password to continue.",
+                                )
+                                .into(),
+                            ));
+                        }
+                        ForeignPayload::Unreadable => {}
                     }
                 }
             }
         }
     }
-    persist_unlocked_vault_raw(vault_dir, uv)
+    persist_unlocked_vault_raw(vault_dir, uv)?;
+    remove_dead_blobs(vault_dir, &uv.payload, &freed_blobs);
+    Ok(())
 }
 
 fn persist_unlocked_vault_raw(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<(), VaultError> {
@@ -1622,6 +2098,7 @@ mod tests {
                 sample_note("n2", "Só local", "<p>local</p>", 2, "2026-06-01T09:30:00Z"),
                 sample_note("n3", "Empate", "<p>versao A</p>", 3, "2026-06-01T10:00:00Z"),
             ],
+            ..Default::default()
         };
         let remote = VaultPayload {
             version: VAULT_SCHEMA_VERSION,
@@ -1632,6 +2109,7 @@ mod tests {
                 sample_note("n4", "Só remoto", "<p>remote</p>", 1, "2026-06-01T10:02:00Z"),
                 sample_note("n3", "Empate", "<p>versao B</p>", 3, "2026-06-01T10:00:00Z"),
             ],
+            ..Default::default()
         };
 
         let (merged, stats) = merge_payloads_detailed(&local, &remote);
@@ -1699,12 +2177,14 @@ mod tests {
             vault_id: "v1".into(),
             updated_at: "2026-06-01T15:00:00Z".into(),
             notes: vec![n1.clone(), n2.clone(), n3.clone()],
+            ..Default::default()
         };
         let remote = VaultPayload {
             version: VAULT_SCHEMA_VERSION,
             vault_id: "v1".into(),
             updated_at: "2026-06-01T15:00:00Z".into(),
             notes: vec![n3, n2, n1],
+            ..Default::default()
         };
 
         let (merged, _stats) = merge_payloads_detailed(&local, &remote);
@@ -1712,3 +2192,7 @@ mod tests {
         assert_eq!(ids, vec!["n1", "n2", "n3"]);
     }
 }
+
+#[cfg(test)]
+#[path = "vault_security_tests.rs"]
+mod security_tests;

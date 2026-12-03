@@ -30,7 +30,7 @@ Most note-taking apps force you into proprietary clouds, mandatory accounts, sub
 ### Zero-Knowledge Cryptographic Architecture
 * **Modern cryptography:** Key derivation via **Argon2id** (32 MiB memory, 3 iterations) paired with authenticated encryption using **XChaCha20-Poly1305**.
 * **Encrypted metadata:** Not just note bodies — titles, tags, checklists, and attachment filenames are all encrypted inside `vault.snote`. Attachments are individually encrypted as content-addressed `blobs/<sha256>.sblob` files.
-* **DEK / KEK separation with Key Slots:** A random Data Encryption Key (DEK) encrypts your vault, while independent **Key Slots** wrap that DEK. This lets you change your master password or add/revoke unlock methods instantly without re-encrypting your notes or attachments.
+* **DEK / KEK separation with Key Slots:** A random Data Encryption Key (DEK) encrypts your vault, while independent **Key Slots** wrap that DEK. This lets you change your master password or add/revoke unlock methods instantly without re-encrypting your notes or attachments. Revocation syncs to your other devices, but it cannot reach copies made earlier: an old backup or a previous version kept by your cloud provider still opens with the password it had at the time.
 * **Flexible hardware & biometric unlock (Key Slots):**
   * **Master Password** + automatically generated **Recovery Key**
   * **Keyfile** (`.skey` or any file, used standalone or as 2FA combined with your password)
@@ -75,6 +75,7 @@ pnpm tauri dev
 ### Run Tests & Typecheck
 ```powershell
 pnpm build
+pnpm test
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 

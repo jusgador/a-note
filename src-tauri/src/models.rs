@@ -35,13 +35,39 @@ pub struct Note {
     pub sort_order: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Records a permanently deleted note so that merging an older copy of the vault
+/// (cloud, synced folder, other device) cannot bring it back.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteTombstone {
+    pub id: String,
+    pub deleted_at: String,
+    /// Attachments that belonged to the note; removed once no live note references them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blob_hashes: Vec<String>,
+}
+
+/// Records a revoked unlock method (old password, removed keyfile / YubiKey...) so that
+/// merging an older copy of the vault cannot restore it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RevokedKeySlot {
+    pub id: String,
+    pub revoked_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultPayload {
     pub version: u32,
     pub vault_id: String,
     pub updated_at: String,
     pub notes: Vec<Note>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_notes: Vec<NoteTombstone>,
+    /// Kept inside the encrypted payload (not in the envelope) so it is authenticated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revoked_key_slots: Vec<RevokedKeySlot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -179,7 +205,7 @@ pub struct CloudSyncReport {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncMergeReport {
     pub vault_id: String,
@@ -187,6 +213,8 @@ pub struct SyncMergeReport {
     pub notes_added: usize,
     pub notes_updated: usize,
     pub conflicts_created: usize,
+    #[serde(default)]
+    pub removed_note_ids: Vec<String>,
     pub synced_at: String,
 }
 
@@ -257,6 +285,11 @@ pub struct VaultRegistryEntry {
     pub last_opened_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_sync: Option<CloudSyncConfig>,
+    /// Set when encryption was just enabled on a cloud-linked vault: the cloud still holds the
+    /// unencrypted copy, which may be merged (and replaced) until the next successful sync.
+    /// At any other moment an unencrypted copy of an encrypted vault is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accept_open_remote: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -558,6 +591,7 @@ pub struct VaultNotesReloadedEvent {
     pub source: String,
     pub notes_added: usize,
     pub notes_updated: usize,
+    pub notes_removed: usize,
     pub conflicts_created: usize,
 }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Archive,
   Paperclip,
@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { getBlobDataUrl } from "../api";
 import { useI18n } from "../i18n";
+import { sanitizeNoteHtml } from "../sanitize";
 import {
   resolveNoteAppearance,
   type CustomColor,
@@ -67,6 +68,8 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   const { t, locale } = useI18n();
   const appearance = resolveNoteAppearance(note.color, customColors, theme, "card");
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
+
+  const previewHtml = useMemo(() => sanitizeNoteHtml(note.contentHtml), [note.contentHtml]);
 
   const firstImage = note.attachments.find((a) => a.isImage);
   const otherAttachmentsCount = note.attachments.length - (firstImage ? 1 : 0);
@@ -142,7 +145,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
             {note.contentHtml && (
               <div
                 className="note-preview text-[0.92em] leading-relaxed max-h-44 overflow-hidden break-words"
-                dangerouslySetInnerHTML={{ __html: note.contentHtml }}
+                dangerouslySetInnerHTML={{ __html: previewHtml }}
               />
             )}
             {(note.tags.length > 0 || note.attachments.length > 0) && (
@@ -252,7 +255,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
         {note.contentHtml && (
           <div
             className="note-preview text-[0.92em] leading-relaxed opacity-90 max-h-44 overflow-hidden break-words pointer-events-none"
-            dangerouslySetInnerHTML={{ __html: note.contentHtml }}
+            dangerouslySetInnerHTML={{ __html: previewHtml }}
           />
         )}
 

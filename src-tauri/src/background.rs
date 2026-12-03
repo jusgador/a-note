@@ -10,7 +10,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::cloud;
 use crate::commands::AppState;
 use crate::models::{
-    CloudProvider, CloudSyncReport, NoteUpdatedEvent, VaultNotesReloadedEvent,
+    CloudProvider, CloudSyncReport, NoteDeletedEvent, NoteUpdatedEvent, SyncMergeReport,
+    VaultNotesReloadedEvent,
 };
 use crate::shortcuts;
 use crate::sticky;
@@ -282,28 +283,25 @@ pub async fn run_cloud_sync_for_vault(
     };
 
     // 2. Note-by-note merge in VaultManager if remote vault.snote existed
-    let (merge_added, merge_updated, conflicts, should_upload, updated_sticky_notes) = {
+    let (report, should_upload, replace_remote, policy, updated_sticky_notes) = {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
         if !mgr.unlocked.contains_key(vault_id) {
             return Err("Cofre foi trancado durante a sincronização.".into());
         }
-        let res = if let Some(ref remote_bytes) = snap.remote_vault_bytes {
-            let (rep, upload) = mgr
-                .merge_remote_envelope_bytes(vault_id, remote_bytes, source_label)
-                .map_err(|e| e.to_string())?;
-            (
-                rep.notes_added,
-                rep.notes_updated,
-                rep.conflicts_created,
-                upload,
-            )
-        } else {
+        let (report, should_upload, replace_remote) = match snap.remote_vault_bytes {
+            Some(ref remote_bytes) => {
+                let outcome = mgr
+                    .merge_remote_envelope_bytes(vault_id, remote_bytes, source_label)
+                    .map_err(|e| e.to_string())?;
+                (outcome.report, outcome.should_upload, outcome.replace_remote)
+            }
             // Remote doesn't have vault.snote yet -> upload our local vault
-            (0, 0, 0, true)
+            None => (SyncMergeReport::default(), true, false),
         };
+        let policy = mgr.blob_sync_policy(vault_id).map_err(|e| e.to_string())?;
 
         let mut sticky_notes = Vec::new();
-        if res.0 > 0 || res.1 > 0 || res.2 > 0 {
+        if report.notes_added > 0 || report.notes_updated > 0 || report.conflicts_created > 0 {
             let open_ids = sticky::list_currently_open_sticky_ids(app);
             for nid in open_ids {
                 if let Ok(n) = mgr.get_note(vault_id, &nid) {
@@ -311,8 +309,15 @@ pub async fn run_cloud_sync_for_vault(
                 }
             }
         }
-        (res.0, res.1, res.2, res.3, sticky_notes)
+        (report, should_upload, replace_remote, policy, sticky_notes)
     };
+    let (merge_added, merge_updated, conflicts) = (
+        report.notes_added,
+        report.notes_updated,
+        report.conflicts_created,
+    );
+    // Before any network step: even if the upload fails, these notes are already gone locally
+    notify_removed_notes(app, vault_id, &report.removed_note_ids);
 
     // 3. Upload merged vault.snote (if needed) + incremental blobs/*.sblob sync
     let (final_file_id, blobs_uploaded, blobs_downloaded) =
@@ -322,6 +327,8 @@ pub async fn run_cloud_sync_for_vault(
             &local_dir,
             snap.remote_vault_file_id.as_deref(),
             should_upload,
+            replace_remote,
+            &policy,
         )
         .await?;
 
@@ -339,10 +346,14 @@ pub async fn run_cloud_sync_for_vault(
         next_cfg.last_sync_status = Some(msg.clone());
         next_cfg.remote_vault_file_id = final_file_id;
         let _ = mgr.set_cloud_sync(vault_id, Some(next_cfg));
+        if policy.encrypted {
+            let _ = mgr.clear_accept_open_remote(vault_id);
+        }
     }
 
     // 5. Notify main board (if awake) & floating stickies if anything changed
-    if merge_added > 0 || merge_updated > 0 || conflicts > 0 || blobs_downloaded > 0 {
+    let removed = report.removed_note_ids.len();
+    if merge_added > 0 || merge_updated > 0 || removed > 0 || conflicts > 0 || blobs_downloaded > 0 {
         let _ = app.emit(
             "vault:notes-reloaded",
             VaultNotesReloadedEvent {
@@ -350,6 +361,7 @@ pub async fn run_cloud_sync_for_vault(
                 source: source_label.to_string(),
                 notes_added: merge_added,
                 notes_updated: merge_updated,
+                notes_removed: removed,
                 conflicts_created: conflicts,
             },
         );
@@ -380,8 +392,54 @@ pub async fn run_cloud_sync_for_vault(
 
 fn spawn_silent_cloud_sync(app: AppHandle, vault_id: String) {
     tauri::async_runtime::spawn(async move {
-        let _ = run_cloud_sync_for_vault(&app, &vault_id).await;
+        if let Err(e) = run_cloud_sync_for_vault(&app, &vault_id).await {
+            // Nobody is waiting for this result: leave the reason visible in the cloud settings,
+            // otherwise a blocked sync (e.g. tampered cloud copy) would go unnoticed.
+            if let Some(state) = app.try_state::<AppState>() {
+                if let Ok(mut mgr) = state.manager.lock() {
+                    let cfg = mgr.get_vault_entry(&vault_id).and_then(|v| v.cloud_sync);
+                    if let Some(mut cfg) = cfg {
+                        cfg.last_sync_status = Some(e);
+                        let _ = mgr.set_cloud_sync(&vault_id, Some(cfg));
+                    }
+                }
+            }
+        }
     });
+}
+
+/// Closes everything that still shows notes permanently deleted on another device.
+pub fn notify_removed_notes(app: &AppHandle, vault_id: &str, note_ids: &[String]) {
+    if note_ids.is_empty() {
+        return;
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut mgr) = state.manager.lock() {
+            for id in note_ids {
+                let _ = mgr.remove_sticky_state(id);
+            }
+        }
+    }
+    for id in note_ids {
+        let _ = sticky::close_sticky_window(app, id, false);
+        let _ = app.emit(
+            "note:deleted",
+            NoteDeletedEvent {
+                vault_id: vault_id.to_string(),
+                note_id: id.clone(),
+            },
+        );
+    }
+}
+
+/// Reacts to a vault that stopped being unlocked during a merge because another device encrypted it.
+pub fn notify_vault_locked_by_sync(app: &AppHandle, vault_id: &str) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.watcher.unwatch_vault(vault_id);
+        state.background.clear_vault_timers(vault_id);
+    }
+    sticky::hide_stickies_for_vaults(app, &[vault_id.to_string()]);
+    let _ = app.emit("vault:locked", vault_id);
 }
 
 /// Starts the single Rust background loop that handles:

@@ -478,23 +478,34 @@ pub fn read_blob(
 
 #[tauri::command]
 pub fn enable_vault_encryption(
+    app: AppHandle,
     state: State<AppState>,
     vault_id: String,
     password: String,
 ) -> Result<String, String> {
-    let mut mgr = state.manager.lock().map_err(err_str)?;
-    mgr.enable_encryption(&vault_id, password).map_err(err_str)
+    let recovery_key = {
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        mgr.enable_encryption(&vault_id, password).map_err(err_str)?
+    };
+    // Replace the unencrypted copies in the cloud right away instead of at the next edit
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
+    Ok(recovery_key)
 }
 
 #[tauri::command]
 pub fn change_vault_password(
+    app: AppHandle,
     state: State<AppState>,
     vault_id: String,
     new_password: String,
 ) -> Result<(), String> {
-    let mut mgr = state.manager.lock().map_err(err_str)?;
-    mgr.change_password(&vault_id, new_password)
-        .map_err(err_str)
+    {
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        mgr.change_password(&vault_id, new_password)
+            .map_err(err_str)?;
+    }
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -850,11 +861,13 @@ pub async fn sync_vault_folder_now(
     state: State<'_, AppState>,
     vault_id: String,
 ) -> Result<Option<SyncMergeReport>, String> {
-    let (report_opt, updated_sticky_notes) = {
+    let (report_opt, updated_sticky_notes, locked_by_sync) = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
+        let was_unlocked = mgr.unlocked.contains_key(&vault_id);
         let report_opt = mgr
             .sync_external_disk_change(&vault_id)
             .map_err(err_str)?;
+        let locked_by_sync = was_unlocked && !mgr.unlocked.contains_key(&vault_id);
         let mut sticky_notes = Vec::new();
         if report_opt.is_some() {
             let open_ids = sticky::list_currently_open_sticky_ids(&app);
@@ -864,10 +877,14 @@ pub async fn sync_vault_folder_now(
                 }
             }
         }
-        (report_opt, sticky_notes)
+        (report_opt, sticky_notes, locked_by_sync)
     };
+    if locked_by_sync {
+        background::notify_vault_locked_by_sync(&app, &vault_id);
+    }
 
     if let Some(ref rep) = report_opt {
+        background::notify_removed_notes(&app, &vault_id, &rep.removed_note_ids);
         let _ = app.emit(
             "vault:notes-reloaded",
             VaultNotesReloadedEvent {
@@ -875,6 +892,7 @@ pub async fn sync_vault_folder_now(
                 source: rep.source.clone(),
                 notes_added: rep.notes_added,
                 notes_updated: rep.notes_updated,
+                notes_removed: rep.removed_note_ids.len(),
                 conflicts_created: rep.conflicts_created,
             },
         );
@@ -958,7 +976,7 @@ pub async fn unlock_vault_with_keyfile(
             .map_err(err_str)?
     };
     let env_clone = envelope.clone();
-    let dek = tokio::task::spawn_blocking(move || {
+    let key = tokio::task::spawn_blocking(move || {
         keyslots::try_unwrap_with_keyfile(
             &env_clone,
             &PathBuf::from(keyfile_path),
@@ -970,7 +988,7 @@ pub async fn unlock_vault_with_keyfile(
 
     let summary = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
-        mgr.finish_unlock_vault(&vault_id, envelope, Some(dek), disk_hash)
+        mgr.finish_unlock_vault(&vault_id, envelope, Some(key), disk_hash)
             .map_err(err_str)?
     };
     state.background.touch_activity();
@@ -1033,7 +1051,7 @@ pub async fn unlock_vault_with_windows_hello(
     };
 
     let env_clone = envelope.clone();
-    let dek = tokio::task::spawn_blocking(move || {
+    let key = tokio::task::spawn_blocking(move || {
         keyslots::try_unwrap_with_windows_hello(hwnd, &env_clone, &vault_name)
     })
     .await
@@ -1041,7 +1059,7 @@ pub async fn unlock_vault_with_windows_hello(
 
     let summary = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
-        mgr.finish_unlock_vault(&vault_id, envelope, Some(dek), disk_hash)
+        mgr.finish_unlock_vault(&vault_id, envelope, Some(key), disk_hash)
             .map_err(err_str)?
     };
     state.background.touch_activity();
@@ -1096,7 +1114,7 @@ pub async fn unlock_vault_with_fido2(
     };
 
     let env_clone = envelope.clone();
-    let dek = tokio::task::spawn_blocking(move || {
+    let key = tokio::task::spawn_blocking(move || {
         keyslots::try_unwrap_with_fido2(hwnd, &env_clone, slot_id_hint.as_deref())
     })
     .await
@@ -1104,7 +1122,7 @@ pub async fn unlock_vault_with_fido2(
 
     let summary = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
-        mgr.finish_unlock_vault(&vault_id, envelope, Some(dek), disk_hash)
+        mgr.finish_unlock_vault(&vault_id, envelope, Some(key), disk_hash)
             .map_err(err_str)?
     };
     state.background.touch_activity();
@@ -1115,6 +1133,7 @@ pub async fn unlock_vault_with_fido2(
 
 #[tauri::command]
 pub fn remove_vault_key_slot(
+    app: AppHandle,
     state: State<AppState>,
     vault_id: String,
     slot_id: String,
@@ -1126,6 +1145,7 @@ pub fn remove_vault_key_slot(
     if removed_kind == KeySlotKind::WindowsHello {
         keyslots::cleanup_windows_hello_local_secret(&slot_id);
     }
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
     Ok(())
 }
 

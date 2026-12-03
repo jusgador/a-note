@@ -30,7 +30,7 @@ A maioria dos aplicativos de notas obriga você a depender de nuvens proprietár
 ### Arquitetura Criptográfica Zero-Knowledge
 * **Criptografia moderna:** derivação de chave com **Argon2id** (32 MiB de memória, 3 iterações) combinada com criptografia autenticada **XChaCha20-Poly1305**.
 * **Metadados também cifrados:** não apenas o texto das notas — títulos, tags, checklists e nomes de anexos permanecem cifrados dentro de `vault.snote`. Imagens e anexos são cifrados individualmente em `blobs/<sha256>.sblob`.
-* **Separação DEK / KEK com *Key Slots*:** uma chave aleatória de dados (DEK) cifra o cofre, enquanto *Key Slots* independentes protegem essa chave. Assim você pode trocar a senha-mestra ou adicionar/revogar métodos de desbloqueio instantaneamente, sem precisar re-cifrar notas ou anexos.
+* **Separação DEK / KEK com *Key Slots*:** uma chave aleatória de dados (DEK) cifra o cofre, enquanto *Key Slots* independentes protegem essa chave. Assim você pode trocar a senha-mestra ou adicionar/revogar métodos de desbloqueio instantaneamente, sem precisar re-cifrar notas ou anexos. A revogação é sincronizada com os seus outros dispositivos, mas não alcança cópias feitas antes: um backup antigo ou uma versão anterior guardada pelo provedor de nuvem ainda abre com a senha que tinha na época.
 * **Múltiplos métodos de desbloqueio (*Key Slots*):**
   * **Senha-mestra** + **Chave de Recuperação (*Recovery Key*)** gerada automaticamente
   * **Arquivo-Chave (*Keyfile*)** (`.skey` ou qualquer arquivo, sozinho ou como 2FA combinado com senha)
@@ -75,6 +75,7 @@ pnpm tauri dev
 ### Rodar testes e checagem de tipos
 ```powershell
 pnpm build
+pnpm test
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 

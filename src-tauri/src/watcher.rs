@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::background;
 use crate::commands::AppState;
 use crate::models::{NoteUpdatedEvent, VaultNotesReloadedEvent};
 use crate::sticky;
@@ -128,10 +129,13 @@ pub fn trigger_external_merge(app: &AppHandle, vault_id: &str) {
         let Ok(mut mgr) = state.manager.lock() else {
             return;
         };
-        let report_opt = match mgr.sync_external_disk_change(vault_id) {
-            Ok(r) => r,
-            Err(_) => None,
-        };
+        let was_unlocked = mgr.unlocked.contains_key(vault_id);
+        let report_opt = mgr.sync_external_disk_change(vault_id).unwrap_or_default();
+        if was_unlocked && !mgr.unlocked.contains_key(vault_id) {
+            drop(mgr);
+            background::notify_vault_locked_by_sync(app, vault_id);
+            return;
+        }
         if report_opt.is_none() {
             return;
         }
@@ -146,6 +150,7 @@ pub fn trigger_external_merge(app: &AppHandle, vault_id: &str) {
     };
 
     if let Some(report) = report_opt {
+        background::notify_removed_notes(app, vault_id, &report.removed_note_ids);
         let _ = app.emit(
             "vault:notes-reloaded",
             VaultNotesReloadedEvent {
@@ -153,6 +158,7 @@ pub fn trigger_external_merge(app: &AppHandle, vault_id: &str) {
                 source: report.source,
                 notes_added: report.notes_added,
                 notes_updated: report.notes_updated,
+                notes_removed: report.removed_note_ids.len(),
                 conflicts_created: report.conflicts_created,
             },
         );

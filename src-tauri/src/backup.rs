@@ -246,7 +246,7 @@ mod tests {
             version: VAULT_SCHEMA_VERSION,
             vault_id: "vault-test-1".into(),
             updated_at: Utc::now().to_rfc3339(),
-            notes: vec![],
+            ..Default::default()
         };
         let (nonce, ct) = encrypt_payload_bytes(&dek, &serde_json::to_vec(&payload).unwrap()).unwrap();
         let env = VaultFileEnvelope {

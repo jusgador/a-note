@@ -12,6 +12,13 @@ use crate::crypto::{
 use crate::dpapi;
 use crate::models::{AuthCapabilities, KeySlot, KeySlotKind, VaultFileEnvelope};
 
+/// A vault key recovered through a key slot, plus which slot released it, so the caller can
+/// refuse slots that were revoked on another device.
+pub struct UnwrappedKey {
+    pub dek: Dek,
+    pub slot_id: String,
+}
+
 const HELLO_STORE_FILENAME: &str = "hello_slots.json";
 
 pub fn device_name() -> String {
@@ -108,7 +115,7 @@ pub fn try_unwrap_with_keyfile(
     envelope: &VaultFileEnvelope,
     keyfile_path: &Path,
     password: Option<&str>,
-) -> Result<Dek, String> {
+) -> Result<UnwrappedKey, String> {
     let bytes = fs::read(keyfile_path)
         .map_err(|e| format!("Não foi possível ler o arquivo-chave: {}", e))?;
     if bytes.is_empty() {
@@ -129,21 +136,27 @@ pub fn try_unwrap_with_keyfile(
     let mut solo_secret = derive_keyfile_secret(&bytes, None);
     let mut combo_secret = pwd.map(|p| derive_keyfile_secret(&bytes, Some(p)));
 
-    let mut found: Option<Dek> = None;
+    let mut found: Option<UnwrappedKey> = None;
     let mut saw_2fa_without_pwd = false;
 
     for slot in &keyfile_slots {
         if slot.requires_password {
             if let Some(ref c) = combo_secret {
                 if let Ok(dek) = try_unwrap_key_slot_bytes(slot, c) {
-                    found = Some(dek);
+                    found = Some(UnwrappedKey {
+                        dek,
+                        slot_id: slot.id.clone(),
+                    });
                     break;
                 }
             } else {
                 saw_2fa_without_pwd = true;
             }
         } else if let Ok(dek) = try_unwrap_key_slot_bytes(slot, &solo_secret) {
-            found = Some(dek);
+            found = Some(UnwrappedKey {
+                dek,
+                slot_id: slot.id.clone(),
+            });
             break;
         }
     }
@@ -153,8 +166,8 @@ pub fn try_unwrap_with_keyfile(
         c.zeroize();
     }
 
-    if let Some(dek) = found {
-        return Ok(dek);
+    if let Some(key) = found {
+        return Ok(key);
     }
 
     if saw_2fa_without_pwd {
@@ -407,7 +420,7 @@ pub fn try_unwrap_with_windows_hello(
     hwnd_raw: Option<isize>,
     envelope: &VaultFileEnvelope,
     vault_name: &str,
-) -> Result<Dek, String> {
+) -> Result<UnwrappedKey, String> {
     let store = load_hello_store();
     let matching_slots: Vec<(&KeySlot, &String)> = envelope
         .key_slots
@@ -448,7 +461,10 @@ pub fn try_unwrap_with_windows_hello(
                     let res = try_unwrap_key_slot_bytes(slot, &secret);
                     secret.zeroize();
                     if let Ok(dek) = res {
-                        return Ok(dek);
+                        return Ok(UnwrappedKey {
+                            dek,
+                            slot_id: slot.id.clone(),
+                        });
                     }
                 }
                 Err(e) => {
@@ -486,7 +502,10 @@ pub fn try_unwrap_with_windows_hello(
                 let res = try_unwrap_key_slot_bytes(slot, &secret);
                 secret.zeroize();
                 if let Ok(dek) = res {
-                    return Ok(dek);
+                    return Ok(UnwrappedKey {
+                        dek,
+                        slot_id: slot.id.clone(),
+                    });
                 }
             }
         }
@@ -1067,7 +1086,7 @@ pub fn try_unwrap_with_fido2(
     hwnd_raw: Option<isize>,
     envelope: &VaultFileEnvelope,
     slot_id_hint: Option<&str>,
-) -> Result<Dek, String> {
+) -> Result<UnwrappedKey, String> {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (hwnd_raw, envelope, slot_id_hint);
@@ -1114,7 +1133,10 @@ pub fn try_unwrap_with_fido2(
                     let res = try_unwrap_key_slot_bytes(slot, &hmac_secret);
                     hmac_secret.zeroize();
                     if let Ok(dek) = res {
-                        return Ok(dek);
+                        return Ok(UnwrappedKey {
+                            dek,
+                            slot_id: slot.id.clone(),
+                        });
                     }
                     last_err = "O segredo retornado pela chave FIDO2 não corresponde ao cofre.".into();
                 }

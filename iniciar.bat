@@ -58,6 +58,11 @@ if /i "%~1"=="test" (
         pause
         exit /b 1
     )
+    call pnpm test
+    if errorlevel 1 (
+        pause
+        exit /b 1
+    )
     cargo test --manifest-path src-tauri\Cargo.toml
     if errorlevel 1 (
         pause

@@ -17,7 +17,8 @@ use crate::dpapi;
 use crate::models::{
     CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig, OAuthClientSettings,
 };
-use crate::vault::{BLOBS_DIRNAME, VAULT_FILENAME};
+use crate::models::VaultFileEnvelope;
+use crate::vault::{BlobSyncPolicy, BLOBS_DIRNAME, VAULT_FILENAME};
 
 const CLOUD_TOKENS_FILENAME: &str = "cloud_tokens.dat";
 const APP_CLOUD_ROOT_FOLDER: &str = "A Note";
@@ -672,6 +673,9 @@ async fn get_valid_access_token(
 struct GDriveFile {
     id: String,
     name: String,
+    /// Drive sends int64 values as strings; absent for folders and when not requested.
+    #[serde(default)]
+    size: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -762,7 +766,7 @@ async fn gdrive_list_children(
         .query(&[
             ("q", q.as_str()),
             ("pageSize", "1000"),
-            ("fields", "files(id,name)"),
+            ("fields", "files(id,name,size)"),
         ])
         .send()
         .await
@@ -938,6 +942,8 @@ struct OneDriveItem {
     id: String,
     name: String,
     folder: Option<serde_json::Value>,
+    #[serde(default)]
+    size: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1010,7 +1016,7 @@ async fn onedrive_list_children(
 ) -> Result<Vec<OneDriveItem>, String> {
     let resp = http
         .get(format!(
-            "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder",
+            "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder,size",
             MS_GRAPH_API, parent_id
         ))
         .bearer_auth(token)
@@ -1079,7 +1085,7 @@ async fn onedrive_list_children_opt(
 ) -> Result<Option<Vec<OneDriveItem>>, String> {
     let resp = http
         .get(format!(
-            "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder",
+            "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder,size",
             MS_GRAPH_API, parent_id
         ))
         .bearer_auth(token)
@@ -1288,157 +1294,282 @@ pub async fn download_remote_vault_snapshot(
     }
 }
 
+struct RemoteBlob {
+    id: String,
+    size: Option<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BlobAction {
+    /// Local blob missing in the cloud.
+    Upload { name: String },
+    /// Cloud blob missing locally.
+    Download { name: String, id: String },
+    /// Same name but different content size: one side is an unencrypted leftover or is corrupt.
+    Reconcile {
+        name: String,
+        mismatched: Vec<String>,
+        has_match: bool,
+    },
+    /// Attachment of a permanently deleted note.
+    DeleteRemote { id: String },
+}
+
+/// Decides what to do with each blob. Names alone are not enough: they are the hash of the plain
+/// content, so enabling encryption changes the bytes (and the size) but not the name.
+fn plan_blob_sync(
+    local: &HashMap<String, u64>,
+    remote: &HashMap<String, Vec<RemoteBlob>>,
+    dead: &HashSet<String>,
+) -> Vec<BlobAction> {
+    let is_dead = |name: &str| dead.contains(name.trim_end_matches(".sblob"));
+    let mut actions = Vec::new();
+
+    for (name, copies) in remote {
+        if is_dead(name) {
+            actions.extend(copies.iter().map(|c| BlobAction::DeleteRemote { id: c.id.clone() }));
+            continue;
+        }
+        let Some(local_size) = local.get(name) else {
+            actions.extend(copies.first().map(|c| BlobAction::Download {
+                name: name.clone(),
+                id: c.id.clone(),
+            }));
+            continue;
+        };
+        let (matching, mismatched): (Vec<&RemoteBlob>, Vec<&RemoteBlob>) = copies
+            .iter()
+            .partition(|c| c.size.is_none_or(|s| s == *local_size));
+        if !mismatched.is_empty() {
+            actions.push(BlobAction::Reconcile {
+                name: name.clone(),
+                mismatched: mismatched.iter().map(|c| c.id.clone()).collect(),
+                has_match: !matching.is_empty(),
+            });
+        }
+    }
+    for name in local.keys() {
+        if !remote.contains_key(name) && !is_dead(name) {
+            actions.push(BlobAction::Upload { name: name.clone() });
+        }
+    }
+    actions
+}
+
+/// Provider-independent access to the files of a cloud folder.
+struct CloudFiles<'a> {
+    http: &'a Client,
+    token: &'a str,
+    provider: &'a CloudProvider,
+}
+
+impl CloudFiles<'_> {
+    async fn find_folder(&self, parent_id: &str, name: &str) -> Result<Option<String>, String> {
+        Ok(match self.provider {
+            CloudProvider::GoogleDrive => {
+                gdrive_find_child(self.http, self.token, Some(parent_id), name, true)
+                    .await?
+                    .map(|f| f.id)
+            }
+            CloudProvider::OneDrive => onedrive_list_children(self.http, self.token, parent_id)
+                .await?
+                .into_iter()
+                .find(|i| i.folder.is_some() && i.name == name)
+                .map(|i| i.id),
+        })
+    }
+
+    async fn create_folder(&self, parent_id: &str, name: &str) -> Result<String, String> {
+        Ok(match self.provider {
+            CloudProvider::GoogleDrive => {
+                gdrive_create_folder(self.http, self.token, Some(parent_id), name)
+                    .await?
+                    .id
+            }
+            CloudProvider::OneDrive => {
+                onedrive_create_subfolder(self.http, self.token, parent_id, name)
+                    .await?
+                    .id
+            }
+        })
+    }
+
+    async fn list_blobs(&self, folder_id: &str) -> Result<HashMap<String, Vec<RemoteBlob>>, String> {
+        let files: Vec<(String, RemoteBlob)> = match self.provider {
+            CloudProvider::GoogleDrive => {
+                gdrive_list_children(self.http, self.token, folder_id, false)
+                    .await?
+                    .into_iter()
+                    .map(|f| {
+                        let size = f.size.and_then(|s| s.parse().ok());
+                        (f.name, RemoteBlob { id: f.id, size })
+                    })
+                    .collect()
+            }
+            CloudProvider::OneDrive => onedrive_list_children(self.http, self.token, folder_id)
+                .await?
+                .into_iter()
+                .filter(|i| i.folder.is_none())
+                .map(|i| {
+                    (
+                        i.name,
+                        RemoteBlob {
+                            id: i.id,
+                            size: i.size,
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let mut by_name: HashMap<String, Vec<RemoteBlob>> = HashMap::new();
+        for (name, blob) in files {
+            if is_safe_blob_filename(&name) {
+                by_name.entry(name).or_default().push(blob);
+            }
+        }
+        Ok(by_name)
+    }
+
+    /// Updates `existing_id` when given (Google Drive), otherwise creates the file.
+    async fn upload(
+        &self,
+        folder_id: &str,
+        existing_id: Option<&str>,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, String> {
+        match self.provider {
+            CloudProvider::GoogleDrive => {
+                gdrive_upload_bytes(self.http, self.token, folder_id, existing_id, name, bytes).await
+            }
+            CloudProvider::OneDrive => {
+                onedrive_upload_bytes(self.http, self.token, folder_id, name, bytes).await
+            }
+        }
+    }
+
+    async fn download(&self, id: &str) -> Result<Vec<u8>, String> {
+        match self.provider {
+            CloudProvider::GoogleDrive => gdrive_download_bytes(self.http, self.token, id).await,
+            CloudProvider::OneDrive => onedrive_download_bytes(self.http, self.token, id).await,
+        }
+    }
+
+    async fn delete(&self, id: &str) -> Result<bool, String> {
+        match self.provider {
+            CloudProvider::GoogleDrive => gdrive_delete_item(self.http, self.token, id).await,
+            CloudProvider::OneDrive => onedrive_delete_item(self.http, self.token, id).await,
+        }
+    }
+}
+
+fn blob_hash(name: &str) -> &str {
+    name.trim_end_matches(".sblob")
+}
+
 /// Step 2 of bidirectional cloud sync: uploads merged `vault.snote` (if needed) and
-/// performs incremental bidirectional sync of immutable encrypted `blobs/*.sblob`.
+/// performs incremental bidirectional sync of `blobs/*.sblob` under `policy`.
+///
+/// `replace_remote` deletes the cloud `vault.snote` before sending ours, instead of overwriting
+/// it, so an unencrypted copy does not survive in the provider's version history.
 pub async fn finish_cloud_sync_upload_and_blobs(
     cfg: &CloudSyncConfig,
     token: &str,
     local_vault_dir: &Path,
     remote_vault_file_id: Option<&str>,
     upload_vault: bool,
+    replace_remote: bool,
+    policy: &BlobSyncPolicy,
 ) -> Result<(Option<String>, usize, usize), String> {
     let http = Client::new();
+    let files = CloudFiles {
+        http: &http,
+        token,
+        provider: &cfg.provider,
+    };
     let mut final_vault_file_id = remote_vault_file_id.map(|s| s.to_string());
 
     // 1. Upload vault.snote if needed
     if upload_vault {
         let local_bytes = fs::read(local_vault_dir.join(VAULT_FILENAME))
             .map_err(|e| format!("Erro ao ler vault.snote local: {}", e))?;
-        let new_id = match cfg.provider {
-            CloudProvider::GoogleDrive => {
-                gdrive_upload_bytes(
-                    &http,
-                    token,
-                    &cfg.remote_folder_id,
-                    remote_vault_file_id,
-                    VAULT_FILENAME,
-                    local_bytes,
-                )
-                .await?
-            }
-            CloudProvider::OneDrive => {
-                onedrive_upload_bytes(
-                    &http,
-                    token,
-                    &cfg.remote_folder_id,
-                    VAULT_FILENAME,
-                    local_bytes,
-                )
-                .await?
-            }
-        };
-        final_vault_file_id = Some(new_id);
-    }
+        ensure_uploadable_vault(&local_bytes, policy.encrypted)?;
 
-    // 2. Incremental sync of immutable blobs/*.sblob
-    let local_blobs_dir = local_vault_dir.join(BLOBS_DIRNAME);
-    let mut local_blobs: HashSet<String> = HashSet::new();
-    if local_blobs_dir.exists() && local_blobs_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&local_blobs_dir) {
-            for e in entries.flatten() {
-                if let Some(name) = e.file_name().to_str() {
-                    if is_safe_blob_filename(name) {
-                        local_blobs.insert(name.to_string());
-                    }
-                }
+        let mut existing_id = remote_vault_file_id;
+        if replace_remote {
+            if let Some(old_id) = existing_id.take() {
+                files.delete(old_id).await?;
             }
         }
+        final_vault_file_id = Some(
+            files
+                .upload(&cfg.remote_folder_id, existing_id, VAULT_FILENAME, local_bytes)
+                .await?,
+        );
     }
+
+    // 2. Incremental sync of blobs/*.sblob
+    let local_blobs_dir = local_vault_dir.join(BLOBS_DIRNAME);
+    let local_blobs = list_local_blobs(&local_blobs_dir);
 
     let mut blobs_uploaded = 0usize;
     let mut blobs_downloaded = 0usize;
 
-    match cfg.provider {
-        CloudProvider::GoogleDrive => {
-            let remote_blobs_folder = gdrive_find_child(
-                &http,
-                token,
-                Some(&cfg.remote_folder_id),
-                BLOBS_DIRNAME,
-                true,
-            )
-            .await?;
+    let remote_folder_id = match files.find_folder(&cfg.remote_folder_id, BLOBS_DIRNAME).await? {
+        Some(id) => id,
+        None if !local_blobs.is_empty() => {
+            files
+                .create_folder(&cfg.remote_folder_id, BLOBS_DIRNAME)
+                .await?
+        }
+        None => return Ok((final_vault_file_id, 0, 0)),
+    };
+    let remote_blobs = files.list_blobs(&remote_folder_id).await?;
 
-            let remote_folder_id = match remote_blobs_folder {
-                Some(f) => Some(f.id),
-                None if !local_blobs.is_empty() => {
-                    let created =
-                        gdrive_create_folder(&http, token, Some(&cfg.remote_folder_id), BLOBS_DIRNAME)
-                            .await?;
-                    Some(created.id)
-                }
-                None => None,
-            };
-
-            if let Some(rb_id) = remote_folder_id {
-                let remote_files = gdrive_list_children(&http, token, &rb_id, false).await?;
-                let remote_map: HashMap<String, String> = remote_files
-                    .into_iter()
-                    .filter(|f| is_safe_blob_filename(&f.name))
-                    .map(|f| (f.name, f.id))
-                    .collect();
-
-                // Upload local blobs missing on Drive
-                for name in &local_blobs {
-                    if !remote_map.contains_key(name) {
-                        let bytes = fs::read(local_blobs_dir.join(name))
-                            .map_err(|e| format!("Erro ao ler anexo local {}: {}", name, e))?;
-                        gdrive_upload_bytes(&http, token, &rb_id, None, name, bytes).await?;
-                        blobs_uploaded += 1;
-                    }
-                }
-
-                // Download Drive blobs missing locally
-                for (name, fid) in &remote_map {
-                    if !local_blobs.contains(name) {
-                        fs::create_dir_all(&local_blobs_dir).map_err(|e| e.to_string())?;
-                        let bytes = gdrive_download_bytes(&http, token, fid).await?;
-                        fs::write(local_blobs_dir.join(name), bytes).map_err(|e| e.to_string())?;
-                        blobs_downloaded += 1;
-                    }
+    for action in plan_blob_sync(&local_blobs, &remote_blobs, &policy.dead) {
+        match action {
+            BlobAction::DeleteRemote { id } => {
+                files.delete(&id).await?;
+            }
+            BlobAction::Upload { name } => {
+                let bytes = read_local_blob(&local_blobs_dir, &name)?;
+                // Never send an unencrypted or corrupt attachment
+                if policy.is_valid(blob_hash(&name), &bytes) {
+                    files.upload(&remote_folder_id, None, &name, bytes).await?;
+                    blobs_uploaded += 1;
                 }
             }
-        }
-        CloudProvider::OneDrive => {
-            let root_children = onedrive_list_children(&http, token, &cfg.remote_folder_id).await?;
-            let remote_blobs_folder = root_children
-                .into_iter()
-                .find(|c| c.folder.is_some() && c.name == BLOBS_DIRNAME);
-
-            let remote_folder_id = match remote_blobs_folder {
-                Some(f) => Some(f.id),
-                None if !local_blobs.is_empty() => {
-                    let created =
-                        onedrive_create_subfolder(&http, token, &cfg.remote_folder_id, BLOBS_DIRNAME)
-                            .await?;
-                    Some(created.id)
+            BlobAction::Download { name, id } => {
+                let bytes = files.download(&id).await?;
+                if let Some(bytes) = policy.accept_download(blob_hash(&name), bytes) {
+                    write_local_blob(&local_blobs_dir, &name, &bytes)?;
+                    blobs_downloaded += 1;
                 }
-                None => None,
-            };
-
-            if let Some(rb_id) = remote_folder_id {
-                let remote_items = onedrive_list_children(&http, token, &rb_id).await?;
-                let remote_map: HashMap<String, String> = remote_items
-                    .into_iter()
-                    .filter(|i| i.folder.is_none() && is_safe_blob_filename(&i.name))
-                    .map(|i| (i.name, i.id))
-                    .collect();
-
-                for name in &local_blobs {
-                    if !remote_map.contains_key(name) {
-                        let bytes = fs::read(local_blobs_dir.join(name))
-                            .map_err(|e| format!("Erro ao ler anexo local {}: {}", name, e))?;
-                        onedrive_upload_bytes(&http, token, &rb_id, name, bytes).await?;
+            }
+            BlobAction::Reconcile {
+                name,
+                mismatched,
+                has_match,
+            } => {
+                let bytes = read_local_blob(&local_blobs_dir, &name)?;
+                if policy.is_valid(blob_hash(&name), &bytes) {
+                    // Ours is verified, so the cloud copy is the bad one. Delete instead of
+                    // overwriting to keep it out of the version history.
+                    for id in &mismatched {
+                        files.delete(id).await?;
+                    }
+                    if !has_match {
+                        files.upload(&remote_folder_id, None, &name, bytes).await?;
                         blobs_uploaded += 1;
                     }
-                }
-
-                for (name, fid) in &remote_map {
-                    if !local_blobs.contains(name) {
-                        fs::create_dir_all(&local_blobs_dir).map_err(|e| e.to_string())?;
-                        let bytes = onedrive_download_bytes(&http, token, fid).await?;
-                        fs::write(local_blobs_dir.join(name), bytes).map_err(|e| e.to_string())?;
-                        blobs_downloaded += 1;
+                } else {
+                    for id in &mismatched {
+                        let remote_bytes = files.download(id).await?;
+                        if let Some(good) = policy.accept_download(blob_hash(&name), remote_bytes) {
+                            write_local_blob(&local_blobs_dir, &name, &good)?;
+                            blobs_downloaded += 1;
+                            break;
+                        }
                     }
                 }
             }
@@ -1446,6 +1577,43 @@ pub async fn finish_cloud_sync_upload_and_blobs(
     }
 
     Ok((final_vault_file_id, blobs_uploaded, blobs_downloaded))
+}
+
+/// Last check before `vault.snote` leaves the device: an encrypted vault is never sent in clear.
+fn ensure_uploadable_vault(bytes: &[u8], must_be_encrypted: bool) -> Result<(), String> {
+    let env: VaultFileEnvelope = serde_json::from_slice(bytes)
+        .map_err(|e| format!("vault.snote local inválido: {}", e))?;
+    if must_be_encrypted && !env.encrypted {
+        return Err(crate::i18n::tr(
+            "Envio bloqueado: o vault.snote local está sem criptografia, mas o cofre é criptografado.",
+            "Upload blocked: the local vault.snote is not encrypted, but the vault is.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn list_local_blobs(dir: &Path) -> HashMap<String, u64> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return HashMap::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_string();
+            let size = e.metadata().ok()?.len();
+            is_safe_blob_filename(&name).then_some((name, size))
+        })
+        .collect()
+}
+
+fn read_local_blob(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+    fs::read(dir.join(name)).map_err(|e| format!("Erro ao ler anexo local {}: {}", name, e))
+}
+
+fn write_local_blob(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join(name), bytes).map_err(|e| e.to_string())
 }
 
 /// Downloads an entire existing cloud vault (`vault.snote` + `blobs/*.sblob`) into `target_dir`.
@@ -1474,15 +1642,27 @@ pub async fn download_cloud_vault_to_dir(
         "A pasta escolhida na nuvem ainda não contém um arquivo vault.snote.".to_string()
     })?;
 
+    let envelope: VaultFileEnvelope = serde_json::from_slice(&vault_bytes)
+        .map_err(|e| format!("Arquivo vault.snote remoto inválido: {}", e))?;
+
     fs::create_dir_all(target_dir).map_err(|e| e.to_string())?;
     fs::write(target_dir.join(VAULT_FILENAME), &vault_bytes).map_err(|e| e.to_string())?;
 
+    // Not unlocked yet: encrypted blobs can only be checked by their header. Anything skipped
+    // here is fetched and fully verified by the first sync after unlocking.
+    let policy = BlobSyncPolicy {
+        encrypted: envelope.encrypted,
+        dek: None,
+        dead: HashSet::new(),
+    };
     let (vault_fid, _up, downloaded_blobs) = finish_cloud_sync_upload_and_blobs(
         &tmp_cfg,
         &snap.token,
         target_dir,
         snap.remote_vault_file_id.as_deref(),
         false,
+        false,
+        &policy,
     )
     .await?;
 
@@ -1659,6 +1839,93 @@ mod tests {
         let err =
             parse_oauth_callback_request("GET /callback?error=access_denied HTTP/1.1").unwrap_err();
         assert!(err.contains("access_denied"));
+    }
+
+    fn remote(list: &[(&str, &str, u64)]) -> HashMap<String, Vec<RemoteBlob>> {
+        let mut map: HashMap<String, Vec<RemoteBlob>> = HashMap::new();
+        for (name, id, size) in list {
+            map.entry(name.to_string()).or_default().push(RemoteBlob {
+                id: id.to_string(),
+                size: Some(*size),
+            });
+        }
+        map
+    }
+
+    #[test]
+    fn blob_with_same_name_but_other_size_is_not_considered_synced() {
+        // Encrypting a blob adds 48 bytes and keeps its name
+        let local = HashMap::from([("aa.sblob".to_string(), 148u64)]);
+        let plan = plan_blob_sync(&local, &remote(&[("aa.sblob", "old", 100)]), &HashSet::new());
+        assert_eq!(
+            plan,
+            vec![BlobAction::Reconcile {
+                name: "aa.sblob".into(),
+                mismatched: vec!["old".into()],
+                has_match: false,
+            }]
+        );
+
+        // A leftover next to an already correct copy must go too, without another upload
+        let plan = plan_blob_sync(
+            &local,
+            &remote(&[("aa.sblob", "old", 100), ("aa.sblob", "new", 148)]),
+            &HashSet::new(),
+        );
+        assert_eq!(
+            plan,
+            vec![BlobAction::Reconcile {
+                name: "aa.sblob".into(),
+                mismatched: vec!["old".into()],
+                has_match: true,
+            }]
+        );
+
+        let synced = plan_blob_sync(&local, &remote(&[("aa.sblob", "new", 148)]), &HashSet::new());
+        assert!(synced.is_empty());
+    }
+
+    #[test]
+    fn blobs_of_deleted_notes_are_removed_from_cloud_and_never_transferred() {
+        let dead = HashSet::from(["aa".to_string(), "bb".to_string()]);
+        let local = HashMap::from([("bb.sblob".to_string(), 10u64), ("cc.sblob".to_string(), 10)]);
+        let plan = plan_blob_sync(&local, &remote(&[("aa.sblob", "ra", 10)]), &dead);
+        assert_eq!(plan.len(), 2);
+        assert!(plan.contains(&BlobAction::DeleteRemote { id: "ra".into() }));
+        assert!(plan.contains(&BlobAction::Upload { name: "cc.sblob".into() }));
+    }
+
+    #[test]
+    fn missing_blobs_are_still_uploaded_and_downloaded() {
+        let local = HashMap::from([("aa.sblob".to_string(), 10u64)]);
+        let plan = plan_blob_sync(&local, &remote(&[("bb.sblob", "rb", 10)]), &HashSet::new());
+        assert_eq!(plan.len(), 2);
+        assert!(plan.contains(&BlobAction::Upload { name: "aa.sblob".into() }));
+        assert!(plan.contains(&BlobAction::Download {
+            name: "bb.sblob".into(),
+            id: "rb".into()
+        }));
+    }
+
+    #[test]
+    fn unencrypted_vault_file_is_never_uploaded_for_an_encrypted_vault() {
+        let open = br#"{"magic":"ANOTE_VAULT_V1","version":1,"vaultId":"v","encrypted":false,"keySlots":[]}"#;
+        assert!(ensure_uploadable_vault(open, true).is_err());
+        assert!(ensure_uploadable_vault(open, false).is_ok());
+        assert!(ensure_uploadable_vault(b"truncated", false).is_err());
+    }
+
+    #[test]
+    fn provider_listings_expose_file_sizes() {
+        let g: GDriveFileList = serde_json::from_str(
+            r#"{"files":[{"id":"1","name":"a.sblob","size":"148"},{"id":"2","name":"pasta"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(g.files[0].size.as_deref(), Some("148"));
+        assert!(g.files[1].size.is_none());
+        let o: OneDriveChildren =
+            serde_json::from_str(r#"{"value":[{"id":"1","name":"a.sblob","size":148}]}"#).unwrap();
+        assert_eq!(o.value[0].size, Some(148));
     }
 
     #[test]

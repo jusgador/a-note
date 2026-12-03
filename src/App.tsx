@@ -394,6 +394,10 @@ export default function App() {
           parts.push(
             tRef.current(`${ev.notesUpdated} atualizada(s)`, `${ev.notesUpdated} updated`)
           );
+        if (ev.notesRemoved > 0)
+          parts.push(
+            tRef.current(`${ev.notesRemoved} excluída(s)`, `${ev.notesRemoved} deleted`)
+          );
         if (ev.conflictsCreated > 0)
           parts.push(
             tRef.current(
