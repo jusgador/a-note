@@ -522,3 +522,209 @@ fn vaults_written_by_previous_versions_still_open() {
     // And nothing new is written until it is needed
     assert_eq!(serde_json::to_string(&payload).unwrap(), legacy);
 }
+
+// ---------------------------------------------------------------------------
+// 6. Edits made in parallel on two devices are never lost silently
+// ---------------------------------------------------------------------------
+
+/// Two devices holding the same open vault with two notes; returns (A, B, welcome note, other).
+fn two_devices() -> (TestVault, TestVault, Note, Note) {
+    let mut a = TestVault::new(None);
+    let other = a.mgr.create_quick_note(&a.id).unwrap();
+    let target = a
+        .mgr
+        .get_notes(&a.id)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.id != other.id)
+        .unwrap();
+    let b = a.clone_to_other_device(None);
+    (a, b, target, other)
+}
+
+fn retitle(v: &mut TestVault, note_id: &str, title: &str) -> Note {
+    let mut note = v.mgr.get_note(&v.id, note_id).unwrap();
+    note.title = title.into();
+    v.mgr.save_note(&v.id, note).unwrap()
+}
+
+fn titles(v: &TestVault) -> Vec<String> {
+    let mut all: Vec<String> = v
+        .mgr
+        .get_notes(&v.id)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.title)
+        .collect();
+    all.sort();
+    all
+}
+
+fn ids_in_order(v: &TestVault) -> Vec<String> {
+    v.mgr.get_notes(&v.id).unwrap().into_iter().map(|n| n.id).collect()
+}
+
+fn pause() {
+    std::thread::sleep(std::time::Duration::from_millis(5));
+}
+
+#[test]
+fn reordering_on_one_device_does_not_overwrite_a_newer_edit_from_another() {
+    let (mut a, mut b, target, other) = two_devices();
+    // B only drags cards around, more than once
+    b.mgr
+        .reorder_notes(&b.id, vec![target.id.clone(), other.id.clone()], None)
+        .unwrap();
+    b.mgr
+        .reorder_notes(&b.id, vec![other.id.clone(), target.id.clone()], Some((target.id.clone(), true)))
+        .unwrap();
+    pause();
+    retitle(&mut a, &target.id, "EDITADO EM A");
+
+    let outcome = a.merge(&b.file()).unwrap();
+    let merged = a.mgr.get_note(&a.id, &target.id).unwrap();
+    assert_eq!(merged.title, "EDITADO EM A", "the text edit must survive");
+    assert!(merged.pinned, "and the layout change from B is applied too");
+    assert_eq!(outcome.report.conflicts_created, 0);
+    assert_eq!(ids_in_order(&a), ids_in_order(&b));
+
+    assert!(outcome.should_upload);
+    assert!(!b.merge(&a.file()).unwrap().should_upload);
+    assert_eq!(b.mgr.get_note(&b.id, &target.id).unwrap().title, "EDITADO EM A");
+    assert!(!a.merge(&b.file()).unwrap().should_upload, "must not ping-pong");
+}
+
+#[test]
+fn parallel_edits_keep_both_versions_and_converge_without_duplicates() {
+    let (mut a, mut b, target, _) = two_devices();
+    // A saves many times (autosave), B saves once but later: neither count nor clock may
+    // silently pick a winner
+    for i in 0..5 {
+        retitle(&mut a, &target.id, &format!("versao A {}", i));
+    }
+    pause();
+    retitle(&mut b, &target.id, "versao B");
+    let (a_before, b_before) = (a.file(), b.file());
+
+    // Each device meets the other's copy on its own
+    let outcome = a.merge(&b_before).unwrap();
+    assert_eq!(outcome.report.conflicts_created, 1);
+    b.merge(&a_before).unwrap();
+
+    for v in [&a, &b] {
+        assert_eq!(v.mgr.get_note(&v.id, &target.id).unwrap().title, "versao B");
+        assert!(titles(v).contains(&"versao A 4 (Conflito/Conflict)".to_string()));
+        assert_eq!(v.mgr.get_notes(&v.id).unwrap().len(), 3);
+    }
+    assert!(!a.merge(&b.file()).unwrap().should_upload, "must not ping-pong");
+    assert!(!b.merge(&a.file()).unwrap().should_upload, "must not ping-pong");
+    assert_eq!(titles(&a), titles(&b));
+    assert_eq!(a.mgr.get_notes(&a.id).unwrap().len(), 3, "one copy, not one per device");
+}
+
+#[test]
+fn edit_made_on_top_of_the_other_copy_is_not_a_conflict() {
+    let (mut a, mut b, target, _) = two_devices();
+    for i in 0..5 {
+        retitle(&mut a, &target.id, &format!("rascunho {}", i));
+    }
+    b.merge(&a.file()).unwrap();
+    retitle(&mut b, &target.id, "versao final");
+
+    let outcome = a.merge(&b.file()).unwrap();
+    assert_eq!(outcome.report.conflicts_created, 0);
+    assert!(!outcome.should_upload);
+    assert_eq!(a.mgr.get_note(&a.id, &target.id).unwrap().title, "versao final");
+    assert_eq!(a.mgr.get_notes(&a.id).unwrap().len(), 2);
+}
+
+#[test]
+fn deleted_conflict_copy_does_not_come_back() {
+    let (mut a, mut b, target, _) = two_devices();
+    retitle(&mut a, &target.id, "versao A");
+    pause();
+    retitle(&mut b, &target.id, "versao B");
+    let b_before = b.file();
+
+    a.merge(&b_before).unwrap();
+    let copy = a
+        .mgr
+        .get_notes(&a.id)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.title.contains("(Conflito/Conflict)"))
+        .unwrap();
+    a.mgr.delete_note_permanently(&a.id, &copy.id).unwrap();
+    a.merge(&b_before).unwrap();
+    assert!(a.mgr.get_note(&a.id, &copy.id).is_err());
+}
+
+#[test]
+fn exact_tie_is_settled_the_same_way_on_both_devices() {
+    let mut a = TestVault::new(None);
+    let mut b = a.clone_to_other_device(None);
+    {
+        // Same revision and timestamp, different text (as written by previous versions)
+        let uv = b.mgr.unlocked.get_mut(&b.id).unwrap();
+        uv.payload.notes[0].content_html = "<p>versao B</p>".into();
+        persist_unlocked_vault_raw(&b.dir, uv).unwrap();
+    }
+    for _ in 0..3 {
+        a.merge(&b.file()).unwrap();
+        b.merge(&a.file()).unwrap();
+    }
+    assert_eq!(a.mgr.get_notes(&a.id).unwrap().len(), 2, "one note and one conflict copy");
+    assert_eq!(b.mgr.get_notes(&b.id).unwrap().len(), 2);
+    assert_eq!(a.first_note().content_html, b.first_note().content_html);
+    assert!(!a.merge(&b.file()).unwrap().should_upload, "must not ping-pong");
+}
+
+#[test]
+fn notes_from_previous_versions_merge_with_edited_ones_without_loss() {
+    let (mut a, mut b, target, _) = two_devices();
+    // What both devices hold right after updating the app: no version vectors yet
+    for v in [&mut a, &mut b] {
+        let uv = v.mgr.unlocked.get_mut(&v.id).unwrap();
+        for note in &mut uv.payload.notes {
+            note.edits.clear();
+        }
+        persist_unlocked_vault_raw(&v.dir, uv).unwrap();
+    }
+    let untouched_copy = b.file();
+
+    // Edited here, untouched there: plain update
+    retitle(&mut a, &target.id, "editada no app novo");
+    let outcome = b.merge(&a.file()).unwrap();
+    assert_eq!(outcome.report.conflicts_created, 0);
+    assert_eq!(b.mgr.get_note(&b.id, &target.id).unwrap().title, "editada no app novo");
+    assert_eq!(a.merge(&untouched_copy).unwrap().report.conflicts_created, 0);
+    assert_eq!(a.mgr.get_note(&a.id, &target.id).unwrap().title, "editada no app novo");
+
+    // Edited here and, meanwhile, by a device still running the previous version
+    // (higher revision, no vector): both texts are kept
+    let mut by_old_app: VaultFileEnvelope = serde_json::from_slice(&untouched_copy).unwrap();
+    {
+        let note = by_old_app
+            .plaintext_payload
+            .as_mut()
+            .unwrap()
+            .notes
+            .iter_mut()
+            .find(|n| n.id == target.id)
+            .unwrap();
+        note.title = "editada no app antigo".into();
+        note.revision += 3;
+    }
+    let outcome = a.merge(&serde_json::to_vec(&by_old_app).unwrap()).unwrap();
+    assert_eq!(outcome.report.conflicts_created, 1);
+    let all = titles(&a).join(" | ");
+    assert!(all.contains("editada no app novo") && all.contains("editada no app antigo"), "{all}");
+}
+
+#[test]
+fn revision_counter_cannot_overflow() {
+    let mut v = TestVault::new(None);
+    v.mgr.unlocked.get_mut(&v.id).unwrap().payload.notes[0].revision = u64::MAX;
+    let saved = v.mgr.save_note(&v.id, v.first_note()).unwrap();
+    assert_eq!(saved.revision, u64::MAX);
+}

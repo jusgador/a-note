@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub const VAULT_MAGIC: &str = "ANOTE_VAULT_V1";
 pub const VAULT_SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentMeta {
     pub id: String,
@@ -15,7 +17,10 @@ pub struct AttachmentMeta {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Key of the entry that stands for edits made before `Note::edits` existed.
+pub const LEGACY_EDITS_KEY: &str = "_";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
     pub id: String,
@@ -33,6 +38,14 @@ pub struct Note {
     pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_order: Option<i64>,
+    /// How many times each device saved this note (a version vector). It tells an edit made on
+    /// top of the other copy from one made in parallel, which `revision` alone cannot.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub edits: BTreeMap<String, u64>,
+    /// When `pinned` / `sort_order` last changed. They sync on their own, so dragging cards
+    /// around never competes with an edit of the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_at: Option<String>,
 }
 
 /// Records a permanently deleted note so that merging an older copy of the vault
@@ -560,6 +573,9 @@ impl StickyWindowState {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryFile {
+    /// Random id of this installation, used to tell which device edited a note.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_id: String,
     #[serde(default)]
     pub vaults: Vec<VaultRegistryEntry>,
     #[serde(default)]

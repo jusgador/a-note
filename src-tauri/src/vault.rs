@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ use crate::models::{
     AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudSyncConfig,
     CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, Note, NoteTombstone, RegistryFile,
     RevokedKeySlot, StickyWindowState, SyncMergeReport, VaultFileEnvelope, VaultPayload,
-    VaultRegistryEntry, VaultSummary, VAULT_MAGIC, VAULT_SCHEMA_VERSION,
+    VaultRegistryEntry, VaultSummary, LEGACY_EDITS_KEY, VAULT_MAGIC, VAULT_SCHEMA_VERSION,
 };
 
 pub const VAULT_FILENAME: &str = "vault.snote";
@@ -113,6 +113,15 @@ impl VaultManager {
         let json = serde_json::to_string_pretty(&self.registry)?;
         atomic_write(&path, json.as_bytes())?;
         Ok(())
+    }
+
+    /// Random id of this installation, created on first use.
+    fn device_id(&mut self) -> String {
+        if self.registry.device_id.is_empty() {
+            self.registry.device_id = Uuid::new_v4().simple().to_string()[..12].to_string();
+            let _ = self.save_registry();
+        }
+        self.registry.device_id.clone()
     }
 
     pub fn list_vaults(&self) -> Vec<VaultSummary> {
@@ -221,6 +230,8 @@ impl VaultManager {
                 updated_at: now.clone(),
                 revision: 1,
                 sort_order: None,
+                edits: Default::default(),
+                layout_at: None,
             }
         } else {
             Note {
@@ -238,6 +249,8 @@ impl VaultManager {
                 updated_at: now.clone(),
                 revision: 1,
                 sort_order: None,
+                edits: Default::default(),
+                layout_at: None,
             }
         };
 
@@ -1022,12 +1035,15 @@ impl VaultManager {
             updated_at: now,
             revision: 0,
             sort_order: None,
+            edits: Default::default(),
+            layout_at: None,
         };
         self.save_note(vault_id, note)
     }
 
     pub fn save_note(&mut self, vault_id: &str, mut note: Note) -> Result<Note, VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
+        let device = self.device_id();
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
         let now = Utc::now().to_rfc3339();
@@ -1043,7 +1059,17 @@ impl VaultManager {
             if note.sort_order.is_none() {
                 note.sort_order = existing.sort_order;
             }
-            note.revision = existing.revision + 1;
+            // The window only knows the note it loaded: version data always comes from here
+            note.layout_at = if note.pinned != existing.pinned
+                || note.sort_order != existing.sort_order
+            {
+                Some(now.clone())
+            } else {
+                existing.layout_at.clone()
+            };
+            note.edits = edit_vector(existing);
+            *note.edits.entry(device).or_default() += 1;
+            note.revision = existing.revision.saturating_add(1);
             *existing = note.clone();
         } else if uv.payload.deleted_notes.iter().any(|t| t.id == note.id) {
             // Late autosave from a window that was still showing a permanently deleted note
@@ -1056,6 +1082,8 @@ impl VaultManager {
                 }
             }
             note.revision = 1;
+            note.edits = BTreeMap::from([(device, 1)]);
+            note.layout_at = None;
             uv.payload.notes.insert(0, note.clone());
         }
 
@@ -1074,12 +1102,15 @@ impl VaultManager {
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
         let mut changed = false;
+        // Pinning and ordering are layout: they get their own timestamp and leave the content
+        // version alone, otherwise dragging cards would beat a newer edit made elsewhere.
+        let now = Utc::now().to_rfc3339();
 
         if let Some((ref target_id, new_pinned)) = pin_change {
             if let Some(note) = uv.payload.notes.iter_mut().find(|n| &n.id == target_id) {
                 if note.pinned != new_pinned {
                     note.pinned = new_pinned;
-                    note.revision += 1;
+                    note.layout_at = Some(now.clone());
                     changed = true;
                 }
             }
@@ -1127,10 +1158,10 @@ impl VaultManager {
                 let next_order = Some(idx as i64);
                 if note.sort_order != next_order {
                     note.sort_order = next_order;
-                    note.revision += 1;
+                    note.layout_at = Some(now.clone());
                 }
             }
-            uv.payload.updated_at = Utc::now().to_rfc3339();
+            uv.payload.updated_at = now;
             persist_unlocked_vault(&vault_path, uv)?;
         }
 
@@ -1612,6 +1643,157 @@ fn remove_dead_blobs(vault_dir: &Path, payload: &VaultPayload, candidates: &[Str
     }
 }
 
+/// The note's version vector. Notes last saved before vectors existed count as `revision`
+/// edits by an unknown device, so they still compare correctly with newer copies.
+fn edit_vector(note: &Note) -> BTreeMap<String, u64> {
+    if note.edits.is_empty() {
+        BTreeMap::from([(LEGACY_EDITS_KEY.to_string(), note.revision)])
+    } else {
+        note.edits.clone()
+    }
+}
+
+fn vector_covers(a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>) -> bool {
+    b.iter()
+        .all(|(device, count)| a.get(device).copied().unwrap_or(0) >= *count)
+}
+
+/// Everything the user wrote. Pinning and ordering are compared apart (`same_layout`).
+fn same_content(a: &Note, b: &Note) -> bool {
+    a.title == b.title
+        && a.content_html == b.content_html
+        && a.color == b.color
+        && a.tags == b.tags
+        && a.archived == b.archived
+        && a.deleted_at == b.deleted_at
+        && a.attachments == b.attachments
+}
+
+fn same_layout(a: &Note, b: &Note) -> bool {
+    a.pinned == b.pinned && a.sort_order == b.sort_order
+}
+
+fn content_digest(note: &Note) -> String {
+    let hashes: Vec<&str> = note.attachments.iter().map(|a| a.hash.as_str()).collect();
+    let parts = (
+        &note.title,
+        &note.content_html,
+        &note.color,
+        &note.tags,
+        note.archived,
+        &note.deleted_at,
+        hashes,
+    );
+    sha256_hex(&serde_json::to_vec(&parts).unwrap_or_default())
+}
+
+fn note_digest(note: &Note) -> String {
+    sha256_hex(&serde_json::to_vec(note).unwrap_or_default())
+}
+
+/// Copy of the version that lost a parallel edit. Deterministic on purpose: two devices that
+/// resolve the same conflict must end up with one copy, not one each.
+fn conflict_copy(loser: &Note) -> Note {
+    let digest = sha256_hex(format!("anote-conflict|{}|{}", loser.id, content_digest(loser)).as_bytes());
+    let id = format!(
+        "{}-{}-{}-{}-{}",
+        &digest[0..8],
+        &digest[8..12],
+        &digest[12..16],
+        &digest[16..20],
+        &digest[20..32]
+    );
+    // Same text in every language, or devices set to different languages would disagree
+    let title = if loser.title.trim().is_empty() {
+        "(Conflito/Conflict)".to_string()
+    } else {
+        format!("{} (Conflito/Conflict)", loser.title)
+    };
+    Note {
+        id,
+        title,
+        pinned: false,
+        sort_order: None,
+        layout_at: None,
+        revision: 1,
+        edits: BTreeMap::new(),
+        ..loser.clone()
+    }
+}
+
+/// Merges two copies of the same note. Returns the note to keep and, when both sides were
+/// edited in parallel with different results, a copy of the side that was not kept.
+fn merge_note_versions(local: &Note, remote: &Note) -> (Note, Option<Note>) {
+    let both_legacy = local.edits.is_empty() && remote.edits.is_empty();
+    let (local_vec, remote_vec) = (edit_vector(local), edit_vector(remote));
+
+    // `Some(true)`: local already contains every remote edit; `Some(false)`: the opposite;
+    // `None`: same version on both sides, or edits made in parallel.
+    let local_wins = if both_legacy {
+        // Neither copy has a vector yet: only the old rule is available
+        if local.revision != remote.revision {
+            Some(local.revision > remote.revision)
+        } else if local.updated_at != remote.updated_at {
+            Some(is_later(&local.updated_at, &remote.updated_at))
+        } else {
+            None
+        }
+    } else {
+        match (
+            vector_covers(&local_vec, &remote_vec),
+            vector_covers(&remote_vec, &local_vec),
+        ) {
+            (true, false) => Some(true),
+            (false, true) => Some(false),
+            _ => None,
+        }
+    };
+
+    let mut conflict = None;
+    let local_is_base = match local_wins {
+        Some(wins) => wins,
+        // Same text on both sides: any choice is right, as long as every device makes the same
+        // one. Otherwise each would keep its own copy and upload it forever.
+        None if same_content(local, remote) => note_digest(local) >= note_digest(remote),
+        None => {
+            // Parallel edits: the later one stays in place, the other is kept as a copy
+            let local_later = if local.updated_at != remote.updated_at {
+                is_later(&local.updated_at, &remote.updated_at)
+            } else {
+                content_digest(local) > content_digest(remote)
+            };
+            conflict = Some(conflict_copy(if local_later { remote } else { local }));
+            local_later
+        }
+    };
+    let mut merged = if local_is_base { local.clone() } else { remote.clone() };
+
+    merged.revision = local.revision.max(remote.revision);
+    if !both_legacy {
+        // Covers both sides, so the next merge sees this result as newer than either of them
+        let mut vector = local_vec;
+        for (device, count) in remote_vec {
+            let entry = vector.entry(device).or_default();
+            *entry = (*entry).max(count);
+        }
+        merged.edits = vector;
+    }
+
+    // Layout follows whoever changed it last, whatever happened to the text
+    let layout_from = match (&local.layout_at, &remote.layout_at) {
+        (Some(l), Some(r)) if l != r => Some(if is_later(l, r) { local } else { remote }),
+        (Some(_), None) => Some(local),
+        (None, Some(_)) => Some(remote),
+        _ => None,
+    };
+    if let Some(source) = layout_from {
+        merged.pinned = source.pinned;
+        merged.sort_order = source.sort_order;
+        merged.layout_at = source.layout_at.clone();
+    }
+    (merged, conflict)
+}
+
 /// Note-by-note merge helper with detailed statistics (used by folder watcher & cloud sync).
 pub fn merge_payloads_detailed(
     local: &VaultPayload,
@@ -1648,6 +1830,8 @@ pub fn merge_payloads_detailed(
     }
 
     let mut seen_remote_ids: HashSet<String> = HashSet::new();
+    let mut pending_conflicts: Vec<Note> = Vec::new();
+    let mut notes_changed = false;
 
     for r_note in &remote.notes {
         if is_deleted(r_note) {
@@ -1661,37 +1845,35 @@ pub fn merge_payloads_detailed(
                 stats.notes_added += 1;
             }
             Some(l_note) => {
-                if r_note.revision > l_note.revision
-                    || (r_note.revision == l_note.revision && r_note.updated_at > l_note.updated_at)
-                {
-                    by_id.insert(r_note.id.clone(), r_note.clone());
-                    stats.notes_updated += 1;
-                } else if r_note.revision == l_note.revision
-                    && r_note.updated_at == l_note.updated_at
-                    && (r_note.content_html != l_note.content_html || r_note.title != l_note.title)
-                {
-                    // True tie conflict: keep both safely
-                    let mut conflict_copy = r_note.clone();
-                    conflict_copy.id = Uuid::new_v4().to_string();
-                    conflict_copy.title = if conflict_copy.title.trim().is_empty() {
-                        crate::i18n::tr("Nota sem título (Conflito)", "Untitled note (Conflict)")
-                            .to_string()
-                    } else {
-                        format!(
-                            "{} ({})",
-                            conflict_copy.title,
-                            crate::i18n::tr("Conflito", "Conflict")
-                        )
-                    };
-                    by_id.insert(conflict_copy.id.clone(), conflict_copy);
-                    stats.conflicts_created += 1;
-                } else if l_note.revision > r_note.revision
-                    || (l_note.revision == r_note.revision && l_note.updated_at > r_note.updated_at)
-                {
+                let (merged, conflict) = merge_note_versions(l_note, r_note);
+                if merged != *r_note {
                     stats.local_had_newer = true;
+                }
+                if merged != *l_note {
+                    notes_changed = true;
+                    if !same_content(&merged, l_note) || !same_layout(&merged, l_note) {
+                        stats.notes_updated += 1;
+                    }
+                }
+                by_id.insert(merged.id.clone(), merged);
+                if let Some(copy) = conflict {
+                    pending_conflicts.push(copy);
                 }
             }
         }
+    }
+
+    // The version that lost a parallel edit is kept as a separate note. Its id is derived from
+    // its content, so every device creates the very same copy instead of one each.
+    for copy in pending_conflicts {
+        if deleted_at.contains_key(&copy.id) || by_id.contains_key(&copy.id) {
+            continue;
+        }
+        if !remote.notes.iter().any(|n| n.id == copy.id) {
+            stats.local_had_newer = true;
+        }
+        stats.conflicts_created += 1;
+        by_id.insert(copy.id.clone(), copy);
     }
 
     stats.removed_note_ids = local
@@ -1707,7 +1889,8 @@ pub fn merge_payloads_detailed(
     }) || deleted_notes != merge_tombstones(&remote.deleted_notes, &[])
         || revoked_key_slots != merge_revocations(&remote.revoked_key_slots, &[]);
 
-    stats.local_changed = stats.notes_added > 0
+    stats.local_changed = notes_changed
+        || stats.notes_added > 0
         || stats.notes_updated > 0
         || stats.conflicts_created > 0
         || !stats.removed_note_ids.is_empty()
@@ -2084,6 +2267,8 @@ mod tests {
             updated_at: updated.into(),
             revision: rev,
             sort_order: None,
+            edits: Default::default(),
+            layout_at: None,
         }
     }
 
@@ -2125,7 +2310,7 @@ mod tests {
         assert!(merged
             .notes
             .iter()
-            .any(|n| n.title.contains("(Conflito)") || n.title.contains("(Conflict)")));
+            .any(|n| n.title.contains("(Conflito/Conflict)")));
     }
 
     #[test]

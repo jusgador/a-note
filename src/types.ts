@@ -44,6 +44,10 @@ export interface Note {
   updatedAt: string;
   revision: number;
   sortOrder?: number | null;
+  /** Version vector kept by the backend (saves per device). */
+  edits?: Record<string, number>;
+  /** When pinned / sortOrder last changed. */
+  layoutAt?: string | null;
 }
 
 export type KeySlotKind =
