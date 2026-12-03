@@ -390,6 +390,110 @@ fn open_cloud_copy_is_merged_and_replaced_only_right_after_enabling_encryption()
 }
 
 #[test]
+fn open_cloud_copy_can_add_notes_but_never_delete_them_or_revoke_keys() {
+    let mut a = TestVault::new(None);
+    a.link_to_cloud();
+    let mut note = a.first_note();
+    let blob = a.attach(&mut note, b"anexo importante");
+    a.mgr.enable_encryption(&a.id, NEW_PASSWORD.into()).unwrap();
+    assert!(a.mgr.registry.vaults[0].accept_open_remote);
+
+    // What someone able to write to the cloud can put there while the window is open
+    let env = a.envelope();
+    let mut extra = evil_note(&note);
+    extra.attachments.clear();
+    let mut forged = forge_open_copy(&env, vec![extra]);
+    let payload = forged.plaintext_payload.as_mut().unwrap();
+    payload.deleted_notes = vec![NoteTombstone {
+        id: note.id.clone(),
+        deleted_at: "2099-01-01T00:00:00+00:00".into(),
+        blob_hashes: vec![],
+    }];
+    payload.revoked_key_slots = env
+        .key_slots
+        .iter()
+        .map(|s| RevokedKeySlot {
+            id: s.id.clone(),
+            revoked_at: "2099-01-01T00:00:00+00:00".into(),
+        })
+        .collect();
+    let mut foreign_slot = env.key_slots[0].clone();
+    foreign_slot.id = "forjado".into();
+    forged.key_slots.push(foreign_slot);
+
+    let outcome = a.merge(&serde_json::to_vec(&forged).unwrap()).unwrap();
+    assert!(outcome.replace_remote);
+    assert!(a.mgr.get_note(&a.id, "evil").is_ok(), "notes are still rescued");
+    assert!(a.mgr.get_note(&a.id, &note.id).is_ok(), "nothing is deleted");
+    assert!(blob.exists());
+    let ids: Vec<String> = a.envelope().key_slots.into_iter().map(|s| s.id).collect();
+    assert_eq!(ids.len(), 2, "no slot added or removed: {ids:?}");
+    assert!(!ids.contains(&"forjado".to_string()));
+    assert!(a.opens_with(NEW_PASSWORD));
+}
+
+#[test]
+fn open_copy_of_another_vault_is_refused_even_inside_the_window() {
+    let mut a = TestVault::new(None);
+    a.link_to_cloud();
+    let note = a.first_note();
+    a.mgr.enable_encryption(&a.id, NEW_PASSWORD.into()).unwrap();
+
+    let other = VaultFileEnvelope {
+        vault_id: "outro-cofre".into(),
+        ..forge_open_copy(&a.envelope(), vec![evil_note(&note)])
+    };
+    assert!(a.merge(&serde_json::to_vec(&other).unwrap()).is_err());
+    assert!(a.mgr.get_note(&a.id, "evil").is_err());
+}
+
+#[test]
+fn window_for_open_cloud_copies_exists_only_for_the_folder_linked_at_that_moment() {
+    // Never linked: there is no open copy of ours anywhere to rescue
+    let mut a = TestVault::new(None);
+    let note = a.first_note();
+    a.mgr.enable_encryption(&a.id, NEW_PASSWORD.into()).unwrap();
+    assert!(!a.mgr.registry.vaults[0].accept_open_remote);
+    let forged = serde_json::to_vec(&forge_open_copy(&a.envelope(), vec![evil_note(&note)])).unwrap();
+    assert!(a.merge(&forged).is_err());
+
+    // Linked, then unlinked: linking again (maybe elsewhere) starts with the window closed
+    let mut b = TestVault::new(None);
+    b.link_to_cloud();
+    let note = b.first_note();
+    b.mgr.enable_encryption(&b.id, NEW_PASSWORD.into()).unwrap();
+    b.mgr.set_cloud_sync(&b.id, None).unwrap();
+    b.link_to_cloud();
+    let forged = serde_json::to_vec(&forge_open_copy(&b.envelope(), vec![evil_note(&note)])).unwrap();
+    assert!(b.merge(&forged).is_err());
+}
+
+#[test]
+fn sync_that_started_earlier_does_not_undo_unlinking_or_relinking() {
+    let mut v = TestVault::new(None);
+    v.link_to_cloud();
+    v.mgr
+        .update_cloud_sync(&v.id, "folder", |c| c.last_sync_status = Some("ok".into()))
+        .unwrap();
+    let cfg = v.mgr.registry.vaults[0].cloud_sync.clone().unwrap();
+    assert_eq!(cfg.last_sync_status.as_deref(), Some("ok"));
+
+    // Linked to another folder meanwhile
+    v.mgr
+        .update_cloud_sync(&v.id, "outra-pasta", |c| c.last_sync_status = Some("velho".into()))
+        .unwrap();
+    let cfg = v.mgr.registry.vaults[0].cloud_sync.clone().unwrap();
+    assert_eq!(cfg.last_sync_status.as_deref(), Some("ok"));
+
+    // Unlinked meanwhile
+    v.mgr.set_cloud_sync(&v.id, None).unwrap();
+    v.mgr
+        .update_cloud_sync(&v.id, "folder", |c| c.last_sync_status = Some("velho".into()))
+        .unwrap();
+    assert!(v.mgr.registry.vaults[0].cloud_sync.is_none());
+}
+
+#[test]
 fn blob_policy_tells_encrypted_blobs_from_open_leftovers() {
     let mut v = TestVault::new(None);
     let mut note = v.first_note();
@@ -675,7 +779,7 @@ fn exact_tie_is_settled_the_same_way_on_both_devices() {
     }
     assert_eq!(a.mgr.get_notes(&a.id).unwrap().len(), 2, "one note and one conflict copy");
     assert_eq!(b.mgr.get_notes(&b.id).unwrap().len(), 2);
-    assert_eq!(a.first_note().content_html, b.first_note().content_html);
+    assert_eq!(a.mgr.get_notes(&a.id).unwrap(), b.mgr.get_notes(&b.id).unwrap());
     assert!(!a.merge(&b.file()).unwrap().should_upload, "must not ping-pong");
 }
 

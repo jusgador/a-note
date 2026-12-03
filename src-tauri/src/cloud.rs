@@ -1467,48 +1467,54 @@ fn blob_hash(name: &str) -> &str {
     name.trim_end_matches(".sblob")
 }
 
-/// Step 2 of bidirectional cloud sync: uploads merged `vault.snote` (if needed) and
-/// performs incremental bidirectional sync of `blobs/*.sblob` under `policy`.
+/// Step 2 of bidirectional cloud sync: uploads the merged `vault.snote`, returning its file id.
 ///
 /// `replace_remote` deletes the cloud `vault.snote` before sending ours, instead of overwriting
 /// it, so an unencrypted copy does not survive in the provider's version history.
-pub async fn finish_cloud_sync_upload_and_blobs(
+pub async fn upload_vault_file(
     cfg: &CloudSyncConfig,
     token: &str,
     local_vault_dir: &Path,
     remote_vault_file_id: Option<&str>,
-    upload_vault: bool,
     replace_remote: bool,
-    policy: &BlobSyncPolicy,
-) -> Result<(Option<String>, usize, usize), String> {
+    must_be_encrypted: bool,
+) -> Result<String, String> {
     let http = Client::new();
     let files = CloudFiles {
         http: &http,
         token,
         provider: &cfg.provider,
     };
-    let mut final_vault_file_id = remote_vault_file_id.map(|s| s.to_string());
+    let local_bytes = fs::read(local_vault_dir.join(VAULT_FILENAME))
+        .map_err(|e| format!("Erro ao ler vault.snote local: {}", e))?;
+    ensure_uploadable_vault(&local_bytes, must_be_encrypted)?;
 
-    // 1. Upload vault.snote if needed
-    if upload_vault {
-        let local_bytes = fs::read(local_vault_dir.join(VAULT_FILENAME))
-            .map_err(|e| format!("Erro ao ler vault.snote local: {}", e))?;
-        ensure_uploadable_vault(&local_bytes, policy.encrypted)?;
-
-        let mut existing_id = remote_vault_file_id;
-        if replace_remote {
-            if let Some(old_id) = existing_id.take() {
-                files.delete(old_id).await?;
-            }
+    let mut existing_id = remote_vault_file_id;
+    if replace_remote {
+        if let Some(old_id) = existing_id.take() {
+            files.delete(old_id).await?;
         }
-        final_vault_file_id = Some(
-            files
-                .upload(&cfg.remote_folder_id, existing_id, VAULT_FILENAME, local_bytes)
-                .await?,
-        );
     }
+    files
+        .upload(&cfg.remote_folder_id, existing_id, VAULT_FILENAME, local_bytes)
+        .await
+}
 
-    // 2. Incremental sync of blobs/*.sblob
+/// Step 3 of bidirectional cloud sync: incremental bidirectional sync of `blobs/*.sblob` under
+/// `policy`. Returns how many blobs were uploaded and downloaded.
+pub async fn sync_blobs(
+    cfg: &CloudSyncConfig,
+    token: &str,
+    local_vault_dir: &Path,
+    policy: &BlobSyncPolicy,
+) -> Result<(usize, usize), String> {
+    let http = Client::new();
+    let files = CloudFiles {
+        http: &http,
+        token,
+        provider: &cfg.provider,
+    };
+
     let local_blobs_dir = local_vault_dir.join(BLOBS_DIRNAME);
     let local_blobs = list_local_blobs(&local_blobs_dir);
 
@@ -1522,7 +1528,7 @@ pub async fn finish_cloud_sync_upload_and_blobs(
                 .create_folder(&cfg.remote_folder_id, BLOBS_DIRNAME)
                 .await?
         }
-        None => return Ok((final_vault_file_id, 0, 0)),
+        None => return Ok((0, 0)),
     };
     let remote_blobs = files.list_blobs(&remote_folder_id).await?;
 
@@ -1576,7 +1582,7 @@ pub async fn finish_cloud_sync_upload_and_blobs(
         }
     }
 
-    Ok((final_vault_file_id, blobs_uploaded, blobs_downloaded))
+    Ok((blobs_uploaded, blobs_downloaded))
 }
 
 /// Last check before `vault.snote` leaves the device: an encrypted vault is never sent in clear.
@@ -1655,18 +1661,9 @@ pub async fn download_cloud_vault_to_dir(
         dek: None,
         dead: HashSet::new(),
     };
-    let (vault_fid, _up, downloaded_blobs) = finish_cloud_sync_upload_and_blobs(
-        &tmp_cfg,
-        &snap.token,
-        target_dir,
-        snap.remote_vault_file_id.as_deref(),
-        false,
-        false,
-        &policy,
-    )
-    .await?;
+    let (_up, downloaded_blobs) = sync_blobs(&tmp_cfg, &snap.token, target_dir, &policy).await?;
 
-    Ok((vault_fid, downloaded_blobs))
+    Ok((snap.remote_vault_file_id, downloaded_blobs))
 }
 
 #[derive(Debug, Clone, Default)]

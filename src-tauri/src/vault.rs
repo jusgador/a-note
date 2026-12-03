@@ -764,12 +764,38 @@ impl VaultManager {
             .iter_mut()
             .find(|v| v.id == vault_id)
             .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
+        if config.is_none() {
+            // The window only makes sense for the cloud folder that was linked back then
+            entry.accept_open_remote = false;
+        }
         entry.cloud_sync = config;
         self.save_registry()?;
         self.list_vaults()
             .into_iter()
             .find(|v| v.id == vault_id)
             .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))
+    }
+
+    /// Changes the vault's cloud link in place. Does nothing if, meanwhile, the vault was
+    /// unlinked or linked to another folder: a sync that started earlier must not undo that.
+    pub fn update_cloud_sync(
+        &mut self,
+        vault_id: &str,
+        remote_folder_id: &str,
+        update: impl FnOnce(&mut CloudSyncConfig),
+    ) -> Result<(), VaultError> {
+        let linked = self
+            .registry
+            .vaults
+            .iter_mut()
+            .find(|v| v.id == vault_id)
+            .and_then(|v| v.cloud_sync.as_mut())
+            .filter(|c| c.remote_folder_id == remote_folder_id);
+        if let Some(cfg) = linked {
+            update(cfg);
+            self.save_registry()?;
+        }
+        Ok(())
     }
 
     /// Detects external edits to `vault.snote` (or OneDrive/Google Drive conflict copy files)
@@ -901,16 +927,26 @@ impl VaultManager {
         }
 
         let mut replace_remote = false;
+        let mut remote_env = remote_env;
         let remote_payload = match read_foreign_payload(&remote_env, uv) {
             ForeignPayload::Readable(p) => p,
             ForeignPayload::OpenCopyOfEncryptedVault
                 if accept_open_remote && remote_env.vault_id == uv.envelope.vault_id =>
             {
                 replace_remote = true;
-                remote_env
+                let open = remote_env
                     .plaintext_payload
-                    .clone()
-                    .ok_or_else(|| VaultError::Invalid("Cofre aberto sem payload.".into()))?
+                    .take()
+                    .ok_or_else(|| VaultError::Invalid("Cofre aberto sem payload.".into()))?;
+                // Nothing in this copy is authenticated. Its notes are the edits we are here to
+                // rescue; deletions, revocations and key slots could only be used to destroy
+                // the vault or lock its owner out, so they are left behind.
+                remote_env.key_slots.clear();
+                VaultPayload {
+                    deleted_notes: Vec::new(),
+                    revoked_key_slots: Vec::new(),
+                    ..open
+                }
             }
             ForeignPayload::OpenCopyOfEncryptedVault => {
                 return Err(VaultError::Invalid(
@@ -1910,11 +1946,15 @@ pub fn merge_payloads_detailed(
         .collect();
 
     let mut notes: Vec<Note> = by_id.into_values().collect();
-    notes.sort_by(|a, b| match (a.sort_order, b.sort_order) {
-        (Some(oa), Some(ob)) => oa.cmp(&ob).then_with(|| b.updated_at.cmp(&a.updated_at)),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => b.updated_at.cmp(&a.updated_at),
+    notes.sort_by(|a, b| {
+        match (a.sort_order, b.sort_order) {
+            (Some(oa), Some(ob)) => oa.cmp(&ob).then_with(|| b.updated_at.cmp(&a.updated_at)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => b.updated_at.cmp(&a.updated_at),
+        }
+        // Without a last word the order of equal notes would differ from device to device
+        .then_with(|| a.id.cmp(&b.id))
     });
     let payload = VaultPayload {
         version: VAULT_SCHEMA_VERSION,

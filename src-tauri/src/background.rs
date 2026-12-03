@@ -319,18 +319,40 @@ pub async fn run_cloud_sync_for_vault(
     // Before any network step: even if the upload fails, these notes are already gone locally
     notify_removed_notes(app, vault_id, &report.removed_note_ids);
 
-    // 3. Upload merged vault.snote (if needed) + incremental blobs/*.sblob sync
-    let (final_file_id, blobs_uploaded, blobs_downloaded) =
-        cloud::finish_cloud_sync_upload_and_blobs(
-            &cfg,
-            &snap.token,
-            &local_dir,
-            snap.remote_vault_file_id.as_deref(),
-            should_upload,
-            replace_remote,
-            &policy,
+    // 3. Upload merged vault.snote (if needed)
+    let final_file_id = if should_upload {
+        Some(
+            cloud::upload_vault_file(
+                &cfg,
+                &snap.token,
+                &local_dir,
+                snap.remote_vault_file_id.as_deref(),
+                replace_remote,
+                policy.encrypted,
+            )
+            .await?,
         )
-        .await?;
+    } else {
+        snap.remote_vault_file_id.clone()
+    };
+
+    // From this point the cloud holds an encrypted vault.snote (ours, or one we could decrypt).
+    // Stop accepting unencrypted copies right now, not after the attachments: a failure there
+    // would otherwise leave the vault open to forged copies for as long as it lasted.
+    {
+        let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
+        if policy.encrypted {
+            mgr.clear_accept_open_remote(vault_id)
+                .map_err(|e| e.to_string())?;
+        }
+        let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
+            c.remote_vault_file_id = final_file_id.clone();
+        });
+    }
+
+    // 4. Incremental blobs/*.sblob sync
+    let (blobs_uploaded, blobs_downloaded) =
+        cloud::sync_blobs(&cfg, &snap.token, &local_dir, &policy).await?;
 
     let synced_at = Utc::now().to_rfc3339();
     let msg = format!(
@@ -338,20 +360,16 @@ pub async fn run_cloud_sync_for_vault(
         merge_added, merge_updated, conflicts, blobs_uploaded, blobs_downloaded
     );
 
-    // 4. Persist sync timestamp & status in registry
+    // 5. Persist sync timestamp & status in registry
     {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
-        let mut next_cfg = cfg.clone();
-        next_cfg.last_synced_at = Some(synced_at.clone());
-        next_cfg.last_sync_status = Some(msg.clone());
-        next_cfg.remote_vault_file_id = final_file_id;
-        let _ = mgr.set_cloud_sync(vault_id, Some(next_cfg));
-        if policy.encrypted {
-            let _ = mgr.clear_accept_open_remote(vault_id);
-        }
+        let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
+            c.last_synced_at = Some(synced_at.clone());
+            c.last_sync_status = Some(msg.clone());
+        });
     }
 
-    // 5. Notify main board (if awake) & floating stickies if anything changed
+    // 6. Notify main board (if awake) & floating stickies if anything changed
     let removed = report.removed_note_ids.len();
     if merge_added > 0 || merge_updated > 0 || removed > 0 || conflicts > 0 || blobs_downloaded > 0 {
         let _ = app.emit(
