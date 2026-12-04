@@ -190,7 +190,8 @@ pub fn ensure_main_window_visible(app: &AppHandle, pending_action: Option<Pendin
             .title("A Note")
             .resizable(true)
             .min_inner_size(760.0, 520.0)
-            .focused(true);
+            .focused(true)
+            .on_navigation(crate::is_app_url);
 
             if let Some(geom) = saved_geom {
                 builder = builder

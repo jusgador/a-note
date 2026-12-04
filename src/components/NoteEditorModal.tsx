@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { api, fileToBase64, formatBytes, getBlobDataUrl } from "../api";
 import { useI18n } from "../i18n";
+import { linkClickHandler } from "../links";
 import {
   NOTE_COLORS,
   resolveNoteAppearance,
@@ -98,6 +99,9 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -106,7 +110,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       Underline,
       TaskList,
       TaskItem.configure({ nested: true }),
-      Link.configure({ openOnClick: true }),
+      // Clicks are handled below (`linkClickHandler`): never by navigating this window
+      Link.configure({ openOnClick: false }),
       Placeholder.configure({
         placeholder: t(
           "Escreva sua nota, crie checklists ou cole prints com Ctrl+V...",
@@ -114,6 +119,12 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
         ),
       }),
     ],
+    editorProps: {
+      handleDOMEvents: {
+        click: linkClickHandler((pt, en) => tRef.current(pt, en)),
+        auxclick: linkClickHandler((pt, en) => tRef.current(pt, en)),
+      },
+    },
     content: initialNote.contentHtml || "",
     onUpdate: () => {
       localEditSeqRef.current += 1;

@@ -135,6 +135,7 @@ mod desktop {
 
         let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url_str.into()))
             .title(crate::i18n::tr("Post-it — A Note", "Sticky Note — A Note"))
+            .on_navigation(crate::is_app_url)
             .decorations(false)
             .transparent(true)
             .shadow(false)

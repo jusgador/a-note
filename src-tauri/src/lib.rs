@@ -78,6 +78,21 @@ pub fn refresh_tray_menu(#[allow(unused_variables)] app: &AppHandle) {
     }
 }
 
+/// Whether a window may load `url`: only the app's own pages. Every window is created with this
+/// as its navigation filter, so a link inside a note can never replace the app's interface with
+/// a page chosen by whoever wrote the note.
+pub fn is_app_url(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" => true,
+        "about" => url.as_str() == "about:blank",
+        "http" | "https" => {
+            let host = url.host_str().unwrap_or_default();
+            host == "tauri.localhost" || (cfg!(debug_assertions) && host == "localhost")
+        }
+        _ => false,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Reduce WebView2 GPU process RAM on Windows (~108 MB -> ~73 MB measured in release).
@@ -201,7 +216,9 @@ pub fn run() {
             if !start_hibernated {
                 if let Some(mut cfg) = app.config().app.windows.first().cloned() {
                     cfg.visible = !start_hidden;
-                    tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+                        .on_navigation(is_app_url)
+                        .build()?;
                 }
             }
 
@@ -219,7 +236,9 @@ pub fn run() {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             if let Some(cfg) = app.config().app.windows.first().cloned() {
-                tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+                    .on_navigation(is_app_url)
+                    .build()?;
             }
         }
 
@@ -359,4 +378,31 @@ pub fn run() {
             let _ = (code, api);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_app_url;
+
+    fn allowed(url: &str) -> bool {
+        is_app_url(&tauri::Url::parse(url).unwrap())
+    }
+
+    #[test]
+    fn windows_only_load_the_apps_own_pages() {
+        assert!(allowed("tauri://localhost/index.html"));
+        assert!(allowed("http://tauri.localhost/index.html?mode=sticky&vaultId=a&noteId=b"));
+        assert!(allowed("https://tauri.localhost/"));
+        assert!(allowed("about:blank"));
+
+        assert!(!allowed("https://example.com/"));
+        assert!(!allowed("https://tauri.localhost.example.com/"));
+        assert!(!allowed("https://example.com/?x=tauri.localhost"));
+        assert!(!allowed("http://user@example.com/tauri.localhost"));
+        assert!(!allowed("file:///C:/Windows/System32/calc.exe"));
+        assert!(!allowed("data:text/html,<h1>x</h1>"));
+        assert!(!allowed("javascript:alert(1)"));
+        assert!(!allowed("about:srcdoc"));
+        assert!(!allowed("ms-msdt:/id"));
+    }
 }

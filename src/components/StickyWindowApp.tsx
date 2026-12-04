@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { api, fileToBase64, getBlobDataUrl, isTauriRuntime } from "../api";
 import { useI18n } from "../i18n";
+import { linkClickHandler } from "../links";
 import {
   applyGlobalTypography,
   DEFAULT_SETTINGS,
@@ -276,6 +277,9 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   const editorPlaceholderRef = useRef(editorPlaceholder);
   editorPlaceholderRef.current = editorPlaceholder;
 
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -284,11 +288,18 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       Underline,
       TaskList,
       TaskItem.configure({ nested: true }),
-      Link.configure({ openOnClick: true }),
+      // Clicks are handled below (`linkClickHandler`): never by navigating this window
+      Link.configure({ openOnClick: false }),
       Placeholder.configure({
         placeholder: () => editorPlaceholderRef.current,
       }),
     ],
+    editorProps: {
+      handleDOMEvents: {
+        click: linkClickHandler((pt, en) => tRef.current(pt, en)),
+        auxclick: linkClickHandler((pt, en) => tRef.current(pt, en)),
+      },
+    },
     content: "",
     onUpdate: () => {
       if (noteRef.current) {
