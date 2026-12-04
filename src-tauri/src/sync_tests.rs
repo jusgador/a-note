@@ -1,0 +1,567 @@
+//! Whole syncs against an in-memory storage provider: what reaches the cloud, in which order,
+//! and what happens when a step fails or the vault changes halfway.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use uuid::Uuid;
+
+use super::*;
+use crate::cloud::RemoteBlob;
+use crate::crypto::{sha256_hex, BLOB_MAGIC};
+use crate::models::{
+    CloudProvider, CloudSyncConfig, Note, RegistryFile, VaultFileEnvelope, VaultPayload,
+};
+use crate::vault::{BLOBS_DIRNAME, VAULT_FILENAME};
+
+const ROOT: &str = "pasta-do-cofre";
+const PASSWORD: &str = "senha-de-teste";
+
+fn run<F: Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+// ---------------------------------------------------------------------------
+// In-memory provider
+// ---------------------------------------------------------------------------
+
+struct RemoteFile {
+    folder: String,
+    name: String,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct CloudState {
+    next_id: u32,
+    files: BTreeMap<String, RemoteFile>,
+    folders: BTreeMap<String, (String, String)>,
+    /// Every change made to the cloud, in order: "create x", "update x", "delete x".
+    log: Vec<String>,
+    fail_attachment_listing: bool,
+}
+
+#[derive(Default)]
+struct FakeCloud {
+    state: Mutex<CloudState>,
+}
+
+impl FakeCloud {
+    fn put(&self, folder: &str, name: &str, bytes: &[u8]) {
+        let mut s = self.state.lock().unwrap();
+        s.next_id += 1;
+        let id = format!("f{}", s.next_id);
+        s.files.insert(
+            id,
+            RemoteFile {
+                folder: folder.into(),
+                name: name.into(),
+                bytes: bytes.to_vec(),
+            },
+        );
+    }
+
+    /// Replaces the content of the cloud `vault.snote`, as someone with access to the account could.
+    fn overwrite_vault(&self, bytes: &[u8]) {
+        let mut s = self.state.lock().unwrap();
+        let file = s
+            .files
+            .values_mut()
+            .find(|f| f.folder == ROOT && f.name == VAULT_FILENAME)
+            .unwrap();
+        file.bytes = bytes.to_vec();
+    }
+
+    fn copies(&self, name: &str) -> Vec<Vec<u8>> {
+        let s = self.state.lock().unwrap();
+        s.files
+            .values()
+            .filter(|f| f.name == name)
+            .map(|f| f.bytes.clone())
+            .collect()
+    }
+
+    fn vault(&self) -> VaultFileEnvelope {
+        let copies = self.copies(VAULT_FILENAME);
+        assert_eq!(copies.len(), 1, "exactly one vault.snote in the cloud");
+        serde_json::from_slice(&copies[0]).unwrap()
+    }
+
+    fn log(&self) -> Vec<String> {
+        self.state.lock().unwrap().log.clone()
+    }
+
+    fn contains_bytes(&self, needle: &[u8]) -> bool {
+        let s = self.state.lock().unwrap();
+        s.files
+            .values()
+            .any(|f| f.bytes.windows(needle.len()).any(|w| w == needle))
+    }
+
+    fn fail_attachment_listing(&self, fail: bool) {
+        self.state.lock().unwrap().fail_attachment_listing = fail;
+    }
+}
+
+impl RemoteFiles for FakeCloud {
+    async fn find_file(&self, folder_id: &str, name: &str) -> Result<Option<String>, String> {
+        let s = self.state.lock().unwrap();
+        Ok(s.files
+            .iter()
+            .find(|(_, f)| f.folder == folder_id && f.name == name)
+            .map(|(id, _)| id.clone()))
+    }
+
+    async fn find_folder(&self, parent_id: &str, name: &str) -> Result<Option<String>, String> {
+        let s = self.state.lock().unwrap();
+        Ok(s.folders
+            .iter()
+            .find(|(_, (parent, n))| parent == parent_id && n == name)
+            .map(|(id, _)| id.clone()))
+    }
+
+    async fn create_folder(&self, parent_id: &str, name: &str) -> Result<String, String> {
+        let mut s = self.state.lock().unwrap();
+        s.next_id += 1;
+        let id = format!("d{}", s.next_id);
+        s.folders.insert(id.clone(), (parent_id.into(), name.into()));
+        Ok(id)
+    }
+
+    async fn list_blobs(&self, folder_id: &str) -> Result<HashMap<String, Vec<RemoteBlob>>, String> {
+        let s = self.state.lock().unwrap();
+        if s.fail_attachment_listing {
+            return Err("falha de rede simulada".into());
+        }
+        let mut by_name: HashMap<String, Vec<RemoteBlob>> = HashMap::new();
+        for (id, f) in s.files.iter().filter(|(_, f)| f.folder == folder_id) {
+            by_name.entry(f.name.clone()).or_default().push(RemoteBlob {
+                id: id.clone(),
+                size: Some(f.bytes.len() as u64),
+            });
+        }
+        Ok(by_name)
+    }
+
+    async fn upload(
+        &self,
+        folder_id: &str,
+        existing_id: Option<&str>,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, String> {
+        let mut s = self.state.lock().unwrap();
+        if let Some(id) = existing_id {
+            let file = s.files.get_mut(id).ok_or("arquivo inexistente")?;
+            file.bytes = bytes;
+            s.log.push(format!("update {}", name));
+            return Ok(id.to_string());
+        }
+        s.next_id += 1;
+        let id = format!("f{}", s.next_id);
+        s.files.insert(
+            id.clone(),
+            RemoteFile {
+                folder: folder_id.into(),
+                name: name.into(),
+                bytes,
+            },
+        );
+        s.log.push(format!("create {}", name));
+        Ok(id)
+    }
+
+    async fn download(&self, id: &str) -> Result<Vec<u8>, String> {
+        let s = self.state.lock().unwrap();
+        s.files
+            .get(id)
+            .map(|f| f.bytes.clone())
+            .ok_or_else(|| "arquivo inexistente".to_string())
+    }
+
+    async fn delete(&self, id: &str) -> Result<bool, String> {
+        let mut s = self.state.lock().unwrap();
+        match s.files.remove(id) {
+            Some(f) => {
+                s.log.push(format!("delete {}", f.name));
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A device: its own vault folder and app state
+// ---------------------------------------------------------------------------
+
+struct Device {
+    mgr: Mutex<VaultManager>,
+    id: String,
+    dir: PathBuf,
+}
+
+impl Device {
+    fn empty_manager() -> VaultManager {
+        VaultManager {
+            registry: RegistryFile::default(),
+            unlocked: HashMap::new(),
+        }
+    }
+
+    fn temp_dir() -> PathBuf {
+        std::env::temp_dir().join(format!("anote_sync_test_{}", Uuid::new_v4()))
+    }
+
+    /// New vault, already linked to the cloud folder.
+    fn new(password: Option<&str>) -> Self {
+        let dir = Self::temp_dir();
+        let mut mgr = Self::empty_manager();
+        let created = mgr
+            .create_vault(
+                "Teste".into(),
+                Some(dir.to_string_lossy().into()),
+                password.is_some(),
+                password.map(str::to_string),
+            )
+            .unwrap();
+        let device = Self {
+            mgr: Mutex::new(mgr),
+            id: created.summary.id,
+            dir,
+        };
+        device.link();
+        device
+    }
+
+    /// Another device holding a copy of `other`'s vault as it is on disk right now.
+    fn copy_of(other: &Device, password: Option<&str>) -> Self {
+        let dir = Self::temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::copy(other.dir.join(VAULT_FILENAME), dir.join(VAULT_FILENAME)).unwrap();
+        let mut mgr = Self::empty_manager();
+        let summary = mgr
+            .register_existing_vault("Outro".into(), dir.to_string_lossy().into())
+            .unwrap();
+        if password.is_some() {
+            mgr.unlock_vault(&summary.id, password.map(str::to_string))
+                .unwrap();
+        }
+        let device = Self {
+            mgr: Mutex::new(mgr),
+            id: summary.id,
+            dir,
+        };
+        device.link();
+        device
+    }
+
+    fn link(&self) {
+        let cfg = CloudSyncConfig {
+            provider: CloudProvider::GoogleDrive,
+            remote_folder_id: ROOT.into(),
+            remote_folder_name: ROOT.into(),
+            auto_sync: true,
+            sync_interval_seconds: 300,
+            sync_on_save: true,
+            last_synced_at: None,
+            last_sync_status: None,
+            remote_vault_file_id: None,
+        };
+        self.mgr
+            .lock()
+            .unwrap()
+            .set_cloud_sync(&self.id, Some(cfg))
+            .unwrap();
+    }
+
+    fn merge(&self, cloud: &FakeCloud) -> Result<MergePhase, String> {
+        run(merge_phase(&self.mgr, &self.id, ROOT, cloud, "teste"))
+    }
+
+    fn transfer(&self, cloud: &FakeCloud, merged: &MergePhase) -> Result<TransferOutcome, String> {
+        run(transfer_phase(&self.mgr, &self.id, ROOT, cloud, merged))
+    }
+
+    fn sync(&self, cloud: &FakeCloud) -> Result<TransferOutcome, String> {
+        let merged = self.merge(cloud)?;
+        self.transfer(cloud, &merged)
+    }
+
+    fn notes(&self) -> Vec<Note> {
+        self.mgr.lock().unwrap().get_notes(&self.id).unwrap()
+    }
+
+    /// Adds an attachment to the first note; returns its blob file name.
+    fn attach(&self, content: &[u8]) -> String {
+        let mut mgr = self.mgr.lock().unwrap();
+        let meta = mgr
+            .save_blob(&self.id, "a.txt".into(), "text/plain".into(), B64.encode(content))
+            .unwrap();
+        let name = format!("{}.sblob", meta.hash);
+        let mut note = mgr.get_notes(&self.id).unwrap()[0].clone();
+        note.attachments.push(meta);
+        mgr.save_note(&self.id, note).unwrap();
+        name
+    }
+
+    fn local_blob(&self, name: &str) -> Option<Vec<u8>> {
+        fs::read(self.dir.join(BLOBS_DIRNAME).join(name)).ok()
+    }
+
+    fn encrypt(&self) {
+        self.mgr
+            .lock()
+            .unwrap()
+            .enable_encryption(&self.id, PASSWORD.into())
+            .unwrap();
+    }
+
+    fn accepts_open_cloud_copy(&self) -> bool {
+        self.mgr.lock().unwrap().registry.vaults[0].accept_open_remote
+    }
+
+    fn blob_is_valid(&self, name: &str) -> bool {
+        let policy = self.mgr.lock().unwrap().blob_sync_policy(&self.id).unwrap();
+        self.local_blob(name)
+            .is_some_and(|bytes| policy.is_valid(name.trim_end_matches(".sblob"), &bytes))
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// An unencrypted copy of the cloud vault holding one extra note, as someone able to write to
+/// the cloud (but without any key) could forge.
+fn forged_open_copy(cloud: &FakeCloud, template: &Note) -> Vec<u8> {
+    let env = cloud.vault();
+    let evil = Note {
+        id: "evil".into(),
+        title: "injetada".into(),
+        attachments: vec![],
+        ..template.clone()
+    };
+    let forged = VaultFileEnvelope {
+        encrypted: false,
+        nonce_b64: None,
+        ciphertext_b64: None,
+        plaintext_payload: Some(VaultPayload {
+            version: env.version,
+            vault_id: env.vault_id.clone(),
+            updated_at: template.updated_at.clone(),
+            notes: vec![evil],
+            ..Default::default()
+        }),
+        ..env
+    };
+    serde_json::to_vec(&forged).unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn two_devices_exchange_notes_and_attachments_and_then_stay_quiet() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    let b = Device::copy_of(&a, Some(PASSWORD));
+    let blob = a.attach(b"anexo de A");
+
+    let first = a.sync(&cloud).unwrap();
+    assert_eq!(first.blobs_uploaded, 1);
+    assert!(cloud.vault().encrypted);
+
+    let got = b.sync(&cloud).unwrap();
+    assert_eq!(got.blobs_downloaded, 1);
+    assert_eq!(b.notes()[0].attachments.len(), 1);
+    assert!(b.blob_is_valid(&blob));
+    assert!(!cloud.contains_bytes(b"anexo de A"), "attachment content is never in clear");
+
+    // Nothing new on either side: further syncs must not touch the cloud
+    a.sync(&cloud).unwrap();
+    let settled = cloud.log();
+    for _ in 0..2 {
+        a.sync(&cloud).unwrap();
+        b.sync(&cloud).unwrap();
+    }
+    assert_eq!(cloud.log(), settled, "no upload ping-pong");
+}
+
+#[test]
+fn enabling_encryption_replaces_every_unencrypted_file_in_the_cloud() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(None);
+    let blob = a.attach(b"anexo secreto");
+    a.sync(&cloud).unwrap();
+    assert!(!cloud.vault().encrypted);
+    assert!(cloud.contains_bytes(b"anexo secreto"));
+    let before = cloud.log().len();
+
+    a.encrypt();
+    assert!(a.accepts_open_cloud_copy());
+    a.sync(&cloud).unwrap();
+
+    assert!(cloud.vault().encrypted);
+    assert!(!a.accepts_open_cloud_copy(), "window closed");
+    let copies = cloud.copies(&blob);
+    assert_eq!(copies.len(), 1);
+    assert!(copies[0].starts_with(BLOB_MAGIC));
+    assert!(!cloud.contains_bytes(b"anexo secreto"), "nothing left in clear");
+
+    // Deleted and created again, never updated in place: an update would keep the unencrypted
+    // content in the provider's version history
+    let changes = cloud.log()[before..].to_vec();
+    for name in [VAULT_FILENAME.to_string(), blob] {
+        let deleted = changes.iter().position(|c| c == &format!("delete {}", name));
+        let created = changes.iter().position(|c| c == &format!("create {}", name));
+        assert!(deleted.is_some() && deleted < created, "{name}: {changes:?}");
+        assert!(!changes.contains(&format!("update {}", name)), "{name}: {changes:?}");
+    }
+}
+
+#[test]
+fn window_for_open_cloud_copies_closes_even_if_the_attachment_step_fails() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(None);
+    a.attach(b"anexo secreto");
+    a.sync(&cloud).unwrap();
+    let note = a.notes()[0].clone();
+
+    a.encrypt();
+    cloud.fail_attachment_listing(true);
+    assert!(a.sync(&cloud).is_err());
+    assert!(cloud.vault().encrypted, "the vault itself was already sent");
+    assert!(!a.accepts_open_cloud_copy(), "so the window must be closed");
+
+    // Someone swaps the cloud vault for an unencrypted one: refused from now on
+    cloud.overwrite_vault(&forged_open_copy(&cloud, &note));
+    cloud.fail_attachment_listing(false);
+    assert!(a.sync(&cloud).is_err());
+    assert!(a.notes().iter().all(|n| n.id != "evil"));
+    assert!(!cloud.vault().encrypted, "and the forged file is not overwritten silently");
+}
+
+#[test]
+fn attachment_that_is_not_properly_encrypted_is_never_uploaded() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    let good = a.attach(b"anexo bom");
+    // Leftover whose content does not match its name: cannot be repaired, must stay local
+    let bad = format!("{}.sblob", "a".repeat(64));
+    fs::write(a.dir.join(BLOBS_DIRNAME).join(&bad), b"conteudo em claro").unwrap();
+
+    let outcome = a.sync(&cloud).unwrap();
+    assert_eq!(outcome.blobs_uploaded, 1);
+    assert_eq!(cloud.copies(&good).len(), 1);
+    assert!(cloud.copies(&bad).is_empty());
+    assert!(!cloud.contains_bytes(b"conteudo em claro"));
+}
+
+#[test]
+fn unencrypted_leftover_with_the_right_content_is_encrypted_before_upload() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    let name = format!("{}.sblob", sha256_hex(b"sobra de criptografia interrompida"));
+    fs::create_dir_all(a.dir.join(BLOBS_DIRNAME)).unwrap();
+    fs::write(a.dir.join(BLOBS_DIRNAME).join(&name), b"sobra de criptografia interrompida").unwrap();
+
+    a.sync(&cloud).unwrap();
+    assert!(a.blob_is_valid(&name), "repaired on disk");
+    assert!(cloud.copies(&name)[0].starts_with(BLOB_MAGIC));
+    assert!(!cloud.contains_bytes(b"sobra de criptografia interrompida"));
+}
+
+#[test]
+fn unencrypted_vault_file_is_never_sent_for_an_encrypted_vault() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    let merged = a.merge(&cloud).unwrap();
+    assert!(merged.should_upload);
+
+    // The local file is swapped for an unencrypted one right before the upload
+    let open = br#"{"magic":"ANOTE_VAULT_V2","version":2,"vaultId":"v","encrypted":false,"keySlots":[]}"#;
+    fs::write(a.dir.join(VAULT_FILENAME), open).unwrap();
+    assert!(a.transfer(&cloud, &merged).is_err());
+    assert!(cloud.copies(VAULT_FILENAME).is_empty());
+}
+
+#[test]
+fn encryption_enabled_between_the_two_phases_never_leaves_attachments_in_clear() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(None);
+    let blob = a.attach(b"anexo secreto");
+    a.sync(&cloud).unwrap();
+
+    let merged = a.merge(&cloud).unwrap();
+    a.encrypt(); // the app refuses this while a sync runs; the sync must be safe on its own too
+    assert!(a.transfer(&cloud, &merged).is_err());
+    assert!(a.blob_is_valid(&blob), "local attachment still encrypted");
+
+    // The next sync finishes the job
+    a.sync(&cloud).unwrap();
+    assert!(a.blob_is_valid(&blob));
+    assert!(cloud.vault().encrypted);
+    assert!(!cloud.contains_bytes(b"anexo secreto"));
+}
+
+#[test]
+fn vault_locked_between_the_two_phases_stops_before_the_attachments() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    let blob = a.attach(b"anexo");
+    let merged = a.merge(&cloud).unwrap();
+
+    a.mgr.lock().unwrap().lock_vault(&a.id);
+    assert!(a.transfer(&cloud, &merged).is_err());
+    assert!(cloud.copies(&blob).is_empty());
+
+    assert!(a.merge(&cloud).is_err(), "a locked vault does not sync");
+}
+
+#[test]
+fn empty_cloud_file_left_by_a_broken_upload_is_repaired() {
+    let cloud = FakeCloud::default();
+    cloud.put(ROOT, VAULT_FILENAME, b"");
+    let a = Device::new(Some(PASSWORD));
+
+    a.sync(&cloud).unwrap();
+    assert!(cloud.vault().encrypted);
+    assert_eq!(cloud.log(), vec![format!("update {}", VAULT_FILENAME)]);
+}
+
+#[test]
+fn attachments_of_permanently_deleted_notes_leave_the_cloud_and_do_not_come_back() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    let b = Device::copy_of(&a, Some(PASSWORD));
+    let blob = a.attach(b"anexo de nota excluida");
+    a.sync(&cloud).unwrap();
+    b.sync(&cloud).unwrap();
+    assert!(b.local_blob(&blob).is_some());
+
+    let note_id = a.notes()[0].id.clone();
+    a.mgr
+        .lock()
+        .unwrap()
+        .delete_note_permanently(&a.id, &note_id)
+        .unwrap();
+    a.sync(&cloud).unwrap();
+    assert!(cloud.copies(&blob).is_empty());
+
+    // B still had the attachment: it must drop it, not upload it again
+    b.sync(&cloud).unwrap();
+    assert!(b.local_blob(&blob).is_none());
+    assert!(b.notes().iter().all(|n| n.id != note_id));
+    assert!(cloud.copies(&blob).is_empty());
+}

@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine};
-use chrono::Utc;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1235,68 +1234,24 @@ pub async fn create_cloud_vault_folder(
     }
 }
 
-pub struct RemoteVaultSnapshot {
-    pub remote_vault_file_id: Option<String>,
-    pub remote_vault_bytes: Option<Vec<u8>>,
-    pub token: String,
-}
-
-/// Step 1 of bidirectional cloud sync: downloads remote `vault.snote` if it exists.
-pub async fn download_remote_vault_snapshot(
-    cfg: &CloudSyncConfig,
-    oauth: &OAuthClientSettings,
-) -> Result<RemoteVaultSnapshot, String> {
-    let http = Client::new();
-    let token = get_valid_access_token(&http, &cfg.provider, oauth).await?;
-
-    match cfg.provider {
-        CloudProvider::GoogleDrive => {
-            let found = gdrive_find_child(
-                &http,
-                &token,
-                Some(&cfg.remote_folder_id),
-                VAULT_FILENAME,
-                false,
-            )
-            .await?;
-            if let Some(f) = found {
-                let bytes = gdrive_download_bytes(&http, &token, &f.id).await?;
-                Ok(RemoteVaultSnapshot {
-                    remote_vault_file_id: Some(f.id),
-                    remote_vault_bytes: Some(bytes),
-                    token,
-                })
-            } else {
-                Ok(RemoteVaultSnapshot {
-                    remote_vault_file_id: None,
-                    remote_vault_bytes: None,
-                    token,
-                })
-            }
+/// Step 1 of bidirectional cloud sync: downloads the remote `vault.snote`, if there is one.
+/// Returns its file id and content.
+pub async fn fetch_remote_vault(
+    files: &impl RemoteFiles,
+    folder_id: &str,
+) -> Result<Option<(String, Vec<u8>)>, String> {
+    match files.find_file(folder_id, VAULT_FILENAME).await? {
+        Some(id) => {
+            let bytes = files.download(&id).await?;
+            Ok(Some((id, bytes)))
         }
-        CloudProvider::OneDrive => {
-            let children = onedrive_list_children(&http, &token, &cfg.remote_folder_id).await?;
-            if let Some(vf) = children.into_iter().find(|c| c.name == VAULT_FILENAME) {
-                let bytes = onedrive_download_bytes(&http, &token, &vf.id).await?;
-                Ok(RemoteVaultSnapshot {
-                    remote_vault_file_id: Some(vf.id),
-                    remote_vault_bytes: Some(bytes),
-                    token,
-                })
-            } else {
-                Ok(RemoteVaultSnapshot {
-                    remote_vault_file_id: None,
-                    remote_vault_bytes: None,
-                    token,
-                })
-            }
-        }
+        None => Ok(None),
     }
 }
 
-struct RemoteBlob {
-    id: String,
-    size: Option<u64>,
+pub struct RemoteBlob {
+    pub id: String,
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1356,22 +1311,74 @@ fn plan_blob_sync(
     actions
 }
 
-/// Provider-independent access to the files of a cloud folder.
-struct CloudFiles<'a> {
-    http: &'a Client,
-    token: &'a str,
-    provider: &'a CloudProvider,
+/// What cloud sync needs from a storage provider. Everything sync does goes through this, so
+/// its rules can be tested against an in-memory provider (see `sync.rs`).
+#[allow(async_fn_in_trait)]
+pub trait RemoteFiles {
+    /// Id of the file (not folder) called `name` directly inside `folder_id`.
+    async fn find_file(&self, folder_id: &str, name: &str) -> Result<Option<String>, String>;
+    async fn find_folder(&self, parent_id: &str, name: &str) -> Result<Option<String>, String>;
+    async fn create_folder(&self, parent_id: &str, name: &str) -> Result<String, String>;
+    /// Blob files inside `folder_id`, by name. A name can have more than one copy.
+    async fn list_blobs(&self, folder_id: &str) -> Result<HashMap<String, Vec<RemoteBlob>>, String>;
+    /// Updates `existing_id` when given and supported, otherwise creates the file.
+    async fn upload(
+        &self,
+        folder_id: &str,
+        existing_id: Option<&str>,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, String>;
+    async fn download(&self, id: &str) -> Result<Vec<u8>, String>;
+    async fn delete(&self, id: &str) -> Result<bool, String>;
 }
 
-impl CloudFiles<'_> {
-    async fn find_folder(&self, parent_id: &str, name: &str) -> Result<Option<String>, String> {
+/// The real providers (Google Drive and OneDrive), over HTTP.
+pub struct CloudFiles {
+    http: Client,
+    token: String,
+    provider: CloudProvider,
+}
+
+impl CloudFiles {
+    pub async fn connect(
+        provider: &CloudProvider,
+        oauth: &OAuthClientSettings,
+    ) -> Result<Self, String> {
+        let http = Client::new();
+        let token = get_valid_access_token(&http, provider, oauth).await?;
+        Ok(Self {
+            http,
+            token,
+            provider: provider.clone(),
+        })
+    }
+}
+
+impl RemoteFiles for CloudFiles {
+    async fn find_file(&self, folder_id: &str, name: &str) -> Result<Option<String>, String> {
         Ok(match self.provider {
             CloudProvider::GoogleDrive => {
-                gdrive_find_child(self.http, self.token, Some(parent_id), name, true)
+                gdrive_find_child(&self.http, &self.token, Some(folder_id), name, false)
                     .await?
                     .map(|f| f.id)
             }
-            CloudProvider::OneDrive => onedrive_list_children(self.http, self.token, parent_id)
+            CloudProvider::OneDrive => onedrive_list_children(&self.http, &self.token, folder_id)
+                .await?
+                .into_iter()
+                .find(|i| i.folder.is_none() && i.name == name)
+                .map(|i| i.id),
+        })
+    }
+
+    async fn find_folder(&self, parent_id: &str, name: &str) -> Result<Option<String>, String> {
+        Ok(match self.provider {
+            CloudProvider::GoogleDrive => {
+                gdrive_find_child(&self.http, &self.token, Some(parent_id), name, true)
+                    .await?
+                    .map(|f| f.id)
+            }
+            CloudProvider::OneDrive => onedrive_list_children(&self.http, &self.token, parent_id)
                 .await?
                 .into_iter()
                 .find(|i| i.folder.is_some() && i.name == name)
@@ -1382,12 +1389,12 @@ impl CloudFiles<'_> {
     async fn create_folder(&self, parent_id: &str, name: &str) -> Result<String, String> {
         Ok(match self.provider {
             CloudProvider::GoogleDrive => {
-                gdrive_create_folder(self.http, self.token, Some(parent_id), name)
+                gdrive_create_folder(&self.http, &self.token, Some(parent_id), name)
                     .await?
                     .id
             }
             CloudProvider::OneDrive => {
-                onedrive_create_subfolder(self.http, self.token, parent_id, name)
+                onedrive_create_subfolder(&self.http, &self.token, parent_id, name)
                     .await?
                     .id
             }
@@ -1397,7 +1404,7 @@ impl CloudFiles<'_> {
     async fn list_blobs(&self, folder_id: &str) -> Result<HashMap<String, Vec<RemoteBlob>>, String> {
         let files: Vec<(String, RemoteBlob)> = match self.provider {
             CloudProvider::GoogleDrive => {
-                gdrive_list_children(self.http, self.token, folder_id, false)
+                gdrive_list_children(&self.http, &self.token, folder_id, false)
                     .await?
                     .into_iter()
                     .map(|f| {
@@ -1406,7 +1413,7 @@ impl CloudFiles<'_> {
                     })
                     .collect()
             }
-            CloudProvider::OneDrive => onedrive_list_children(self.http, self.token, folder_id)
+            CloudProvider::OneDrive => onedrive_list_children(&self.http, &self.token, folder_id)
                 .await?
                 .into_iter()
                 .filter(|i| i.folder.is_none())
@@ -1430,7 +1437,6 @@ impl CloudFiles<'_> {
         Ok(by_name)
     }
 
-    /// Updates `existing_id` when given (Google Drive), otherwise creates the file.
     async fn upload(
         &self,
         folder_id: &str,
@@ -1440,25 +1446,26 @@ impl CloudFiles<'_> {
     ) -> Result<String, String> {
         match self.provider {
             CloudProvider::GoogleDrive => {
-                gdrive_upload_bytes(self.http, self.token, folder_id, existing_id, name, bytes).await
+                gdrive_upload_bytes(&self.http, &self.token, folder_id, existing_id, name, bytes)
+                    .await
             }
             CloudProvider::OneDrive => {
-                onedrive_upload_bytes(self.http, self.token, folder_id, name, bytes).await
+                onedrive_upload_bytes(&self.http, &self.token, folder_id, name, bytes).await
             }
         }
     }
 
     async fn download(&self, id: &str) -> Result<Vec<u8>, String> {
         match self.provider {
-            CloudProvider::GoogleDrive => gdrive_download_bytes(self.http, self.token, id).await,
-            CloudProvider::OneDrive => onedrive_download_bytes(self.http, self.token, id).await,
+            CloudProvider::GoogleDrive => gdrive_download_bytes(&self.http, &self.token, id).await,
+            CloudProvider::OneDrive => onedrive_download_bytes(&self.http, &self.token, id).await,
         }
     }
 
     async fn delete(&self, id: &str) -> Result<bool, String> {
         match self.provider {
-            CloudProvider::GoogleDrive => gdrive_delete_item(self.http, self.token, id).await,
-            CloudProvider::OneDrive => onedrive_delete_item(self.http, self.token, id).await,
+            CloudProvider::GoogleDrive => gdrive_delete_item(&self.http, &self.token, id).await,
+            CloudProvider::OneDrive => onedrive_delete_item(&self.http, &self.token, id).await,
         }
     }
 }
@@ -1472,19 +1479,13 @@ fn blob_hash(name: &str) -> &str {
 /// `replace_remote` deletes the cloud `vault.snote` before sending ours, instead of overwriting
 /// it, so an unencrypted copy does not survive in the provider's version history.
 pub async fn upload_vault_file(
-    cfg: &CloudSyncConfig,
-    token: &str,
+    files: &impl RemoteFiles,
+    folder_id: &str,
     local_vault_dir: &Path,
     remote_vault_file_id: Option<&str>,
     replace_remote: bool,
     must_be_encrypted: bool,
 ) -> Result<String, String> {
-    let http = Client::new();
-    let files = CloudFiles {
-        http: &http,
-        token,
-        provider: &cfg.provider,
-    };
     let local_bytes = fs::read(local_vault_dir.join(VAULT_FILENAME))
         .map_err(|e| format!("Erro ao ler vault.snote local: {}", e))?;
     ensure_uploadable_vault(&local_bytes, must_be_encrypted)?;
@@ -1496,25 +1497,18 @@ pub async fn upload_vault_file(
         }
     }
     files
-        .upload(&cfg.remote_folder_id, existing_id, VAULT_FILENAME, local_bytes)
+        .upload(folder_id, existing_id, VAULT_FILENAME, local_bytes)
         .await
 }
 
 /// Step 3 of bidirectional cloud sync: incremental bidirectional sync of `blobs/*.sblob` under
 /// `policy`. Returns how many blobs were uploaded and downloaded.
 pub async fn sync_blobs(
-    cfg: &CloudSyncConfig,
-    token: &str,
+    files: &impl RemoteFiles,
+    folder_id: &str,
     local_vault_dir: &Path,
     policy: &BlobSyncPolicy,
 ) -> Result<(usize, usize), String> {
-    let http = Client::new();
-    let files = CloudFiles {
-        http: &http,
-        token,
-        provider: &cfg.provider,
-    };
-
     let local_blobs_dir = local_vault_dir.join(BLOBS_DIRNAME);
     encrypt_local_leftovers(&local_blobs_dir, policy);
     let local_blobs = list_local_blobs(&local_blobs_dir);
@@ -1522,13 +1516,9 @@ pub async fn sync_blobs(
     let mut blobs_uploaded = 0usize;
     let mut blobs_downloaded = 0usize;
 
-    let remote_folder_id = match files.find_folder(&cfg.remote_folder_id, BLOBS_DIRNAME).await? {
+    let remote_folder_id = match files.find_folder(folder_id, BLOBS_DIRNAME).await? {
         Some(id) => id,
-        None if !local_blobs.is_empty() => {
-            files
-                .create_folder(&cfg.remote_folder_id, BLOBS_DIRNAME)
-                .await?
-        }
+        None if !local_blobs.is_empty() => files.create_folder(folder_id, BLOBS_DIRNAME).await?,
         None => return Ok((0, 0)),
     };
     let remote_blobs = files.list_blobs(&remote_folder_id).await?;
@@ -1664,21 +1654,12 @@ pub async fn download_cloud_vault_to_dir(
     if target_dir.join(VAULT_FILENAME).exists() {
         return Err("A pasta local escolhida já contém um vault.snote.".into());
     }
-    let tmp_cfg = CloudSyncConfig {
-        provider: provider.clone(),
-        remote_folder_id: remote_folder_id.to_string(),
-        remote_folder_name: String::new(),
-        auto_sync: true,
-        sync_interval_seconds: 300,
-        sync_on_save: true,
-        last_synced_at: Some(Utc::now().to_rfc3339()),
-        last_sync_status: None,
-        remote_vault_file_id: None,
-    };
-    let snap = download_remote_vault_snapshot(&tmp_cfg, oauth).await?;
-    let vault_bytes = snap.remote_vault_bytes.ok_or_else(|| {
-        "A pasta escolhida na nuvem ainda não contém um arquivo vault.snote.".to_string()
-    })?;
+    let files = CloudFiles::connect(provider, oauth).await?;
+    let (vault_file_id, vault_bytes) = fetch_remote_vault(&files, remote_folder_id)
+        .await?
+        .ok_or_else(|| {
+            "A pasta escolhida na nuvem ainda não contém um arquivo vault.snote.".to_string()
+        })?;
 
     let envelope: VaultFileEnvelope = serde_json::from_slice(&vault_bytes)
         .map_err(|e| format!("Arquivo vault.snote remoto inválido: {}", e))?;
@@ -1704,9 +1685,10 @@ pub async fn download_cloud_vault_to_dir(
         dek: None,
         dead: HashSet::new(),
     };
-    let (_up, downloaded_blobs) = sync_blobs(&tmp_cfg, &snap.token, target_dir, &policy).await?;
+    let (_up, downloaded_blobs) =
+        sync_blobs(&files, remote_folder_id, target_dir, &policy).await?;
 
-    Ok((snap.remote_vault_file_id, downloaded_blobs))
+    Ok((Some(vault_file_id), downloaded_blobs))
 }
 
 #[derive(Debug, Clone, Default)]

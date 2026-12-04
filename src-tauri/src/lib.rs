@@ -11,6 +11,7 @@ mod models;
 mod paths;
 mod shortcuts;
 mod sticky;
+mod sync;
 mod vault;
 mod watcher;
 

@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -10,11 +9,11 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::cloud;
 use crate::commands::AppState;
 use crate::models::{
-    CloudProvider, CloudSyncReport, NoteDeletedEvent, NoteUpdatedEvent, SyncMergeReport,
-    VaultNotesReloadedEvent,
+    CloudProvider, CloudSyncReport, NoteDeletedEvent, NoteUpdatedEvent, VaultNotesReloadedEvent,
 };
 use crate::shortcuts;
 use crate::sticky;
+use crate::sync;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -258,7 +257,7 @@ pub async fn run_cloud_sync_for_vault(
         },
     );
 
-    let (cfg, oauth, local_dir, is_unlocked) = {
+    let (cfg, oauth, is_unlocked) = {
         let mgr = state.manager.lock().map_err(|e| e.to_string())?;
         let entry = mgr
             .registry
@@ -270,9 +269,8 @@ pub async fn run_cloud_sync_for_vault(
             "Este cofre não está vinculado ao Google Drive nem ao OneDrive.".to_string()
         })?;
         let oauth = mgr.registry.settings.oauth.clone();
-        let dir = PathBuf::from(&entry.path);
         let unlocked = mgr.unlocked.contains_key(vault_id);
-        (cfg, oauth, dir, unlocked)
+        (cfg, oauth, unlocked)
     };
 
     if !is_unlocked {
@@ -282,101 +280,51 @@ pub async fn run_cloud_sync_for_vault(
         );
     }
 
-    // 1. Download remote vault.snote snapshot (if exists)
-    let snap = cloud::download_remote_vault_snapshot(&cfg, &oauth).await?;
     let source_label = match cfg.provider {
         CloudProvider::GoogleDrive => "google-drive",
         CloudProvider::OneDrive => "onedrive",
     };
+    let files = cloud::CloudFiles::connect(&cfg.provider, &oauth).await?;
 
-    // 2. Note-by-note merge in VaultManager if remote vault.snote existed
-    let (report, should_upload, replace_remote, policy, updated_sticky_notes) = {
-        let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
-        if !mgr.unlocked.contains_key(vault_id) {
-            return Err("Cofre foi trancado durante a sincronização.".into());
-        }
-        let (report, should_upload, replace_remote) = match snap.remote_vault_bytes {
-            Some(ref remote_bytes) => {
-                let outcome = mgr
-                    .merge_remote_envelope_bytes(vault_id, remote_bytes, source_label)
-                    .map_err(|e| e.to_string())?;
-                (outcome.report, outcome.should_upload, outcome.replace_remote)
-            }
-            // Remote doesn't have vault.snote yet -> upload our local vault
-            None => (SyncMergeReport::default(), true, false),
-        };
-        let policy = mgr.blob_sync_policy(vault_id).map_err(|e| e.to_string())?;
-
-        let mut sticky_notes = Vec::new();
-        if report.notes_added > 0 || report.notes_updated > 0 || report.conflicts_created > 0 {
-            let open_ids = sticky::list_currently_open_sticky_ids(app);
-            for nid in open_ids {
-                if let Ok(n) = mgr.get_note(vault_id, &nid) {
-                    sticky_notes.push(n);
-                }
-            }
-        }
-        (report, should_upload, replace_remote, policy, sticky_notes)
-    };
+    // 1. Download the cloud vault.snote (if any) and merge it note by note. The rules live in
+    //    `sync.rs`, where they are tested against an in-memory provider.
+    let merged = sync::merge_phase(
+        &state.manager,
+        vault_id,
+        &cfg.remote_folder_id,
+        &files,
+        source_label,
+    )
+    .await?;
+    let report = &merged.report;
     let (merge_added, merge_updated, conflicts) = (
         report.notes_added,
         report.notes_updated,
         report.conflicts_created,
     );
+    let mut updated_sticky_notes = Vec::new();
+    if merge_added > 0 || merge_updated > 0 || conflicts > 0 {
+        let mgr = state.manager.lock().map_err(|e| e.to_string())?;
+        for nid in sticky::list_currently_open_sticky_ids(app) {
+            if let Ok(n) = mgr.get_note(vault_id, &nid) {
+                updated_sticky_notes.push(n);
+            }
+        }
+    }
     // Before any network step: even if the upload fails, these notes are already gone locally
     notify_removed_notes(app, vault_id, &report.removed_note_ids);
 
-    // 3. Upload merged vault.snote (if needed)
-    let final_file_id = if should_upload {
-        Some(
-            cloud::upload_vault_file(
-                &cfg,
-                &snap.token,
-                &local_dir,
-                snap.remote_vault_file_id.as_deref(),
-                replace_remote,
-                policy.encrypted,
-            )
-            .await?,
-        )
-    } else {
-        snap.remote_vault_file_id.clone()
-    };
-
-    // From this point the cloud holds an encrypted vault.snote (ours, or one we could decrypt).
-    // Stop accepting unencrypted copies right now, not after the attachments: a failure there
-    // would otherwise leave the vault open to forged copies for as long as it lasted.
-    let policy = {
-        let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
-        if policy.encrypted {
-            mgr.clear_accept_open_remote(vault_id)
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
-            c.remote_vault_file_id = final_file_id.clone();
-        });
-        // The network steps above took time. Decide about attachments with what the vault is
-        // now: rules taken while it was still open would store attachments unencrypted.
-        let fresh = mgr.blob_sync_policy(vault_id).map_err(|_| {
-            crate::i18n::tr(
-                "Cofre foi trancado durante a sincronização.",
-                "The vault was locked during the sync.",
-            )
-            .to_string()
-        })?;
-        if fresh.encrypted != policy.encrypted {
-            return Err(crate::i18n::tr(
-                "A criptografia do cofre mudou durante a sincronização. Sincronize de novo.",
-                "The vault's encryption changed during the sync. Sync again.",
-            )
-            .into());
-        }
-        fresh
-    };
-
-    // 4. Incremental blobs/*.sblob sync
-    let (blobs_uploaded, blobs_downloaded) =
-        cloud::sync_blobs(&cfg, &snap.token, &local_dir, &policy).await?;
+    // 2. Upload the merged vault.snote (if needed), then incremental blobs/*.sblob sync
+    let transfer = sync::transfer_phase(
+        &state.manager,
+        vault_id,
+        &cfg.remote_folder_id,
+        &files,
+        &merged,
+    )
+    .await?;
+    let (blobs_uploaded, blobs_downloaded) = (transfer.blobs_uploaded, transfer.blobs_downloaded);
+    let should_upload = merged.should_upload;
 
     let synced_at = Utc::now().to_rfc3339();
     let msg = format!(
@@ -384,7 +332,7 @@ pub async fn run_cloud_sync_for_vault(
         merge_added, merge_updated, conflicts, blobs_uploaded, blobs_downloaded
     );
 
-    // 5. Persist sync timestamp & status in registry
+    // 3. Persist sync timestamp & status in registry
     {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
         let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
@@ -393,7 +341,7 @@ pub async fn run_cloud_sync_for_vault(
         });
     }
 
-    // 6. Notify main board (if awake) & floating stickies if anything changed
+    // 4. Notify main board (if awake) & floating stickies if anything changed
     let removed = report.removed_note_ids.len();
     if merge_added > 0 || merge_updated > 0 || removed > 0 || conflicts > 0 || blobs_downloaded > 0 {
         let _ = app.emit(
