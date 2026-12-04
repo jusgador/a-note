@@ -24,7 +24,7 @@ Most note-taking apps force you into proprietary clouds, mandatory accounts, sub
       └── <sha256>.sblob
   ```
 * **Sync on your own terms (Bring Your Own Storage):** Point a vault to any folder managed by **Syncthing**, **Nextcloud**, **OwnCloud**, your **NAS / SMB share**, **Dropbox**, **Google Drive Desktop**, **OneDrive**, or a USB drive. A background file watcher automatically detects external changes and sync conflict copies, merging notes note-by-note. When the same note was edited on two devices in parallel, the later edit stays in place and the other one is kept as a separate "(Conflito/Conflict)" note, so neither text is lost.
-* **Optional direct cloud sync (BYOC):** Connect directly to your own **Google Drive** or **OneDrive** using your own OAuth 2.0 Client ID (PKCE + local loopback) — still with zero-knowledge encryption, so for an encrypted vault the provider only stores encrypted files (see [what stays visible](#security-limitations)).
+* **Optional direct cloud sync (BYOC):** Connect directly to your own **Google Drive** or **OneDrive** using [your own OAuth 2.0 Client ID](docs/cloud-client-id.md) (PKCE + local loopback) — still with zero-knowledge encryption, so for an encrypted vault the provider only stores encrypted files (see [what stays visible](#security-limitations)).
 * **Portable encrypted backups (`.sbackup`):** Export and restore any vault as a single `.sbackup` archive containing a SHA-256 manifest (it detects corruption, not deliberate tampering), `vault.snote`, and `blobs/*.sblob` — keeping 100% of your encryption intact.
 
 ### Zero-Knowledge Cryptographic Architecture
@@ -107,7 +107,7 @@ Known limits of the current version, so you can decide what to trust it with:
 * **Enabling encryption is not crash-safe.** Back up the vault first. Copies made while it was still open (old backups, the provider's version history or recycle bin) stay readable.
 * **Minimum password length is 4 characters.** Use a long one: the vault file can be attacked offline.
 * **Windows Hello** is a confirmation prompt; the secret it releases is protected by Windows DPAPI (your Windows account), not by biometric hardware.
-* **Android:** OAuth tokens are stored unencrypted in the app's private storage, and system backup is not disabled.
+* **Android:** OAuth tokens are stored unencrypted in the app's private storage.
 * **Cloud sync** was tested against a simulated provider, not yet against real Google Drive and OneDrive accounts.
 * **Compatibility:** vaults saved by v0.2.0 or later use a new file signature. v0.1.0 refuses to open them; update every device.
 

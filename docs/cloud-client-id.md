@@ -1,0 +1,89 @@
+# Creating your own Client ID (Google Drive and OneDrive)
+
+*[Português](cloud-client-id.pt-BR.md)*
+
+A Note's direct cloud sync does not go through any server of the project: the app talks straight to
+your account. For that, Google and Microsoft require the application to identify itself with a
+**Client ID**, a free registration you make once in each provider's console.
+
+You only need this for direct sync. A vault kept in a folder synced by another program (Syncthing,
+OneDrive Desktop, Google Drive Desktop and so on) uses no Client ID.
+
+Before you start:
+
+* **Use the same Client ID on all your devices.** On Google Drive the app only sees files created
+  with the same Client ID; with a different one, the second device cannot find the vault.
+* The consoles change names and places often. If a screen does not match the text, search for the
+  item's name.
+* These steps were written from the app's code and the providers' documentation and have not yet
+  been checked end to end on a real account.
+
+## Google Drive
+
+1. Open <https://console.cloud.google.com> and create a project (any name).
+2. Under **APIs & Services → Library**, find **Google Drive API** and click **Enable**.
+3. Under **APIs & Services → OAuth consent screen** (shown as **Google Auth Platform** on newer
+   accounts):
+   * user type **External**;
+   * fill in the app name and the e-mail addresses it asks for;
+   * under **Audience → Test users**, add your own e-mail address.
+4. Under **Credentials → Create credentials → OAuth client ID**, choose the type **Desktop app**.
+5. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret**.
+6. In A Note, open the cloud tab, click **Configure Client ID**, paste both values, save, and click
+   to connect. The browser opens Google's sign-in page.
+
+Good to know:
+
+* **Reconnecting every 7 days.** While the project's publishing status is **Testing**, Google makes
+  the authorization expire after 7 days. To avoid it, publish the app under **Audience → Publish
+  app** (status "In production"). A Note only asks for the `drive.file` permission, which gives
+  access only to files the app itself created.
+* **"Google hasn't verified this app" screen.** Expected for a personal Client ID: click
+  **Advanced** and continue.
+* **The client secret** of a desktop app is not treated by Google as a real secret, but do not
+  publish it. A Note keeps it in the configuration file of your user profile.
+* The app creates an **A Note** folder in your Drive and only works inside it.
+
+## OneDrive
+
+To register an application, Microsoft asks for an account with access to Microsoft Entra (a free
+Azure account is enough).
+
+1. Open <https://portal.azure.com> and go to **Microsoft Entra ID → App registrations → New
+   registration**.
+2. Give it any name. Under **Supported account types**, choose **Accounts in any organizational
+   directory and personal Microsoft accounts**.
+3. Leave the redirect URI empty and click **Register**.
+4. In the new registration, open **Manifest** and add the app's return address to the
+   `replyUrlsWithType` list:
+
+   ```json
+   "replyUrlsWithType": [
+     { "url": "http://127.0.0.1/callback", "type": "InstalledClient" }
+   ]
+   ```
+
+   Save. The portal's redirect URI text box does not accept `http` addresses with `127.0.0.1`,
+   which is why this goes through the manifest.
+5. On the **Overview** page, copy the **Application (client) ID**.
+6. In A Note, open the cloud tab, click **Configure Client ID**, paste the value, save, and click
+   to connect.
+
+Good to know:
+
+* A Note uses the address `http://127.0.0.1:<port>/callback`, with a different port on each
+  connection. According to Microsoft's documentation the port is left out of the comparison, but
+  the path (`/callback`) has to equal the registered one.
+* If Microsoft answers with a redirect URI error (code `AADSTS50011`), the registered address did
+  not match what the app sent: check step 4.
+* The app uses no client secret with OneDrive.
+* The app creates an **A Note** folder in your OneDrive and syncs inside it. The permission it asks
+  for (`Files.ReadWrite`) reaches all your files; the app reads nothing outside its own folder.
+
+## Disconnecting and revoking
+
+In A Note, disconnecting the account deletes the authorization stored on the device. To revoke it
+on the provider's side:
+
+* Google: <https://myaccount.google.com/permissions>
+* Microsoft: <https://account.microsoft.com/privacy/app-access>

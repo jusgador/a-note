@@ -24,7 +24,7 @@ A maioria dos aplicativos de notas obriga você a depender de nuvens proprietár
       └── <sha256>.sblob
   ```
 * **Sincronize do seu jeito (*Bring Your Own Storage*):** aponte seu cofre para qualquer pasta sincronizada pelo **Syncthing**, **Nextcloud**, **OwnCloud**, seu **NAS / rede local**, **Dropbox**, **Google Drive Desktop**, **OneDrive** ou pen drive. Um monitor em segundo plano detecta alterações externas e cópias de conflito automaticamente, fazendo *merge* nota por nota. Quando a mesma nota foi editada em dois dispositivos em paralelo, a edição mais recente fica no lugar e a outra é guardada como uma nota separada "(Conflito/Conflict)", de modo que nenhum dos textos se perde.
-* **Sincronização direta em nuvem opcional (BYOC):** conecte diretamente ao seu próprio **Google Drive** ou **OneDrive** usando seu próprio Client ID OAuth 2.0 (PKCE + loopback local) — sempre com criptografia *zero-knowledge*, de modo que, num cofre criptografado, a nuvem armazena apenas arquivos cifrados (veja [o que continua visível](#limitações-de-segurança)).
+* **Sincronização direta em nuvem opcional (BYOC):** conecte diretamente ao seu próprio **Google Drive** ou **OneDrive** usando [seu próprio Client ID OAuth 2.0](docs/cloud-client-id.pt-BR.md) (PKCE + loopback local) — sempre com criptografia *zero-knowledge*, de modo que, num cofre criptografado, a nuvem armazena apenas arquivos cifrados (veja [o que continua visível](#limitações-de-segurança)).
 * **Backups portáteis cifrados (`.sbackup`):** exporte e restaure qualquer cofre em um único arquivo `.sbackup` com manifesto SHA-256 (detecta corrupção, não adulteração proposital), `vault.snote` e `blobs/*.sblob`, preservando 100% da criptografia.
 
 ### Arquitetura Criptográfica Zero-Knowledge
@@ -107,7 +107,7 @@ Limites conhecidos da versão atual, para você decidir o que confiar a ela:
 * **Ativar a criptografia não é à prova de queda.** Faça um backup do cofre antes. Cópias feitas enquanto ele ainda era aberto (backups antigos, histórico de versões ou lixeira do provedor) continuam legíveis.
 * **A senha mínima tem 4 caracteres.** Use uma longa: o arquivo do cofre pode ser atacado offline.
 * **Windows Hello** é uma confirmação na tela; o segredo que ele libera é protegido pelo Windows DPAPI (a sua conta do Windows), não por hardware biométrico.
-* **Android:** os tokens OAuth ficam sem cifra no armazenamento privado do app, e o backup do sistema não está desativado.
+* **Android:** os tokens OAuth ficam sem cifra no armazenamento privado do app.
 * **A sincronização com a nuvem** foi testada contra um provedor simulado, ainda não contra contas reais do Google Drive e do OneDrive.
 * **Compatibilidade:** os cofres gravados pela v0.2.0 ou posterior usam uma assinatura de arquivo nova. A v0.1.0 se recusa a abri-los; atualize todos os dispositivos.
 
