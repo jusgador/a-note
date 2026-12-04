@@ -25,21 +25,30 @@ Antes de começar:
 3. Em **APIs e serviços → Tela de permissão OAuth** (em contas novas aparece como **Google Auth
    Platform**):
    * tipo de usuário **Externo**;
-   * preencha o nome do app e os e-mails pedidos;
-   * em **Público-alvo → Usuários de teste**, adicione o seu próprio e-mail.
-4. Em **Credenciais → Criar credenciais → ID do cliente OAuth**, escolha o tipo **App para
+   * preencha o nome do app e os e-mails pedidos.
+4. Em **Público-alvo**, clique em **Publicar app**, para o status passar de **Em teste** para **Em
+   produção**. Sem isso, a sincronização para a cada 7 dias (veja abaixo).
+5. Em **Credenciais → Criar credenciais → ID do cliente OAuth**, escolha o tipo **App para
    computador**.
-5. Copie o **ID do cliente** (termina em `.apps.googleusercontent.com`) e a **chave secreta do
+6. Copie o **ID do cliente** (termina em `.apps.googleusercontent.com`) e a **chave secreta do
    cliente**.
-6. No A Note, abra a aba de nuvem, clique em **Configurar Client ID**, cole os dois valores, salve
+7. No A Note, abra a aba de nuvem, clique em **Configurar Client ID**, cole os dois valores, salve
    e clique para conectar. O navegador abre a tela de login do Google.
 
 O que saber:
 
-* **Reconectar a cada 7 dias.** Enquanto o projeto estiver com status de publicação **Em teste**, o
-  Google faz a autorização expirar em 7 dias. Para evitar, publique o app em **Público-alvo →
-  Publicar app** (status "Em produção"). O A Note só pede a permissão `drive.file`, que dá acesso
-  apenas aos arquivos que o próprio app criou.
+* **Por que publicar (passo 4).** Enquanto o projeto estiver **Em teste**, o Google faz a autorização
+  expirar 7 dias depois do login. A sincronização então dá erro até você desconectar e conectar de
+  novo. As notas continuam no dispositivo, e o que mudou nesse período é enviado quando você
+  reconectar.
+* **Se você já tinha conectado antes de publicar,** desconecte e conecte de novo em cada dispositivo:
+  a autorização antiga foi emitida com o prazo de 7 dias.
+* **Publicar não expõe os seus arquivos.** O app não vai para nenhuma loja, e ninguém ganha acesso ao
+  seu Drive. Só passa a ser possível que outras contas façam login com o seu Client ID, cada uma no
+  próprio Drive. O A Note só pede a permissão `drive.file`, que dá acesso apenas aos arquivos que o
+  próprio app criou.
+* **Se preferir ficar em teste,** adicione o seu e-mail em **Público-alvo → Usuários de teste**; sem
+  isso, o Google recusa o login. Você terá de reconectar a cada 7 dias.
 * **Tela "O Google não verificou este app".** É esperada num Client ID pessoal: clique em
   **Avançado** e continue.
 * **A chave secreta** de um app para computador não é tratada pelo Google como segredo de verdade,

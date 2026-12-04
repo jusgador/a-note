@@ -25,19 +25,27 @@ Before you start:
 3. Under **APIs & Services → OAuth consent screen** (shown as **Google Auth Platform** on newer
    accounts):
    * user type **External**;
-   * fill in the app name and the e-mail addresses it asks for;
-   * under **Audience → Test users**, add your own e-mail address.
-4. Under **Credentials → Create credentials → OAuth client ID**, choose the type **Desktop app**.
-5. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret**.
-6. In A Note, open the cloud tab, click **Configure Client ID**, paste both values, save, and click
+   * fill in the app name and the e-mail addresses it asks for.
+4. Under **Audience**, click **Publish app**, so that the status goes from **Testing** to **In
+   production**. Without this, sync stops every 7 days (see below).
+5. Under **Credentials → Create credentials → OAuth client ID**, choose the type **Desktop app**.
+6. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret**.
+7. In A Note, open the cloud tab, click **Configure Client ID**, paste both values, save, and click
    to connect. The browser opens Google's sign-in page.
 
 Good to know:
 
-* **Reconnecting every 7 days.** While the project's publishing status is **Testing**, Google makes
-  the authorization expire after 7 days. To avoid it, publish the app under **Audience → Publish
-  app** (status "In production"). A Note only asks for the `drive.file` permission, which gives
-  access only to files the app itself created.
+* **Why publish (step 4).** While the project is in **Testing**, Google makes the authorization expire
+  7 days after sign-in. Sync then fails until you disconnect and connect again. Your notes stay on
+  the device, and whatever changed in the meantime is uploaded once you reconnect.
+* **If you had already connected before publishing,** disconnect and connect again on each device:
+  the old authorization was issued with the 7-day limit.
+* **Publishing does not expose your files.** The app does not go to any store, and nobody gains access
+  to your Drive. It only becomes possible for other accounts to sign in with your Client ID, each to
+  its own Drive. A Note only asks for the `drive.file` permission, which gives access only to files
+  the app itself created.
+* **If you would rather stay in Testing,** add your e-mail address under **Audience → Test users**;
+  without it, Google refuses the sign-in. You will have to reconnect every 7 days.
 * **"Google hasn't verified this app" screen.** Expected for a personal Client ID: click
   **Advanced** and continue.
 * **The client secret** of a desktop app is not treated by Google as a real secret, but do not
