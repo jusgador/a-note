@@ -923,6 +923,18 @@ impl VaultManager {
             .any(|v| v.id == vault_id && v.accept_open_remote);
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
+        // Empty or cut short: an upload that died halfway (Google Drive creates the file before
+        // sending its content). There is nothing in it to merge or to lose, and refusing it
+        // would block every device forever, so it is treated as missing and replaced by ours.
+        // Anything that is a complete file but not a vault we can read is still refused below.
+        if serde_json::from_slice::<serde_json::Value>(remote_bytes).is_err() {
+            return Ok(RemoteMergeOutcome {
+                report: MergeStats::default().into_report(vault_id, source),
+                should_upload: true,
+                replace_remote: false,
+            });
+        }
+
         match crate::models::peek_vault_format(remote_bytes) {
             VaultFormat::Supported => {}
             VaultFormat::TooNew => return Err(too_new_error()),

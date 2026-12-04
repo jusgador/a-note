@@ -967,3 +967,36 @@ fn unknown_files_are_not_taken_for_vaults() {
         VaultFormat::TooNew
     );
 }
+
+// ---------------------------------------------------------------------------
+// 8. A broken upload in the cloud must not block sync forever
+// ---------------------------------------------------------------------------
+
+#[test]
+fn empty_or_truncated_cloud_file_is_replaced_by_the_local_vault() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let ours = v.file();
+    let truncated = &ours[..ours.len() / 2];
+
+    for broken in [&b""[..], &b"   "[..], truncated] {
+        let outcome = v.merge(broken).unwrap();
+        assert!(outcome.should_upload, "our copy must be sent");
+        assert!(!outcome.replace_remote);
+        assert_eq!(outcome.report.notes_added + outcome.report.notes_updated, 0);
+        assert_eq!(v.file(), ours, "local vault untouched");
+    }
+}
+
+#[test]
+fn complete_cloud_file_that_cannot_be_read_is_never_overwritten() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let ours = v.file();
+
+    // Some other file
+    assert!(v.merge(br#"{"magic":"OUTRO","version":1}"#).is_err());
+    assert!(v.merge(br#"{"qualquer":"json"}"#).is_err());
+    // A vault encrypted with another key (e.g. the folder belongs to a different vault)
+    let other = TestVault::new(Some(NEW_PASSWORD));
+    assert!(v.merge(&other.file()).is_err());
+    assert_eq!(v.file(), ours);
+}
