@@ -5,7 +5,13 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- Vaults, the registry and cloud tokens must not leave the device through the system's
+         backup: allowBackup covers Android 11 and older, dataExtractionRules covers cloud backup
+         and device-to-device transfer on Android 12 and newer. -->
     <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.a_note"
