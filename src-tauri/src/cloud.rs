@@ -17,7 +17,7 @@ use crate::dpapi;
 use crate::models::{
     CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig, OAuthClientSettings,
 };
-use crate::models::VaultFileEnvelope;
+use crate::models::{VaultFileEnvelope, VaultFormat};
 use crate::vault::{BlobSyncPolicy, BLOBS_DIRNAME, VAULT_FILENAME};
 
 const CLOUD_TOKENS_FILENAME: &str = "cloud_tokens.dat";
@@ -1682,6 +1682,17 @@ pub async fn download_cloud_vault_to_dir(
 
     let envelope: VaultFileEnvelope = serde_json::from_slice(&vault_bytes)
         .map_err(|e| format!("Arquivo vault.snote remoto inválido: {}", e))?;
+    match envelope.format() {
+        VaultFormat::Supported => {}
+        VaultFormat::TooNew => {
+            return Err(crate::i18n::tr(
+                "Este cofre foi gravado por uma versão mais nova do A Note. Atualize o aplicativo neste dispositivo para importá-lo.",
+                "This vault was saved by a newer version of A Note. Update the app on this device to import it.",
+            )
+            .into())
+        }
+        VaultFormat::NotAVault => return Err("Arquivo vault.snote remoto inválido.".into()),
+    }
 
     fs::create_dir_all(target_dir).map_err(|e| e.to_string())?;
     fs::write(target_dir.join(VAULT_FILENAME), &vault_bytes).map_err(|e| e.to_string())?;

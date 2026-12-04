@@ -2,8 +2,47 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub const VAULT_MAGIC: &str = "ANOTE_VAULT_V1";
-pub const VAULT_SCHEMA_VERSION: u32 = 1;
+/// Written by this version. Changed from V1 on purpose: the first release ignores fields it
+/// does not know (deletions, revocations, edit vectors) and drops them when it saves, so it
+/// must refuse these files instead of opening them.
+pub const VAULT_MAGIC: &str = "ANOTE_VAULT_V2";
+/// Still read; upgraded to `VAULT_MAGIC` the first time the vault is saved.
+pub const VAULT_MAGIC_V1: &str = "ANOTE_VAULT_V1";
+pub const VAULT_SCHEMA_VERSION: u32 = 2;
+
+/// Whether this version of the app may read and write a given `vault.snote`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultFormat {
+    Supported,
+    /// Written by a newer version: saving over it would lose whatever that version added.
+    TooNew,
+    NotAVault,
+}
+
+pub fn vault_format(magic: &str, version: u32) -> VaultFormat {
+    if magic != VAULT_MAGIC && magic != VAULT_MAGIC_V1 {
+        VaultFormat::NotAVault
+    } else if version > VAULT_SCHEMA_VERSION {
+        VaultFormat::TooNew
+    } else {
+        VaultFormat::Supported
+    }
+}
+
+/// Reads only the format fields, so it also works on files this version cannot fully parse.
+pub fn peek_vault_format(bytes: &[u8]) -> VaultFormat {
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(default)]
+        magic: String,
+        #[serde(default)]
+        version: u32,
+    }
+    match serde_json::from_slice::<Header>(bytes) {
+        Ok(h) => vault_format(&h.magic, h.version),
+        Err(_) => VaultFormat::NotAVault,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -285,6 +324,12 @@ pub struct VaultFileEnvelope {
     pub ciphertext_b64: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plaintext_payload: Option<VaultPayload>,
+}
+
+impl VaultFileEnvelope {
+    pub fn format(&self) -> VaultFormat {
+        vault_format(&self.magic, self.version)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

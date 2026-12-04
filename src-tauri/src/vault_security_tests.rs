@@ -856,3 +856,114 @@ fn revision_counter_cannot_overflow() {
     let saved = v.mgr.save_note(&v.id, v.first_note()).unwrap();
     assert_eq!(saved.revision, u64::MAX);
 }
+
+// ---------------------------------------------------------------------------
+// 7. File format: older apps must refuse newer vaults instead of damaging them
+// ---------------------------------------------------------------------------
+
+/// The check the first release (v0.1.0) applies before opening a vault.
+fn first_release_would_open(file: &[u8]) -> bool {
+    let env: VaultFileEnvelope = serde_json::from_slice(file).unwrap();
+    env.magic == "ANOTE_VAULT_V1"
+}
+
+#[test]
+fn vaults_saved_by_this_version_are_refused_by_the_first_release() {
+    for password in [None, Some(OLD_PASSWORD)] {
+        let v = TestVault::new(password);
+        assert!(!first_release_would_open(&v.file()));
+        assert_eq!(v.envelope().version, VAULT_SCHEMA_VERSION);
+    }
+}
+
+#[test]
+fn vault_from_the_first_release_opens_and_is_upgraded_on_first_save() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let mut env = v.envelope();
+    env.magic = "ANOTE_VAULT_V1".into();
+    env.version = 1;
+    v.write_file(&env);
+    assert!(first_release_would_open(&v.file()));
+
+    assert!(v.opens_with(OLD_PASSWORD));
+    v.mgr.create_quick_note(&v.id).unwrap();
+    assert!(!first_release_would_open(&v.file()), "upgraded when saved");
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert_eq!(v.mgr.get_notes(&v.id).unwrap().len(), 2);
+}
+
+#[test]
+fn vault_saved_by_a_newer_version_is_never_opened_merged_or_overwritten() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let ours = v.file();
+    let mut newer_env = v.envelope();
+    newer_env.version = VAULT_SCHEMA_VERSION + 1;
+    let newer = serde_json::to_vec(&newer_env).unwrap();
+
+    // Cloud
+    let err = v.merge(&newer).err().unwrap().to_string();
+    assert!(err.contains("newer version") || err.contains("mais nova"), "{err}");
+    assert_eq!(v.file(), ours, "local vault untouched");
+
+    // Synced folder, vault unlocked: neither the watcher nor a save may write over it
+    fs::write(v.dir.join(VAULT_FILENAME), &newer).unwrap();
+    assert!(v.mgr.sync_external_disk_change(&v.id).is_err());
+    assert!(v.mgr.create_quick_note(&v.id).is_err());
+    assert_eq!(v.file(), newer, "the newer file is still there");
+
+    // Locked: does not open
+    v.mgr.lock_vault(&v.id);
+    assert!(v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).is_err());
+}
+
+#[test]
+fn newer_version_is_detected_even_if_the_file_header_claims_otherwise() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let ours = v.file();
+    // The header is not authenticated, the encrypted payload is
+    let (env, dek) = {
+        let uv = v.mgr.unlocked.get(&v.id).unwrap();
+        (uv.envelope.clone(), uv.dek.clone().unwrap())
+    };
+    let payload = VaultPayload {
+        version: VAULT_SCHEMA_VERSION + 1,
+        vault_id: env.vault_id.clone(),
+        updated_at: Utc::now().to_rfc3339(),
+        ..Default::default()
+    };
+    let (nonce, ct) = encrypt_payload_bytes(&dek, &serde_json::to_vec(&payload).unwrap()).unwrap();
+    let disguised = VaultFileEnvelope {
+        nonce_b64: Some(nonce),
+        ciphertext_b64: Some(ct),
+        ..env
+    };
+    assert!(v.merge(&serde_json::to_vec(&disguised).unwrap()).is_err());
+    assert_eq!(v.file(), ours);
+}
+
+#[test]
+fn backup_made_by_a_newer_version_is_not_restored() {
+    let v = TestVault::new(None);
+    let mut env = v.envelope();
+    env.version = VAULT_SCHEMA_VERSION + 1;
+    v.write_file(&env);
+    let base = std::env::temp_dir().join(format!("anote_fmt_test_{}", Uuid::new_v4()));
+    let archive = base.join("novo.sbackup");
+    backup::export_vault_to_sbackup(&v.dir, "Teste", &archive).unwrap();
+    assert!(backup::restore_sbackup_to_dir(&archive, &base.join("destino")).is_err());
+    assert!(!base.join("destino").join(VAULT_FILENAME).exists());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn unknown_files_are_not_taken_for_vaults() {
+    use crate::models::peek_vault_format;
+    assert_eq!(peek_vault_format(b""), VaultFormat::NotAVault);
+    assert_eq!(peek_vault_format(b"{\"magic\":\"OUTRO\",\"version\":1}"), VaultFormat::NotAVault);
+    assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V1\",\"version\":1}"), VaultFormat::Supported);
+    assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":2}"), VaultFormat::Supported);
+    assert_eq!(
+        peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":3,\"futuro\":[1,2]}"),
+        VaultFormat::TooNew
+    );
+}

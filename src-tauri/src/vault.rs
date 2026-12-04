@@ -18,7 +18,8 @@ use crate::models::{
     AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudSyncConfig,
     CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, Note, NoteTombstone, RegistryFile,
     RevokedKeySlot, StickyWindowState, SyncMergeReport, VaultFileEnvelope, VaultPayload,
-    VaultRegistryEntry, VaultSummary, LEGACY_EDITS_KEY, VAULT_MAGIC, VAULT_SCHEMA_VERSION,
+    VaultFormat, VaultRegistryEntry, VaultSummary, LEGACY_EDITS_KEY, VAULT_MAGIC,
+    VAULT_SCHEMA_VERSION,
 };
 
 pub const VAULT_FILENAME: &str = "vault.snote";
@@ -823,6 +824,9 @@ impl VaultManager {
         let raw_bytes = fs::read(&vault_file)?;
         let disk_hash = sha256_hex(&raw_bytes);
         if disk_hash != uv.last_disk_hash {
+            if crate::models::peek_vault_format(&raw_bytes) == VaultFormat::TooNew {
+                return Err(too_new_error());
+            }
             if let Some(disk_env) = parse_envelope(&raw_bytes) {
                 match read_foreign_payload(&disk_env, uv) {
                     ForeignPayload::Readable(disk_payload) => {
@@ -919,12 +923,16 @@ impl VaultManager {
             .any(|v| v.id == vault_id && v.accept_open_remote);
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
-        let remote_env: VaultFileEnvelope = serde_json::from_slice(remote_bytes)?;
-        if remote_env.magic != VAULT_MAGIC {
-            return Err(VaultError::Invalid(
-                "Arquivo vault.snote remoto inválido.".into(),
-            ));
+        match crate::models::peek_vault_format(remote_bytes) {
+            VaultFormat::Supported => {}
+            VaultFormat::TooNew => return Err(too_new_error()),
+            VaultFormat::NotAVault => {
+                return Err(VaultError::Invalid(
+                    "Arquivo vault.snote remoto inválido.".into(),
+                ))
+            }
         }
+        let remote_env: VaultFileEnvelope = serde_json::from_slice(remote_bytes)?;
 
         let mut replace_remote = false;
         let mut remote_env = remote_env;
@@ -2008,7 +2016,17 @@ fn same_slot_ids(a: &[KeySlot], b: &[KeySlot]) -> bool {
 fn parse_envelope(bytes: &[u8]) -> Option<VaultFileEnvelope> {
     serde_json::from_slice::<VaultFileEnvelope>(bytes)
         .ok()
-        .filter(|env| env.magic == VAULT_MAGIC)
+        .filter(|env| env.format() == VaultFormat::Supported)
+}
+
+fn too_new_error() -> VaultError {
+    VaultError::Invalid(
+        crate::i18n::tr(
+            "Este cofre foi gravado por uma versão mais nova do A Note. Atualize o aplicativo neste dispositivo para abrir ou sincronizar o cofre.",
+            "This vault was saved by a newer version of A Note. Update the app on this device to open or sync the vault.",
+        )
+        .into(),
+    )
 }
 
 /// Single gate through which any external copy of the vault (disk, conflict file, cloud) is read.
@@ -2123,6 +2141,10 @@ fn decrypt_envelope_payload(
 
     let plain_bytes = decrypt_payload_bytes(dek, nonce_b64, ct_b64)?;
     let payload: VaultPayload = serde_json::from_slice(&plain_bytes)?;
+    // The envelope's version is not authenticated; this one is
+    if payload.version > VAULT_SCHEMA_VERSION {
+        return Err(too_new_error());
+    }
     Ok(payload)
 }
 
@@ -2135,6 +2157,10 @@ fn persist_unlocked_vault(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<()
         if let Ok(raw_bytes) = fs::read(&vault_file) {
             let current_hash = sha256_hex(&raw_bytes);
             if current_hash != uv.last_disk_hash {
+                if crate::models::peek_vault_format(&raw_bytes) == VaultFormat::TooNew {
+                    // Another device already saved with a newer app: writing would undo it
+                    return Err(too_new_error());
+                }
                 if let Some(disk_env) = parse_envelope(&raw_bytes) {
                     match read_foreign_payload(&disk_env, uv) {
                         ForeignPayload::Readable(disk_payload) => {
@@ -2166,6 +2192,10 @@ fn persist_unlocked_vault(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<()
 }
 
 fn persist_unlocked_vault_raw(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<(), VaultError> {
+    // Vaults read in an older format are upgraded the first time they are saved
+    uv.envelope.magic = VAULT_MAGIC.to_string();
+    uv.envelope.version = VAULT_SCHEMA_VERSION;
+    uv.payload.version = VAULT_SCHEMA_VERSION;
     if uv.envelope.encrypted {
         let dek = uv.dek.as_ref().ok_or(VaultError::Locked)?;
         let bytes = serde_json::to_vec(&uv.payload)?;
@@ -2190,16 +2220,20 @@ fn read_envelope(path: &Path) -> Result<VaultFileEnvelope, VaultError> {
 fn read_envelope_with_hash(path: &Path) -> Result<(VaultFileEnvelope, String), VaultError> {
     let bytes = fs::read(path)?;
     let hash = sha256_hex(&bytes);
-    let env: VaultFileEnvelope = serde_json::from_slice(&bytes)?;
-    if env.magic != VAULT_MAGIC {
-        return Err(VaultError::Invalid(
-            crate::i18n::tr(
-                "Arquivo não é um cofre válido do A Note.",
-                "File is not a valid A Note vault.",
-            )
-            .into(),
-        ));
+    match crate::models::peek_vault_format(&bytes) {
+        VaultFormat::Supported => {}
+        VaultFormat::TooNew => return Err(too_new_error()),
+        VaultFormat::NotAVault => {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Arquivo não é um cofre válido do A Note.",
+                    "File is not a valid A Note vault.",
+                )
+                .into(),
+            ))
+        }
     }
+    let env: VaultFileEnvelope = serde_json::from_slice(&bytes)?;
     Ok((env, hash))
 }
 

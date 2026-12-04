@@ -7,7 +7,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::crypto::sha256_hex;
-use crate::models::{BackupExportReport, BackupManifest, VaultFileEnvelope, VAULT_MAGIC};
+use crate::models::{BackupExportReport, BackupManifest, VaultFileEnvelope, VaultFormat};
 use crate::vault::{VaultError, BLOBS_DIRNAME, VAULT_FILENAME};
 
 pub const BACKUP_MAGIC: &str = "ANOTE_BACKUP_V1";
@@ -29,7 +29,7 @@ pub fn export_vault_to_sbackup(
 
     let vault_bytes = fs::read(&vault_file)?;
     let envelope: VaultFileEnvelope = serde_json::from_slice(&vault_bytes)?;
-    if envelope.magic != VAULT_MAGIC {
+    if envelope.format() == VaultFormat::NotAVault {
         return Err(VaultError::Invalid(
             "Arquivo vault.snote inválido ou corrompido.".into(),
         ));
@@ -185,10 +185,22 @@ pub fn restore_sbackup_to_dir(
         ));
     }
     let env: VaultFileEnvelope = serde_json::from_slice(&vault_bytes)?;
-    if env.magic != VAULT_MAGIC {
-        return Err(VaultError::Invalid(
-            "Conteúdo vault.snote inválido dentro do backup.".into(),
-        ));
+    match env.format() {
+        VaultFormat::Supported => {}
+        VaultFormat::TooNew => {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este backup foi criado por uma versão mais nova do A Note. Atualize o aplicativo para restaurá-lo.",
+                    "This backup was created by a newer version of A Note. Update the app to restore it.",
+                )
+                .into(),
+            ))
+        }
+        VaultFormat::NotAVault => {
+            return Err(VaultError::Invalid(
+                "Conteúdo vault.snote inválido dentro do backup.".into(),
+            ))
+        }
     }
 
     // 3. Read all blobs into memory (validating names) before writing to disk
@@ -230,7 +242,7 @@ pub fn restore_sbackup_to_dir(
 mod tests {
     use super::*;
     use crate::crypto::{create_key_slot, encrypt_blob, encrypt_payload_bytes, Dek};
-    use crate::models::{KeySlotKind, VaultPayload, VAULT_SCHEMA_VERSION};
+    use crate::models::{KeySlotKind, VaultPayload, VAULT_MAGIC, VAULT_SCHEMA_VERSION};
 
     #[test]
     fn export_and_restore_encrypted_sbackup_roundtrip() {
