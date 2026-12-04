@@ -1,6 +1,6 @@
 [package]
 name = "a-note"
-version = "0.2.1"
+version = "0.2.2"
 description = "Personal, lightweight, encrypted sticky-notes app"
 authors = ["Ricardo Campos"]
 license = "GPL-3.0-or-later"
