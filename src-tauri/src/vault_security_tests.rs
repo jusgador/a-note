@@ -525,6 +525,30 @@ fn blob_policy_tells_encrypted_blobs_from_open_leftovers() {
 }
 
 #[test]
+fn unencrypted_attachment_left_in_an_encrypted_vault_can_be_repaired() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let path = v.attach(&mut note, b"anexo secreto");
+    let hash = note.attachments[0].hash.clone();
+    let open_bytes = fs::read(&path).unwrap();
+    v.mgr.enable_encryption(&v.id, NEW_PASSWORD.into()).unwrap();
+
+    // State left by an interrupted encryption or by a sync that raced with it
+    fs::write(&path, &open_bytes).unwrap();
+    assert!(v.mgr.read_blob_b64(&v.id, &hash).is_err());
+
+    let policy = v.mgr.blob_sync_policy(&v.id).unwrap();
+    let repaired = policy.encrypt_leftover(&hash, &open_bytes).unwrap();
+    fs::write(&path, &repaired).unwrap();
+    assert_eq!(
+        B64.decode(v.mgr.read_blob_b64(&v.id, &hash).unwrap()).unwrap(),
+        b"anexo secreto"
+    );
+    assert!(policy.encrypt_leftover(&hash, &repaired).is_none(), "already encrypted");
+    assert!(policy.encrypt_leftover(&hash, b"adulterado").is_none());
+}
+
+#[test]
 fn enabling_encryption_removes_open_archived_conflict_copies() {
     let mut v = TestVault::new(None);
     let archived = v.dir.join("vault (1).snote.merged");

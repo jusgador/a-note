@@ -2094,11 +2094,17 @@ impl BlobSyncPolicy {
         if self.is_valid(hash, &bytes) {
             return Some(bytes);
         }
+        self.encrypt_leftover(hash, &bytes)
+    }
+
+    /// Encrypts an attachment that is still unencrypted although the vault no longer is (cloud
+    /// leftover, interrupted encryption). `None` if it is not that, or its content is wrong.
+    pub fn encrypt_leftover(&self, hash: &str, bytes: &[u8]) -> Option<Vec<u8>> {
         let dek = self.dek.as_ref().filter(|_| self.encrypted)?;
-        if sha256_hex(&bytes) != hash {
+        if bytes.starts_with(BLOB_MAGIC) || sha256_hex(bytes) != hash {
             return None;
         }
-        encrypt_blob(dek, &bytes).ok()
+        encrypt_blob(dek, bytes).ok()
     }
 }
 

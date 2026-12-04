@@ -485,6 +485,16 @@ pub fn enable_vault_encryption(
 ) -> Result<String, String> {
     let recovery_key = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
+        // Checked while holding the vault lock: a sync decides how to treat attachments under
+        // this same lock, so either it has not decided yet or it shows up here as running.
+        // Encrypting in the middle of one would mix encrypted and unencrypted attachments.
+        if state.background.is_sync_in_flight(&vault_id) {
+            return Err(crate::i18n::tr(
+                "Há uma sincronização com a nuvem em andamento. Aguarde terminar e tente de novo.",
+                "A cloud sync is in progress. Wait for it to finish and try again.",
+            )
+            .into());
+        }
         mgr.enable_encryption(&vault_id, password).map_err(err_str)?
     };
     // Replace the unencrypted copies in the cloud right away instead of at the next edit

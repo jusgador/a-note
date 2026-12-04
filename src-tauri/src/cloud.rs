@@ -12,7 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
-use crate::crypto::generate_random_32;
+use crate::crypto::{generate_random_32, BLOB_MAGIC};
 use crate::dpapi;
 use crate::models::{
     CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig, OAuthClientSettings,
@@ -1516,6 +1516,7 @@ pub async fn sync_blobs(
     };
 
     let local_blobs_dir = local_vault_dir.join(BLOBS_DIRNAME);
+    encrypt_local_leftovers(&local_blobs_dir, policy);
     let local_blobs = list_local_blobs(&local_blobs_dir);
 
     let mut blobs_uploaded = 0usize;
@@ -1611,6 +1612,37 @@ fn list_local_blobs(dir: &Path) -> HashMap<String, u64> {
             is_safe_blob_filename(&name).then_some((name, size))
         })
         .collect()
+}
+
+/// Encrypts attachments left unencrypted on disk inside an encrypted vault. Comparing sizes
+/// with the cloud cannot catch them when the cloud copy is unencrypted too, and the app cannot
+/// open them. Only the 8-byte header of each file is read unless it looks wrong.
+fn encrypt_local_leftovers(dir: &Path, policy: &BlobSyncPolicy) -> usize {
+    if !policy.encrypted || policy.dek.is_none() {
+        return 0;
+    }
+    let mut repaired = 0;
+    for name in list_local_blobs(dir).into_keys() {
+        let path = dir.join(&name);
+        let mut header = [0u8; BLOB_MAGIC.len()];
+        let has_header = fs::File::open(&path)
+            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut header))
+            .is_ok_and(|_| &header == BLOB_MAGIC);
+        if has_header {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        if let Some(encrypted) = policy.encrypt_leftover(blob_hash(&name), &bytes) {
+            // Temporary name without `.sblob`, so a half-written file is never taken for a blob
+            let tmp = path.with_extension("tmp");
+            if fs::write(&tmp, &encrypted).is_ok() && fs::rename(&tmp, &path).is_ok() {
+                repaired += 1;
+            }
+        }
+    }
+    repaired
 }
 
 fn read_local_blob(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
@@ -1910,6 +1942,54 @@ mod tests {
         assert!(ensure_uploadable_vault(open, true).is_err());
         assert!(ensure_uploadable_vault(open, false).is_ok());
         assert!(ensure_uploadable_vault(b"truncated", false).is_err());
+    }
+
+    #[test]
+    fn unencrypted_leftovers_inside_an_encrypted_vault_are_encrypted_in_place() {
+        use crate::crypto::{decrypt_blob, encrypt_blob, sha256_hex, Dek};
+
+        let dir = std::env::temp_dir().join(format!("anote_leftover_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let dek = Dek::generate();
+        let policy = BlobSyncPolicy {
+            encrypted: true,
+            dek: Some(dek.clone()),
+            dead: HashSet::new(),
+        };
+
+        // Same size as an unencrypted cloud copy would have: size comparison sees nothing wrong
+        let leftover = dir.join(format!("{}.sblob", sha256_hex(b"anexo secreto")));
+        fs::write(&leftover, b"anexo secreto").unwrap();
+        let healthy = dir.join(format!("{}.sblob", sha256_hex(b"outro anexo")));
+        let healthy_bytes = encrypt_blob(&dek, b"outro anexo").unwrap();
+        fs::write(&healthy, &healthy_bytes).unwrap();
+        let tampered = dir.join(format!("{}.sblob", "a".repeat(64)));
+        fs::write(&tampered, b"conteudo que nao bate com o nome").unwrap();
+
+        assert_eq!(encrypt_local_leftovers(&dir, &policy), 1);
+        assert_eq!(
+            decrypt_blob(&dek, &fs::read(&leftover).unwrap()).unwrap(),
+            b"anexo secreto"
+        );
+        assert_eq!(fs::read(&healthy).unwrap(), healthy_bytes);
+        assert_eq!(fs::read(&tampered).unwrap(), b"conteudo que nao bate com o nome");
+        assert_eq!(encrypt_local_leftovers(&dir, &policy), 0, "nothing left to repair");
+        assert_eq!(list_local_blobs(&dir).len(), 3, "no temporary file left behind");
+
+        // Open vaults and vaults not unlocked yet are never touched
+        let plain = dir.join(format!("{}.sblob", sha256_hex(b"aberto")));
+        fs::write(&plain, b"aberto").unwrap();
+        for (encrypted, dek) in [(false, None), (true, None)] {
+            let other = BlobSyncPolicy {
+                encrypted,
+                dek,
+                dead: HashSet::new(),
+            };
+            assert_eq!(encrypt_local_leftovers(&dir, &other), 0);
+        }
+        assert_eq!(fs::read(&plain).unwrap(), b"aberto");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

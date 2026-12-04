@@ -110,6 +110,13 @@ impl BackgroundServices {
         }
     }
 
+    pub fn is_sync_in_flight(&self, vault_id: &str) -> bool {
+        self.cloud_sync_in_flight
+            .lock()
+            .map(|set| set.contains(vault_id))
+            .unwrap_or(false)
+    }
+
     fn try_acquire_sync_lock(&self, vault_id: &str) -> bool {
         if let Ok(mut set) = self.cloud_sync_in_flight.lock() {
             set.insert(vault_id.to_string())
@@ -339,7 +346,7 @@ pub async fn run_cloud_sync_for_vault(
     // From this point the cloud holds an encrypted vault.snote (ours, or one we could decrypt).
     // Stop accepting unencrypted copies right now, not after the attachments: a failure there
     // would otherwise leave the vault open to forged copies for as long as it lasted.
-    {
+    let policy = {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
         if policy.encrypted {
             mgr.clear_accept_open_remote(vault_id)
@@ -348,7 +355,24 @@ pub async fn run_cloud_sync_for_vault(
         let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
             c.remote_vault_file_id = final_file_id.clone();
         });
-    }
+        // The network steps above took time. Decide about attachments with what the vault is
+        // now: rules taken while it was still open would store attachments unencrypted.
+        let fresh = mgr.blob_sync_policy(vault_id).map_err(|_| {
+            crate::i18n::tr(
+                "Cofre foi trancado durante a sincronização.",
+                "The vault was locked during the sync.",
+            )
+            .to_string()
+        })?;
+        if fresh.encrypted != policy.encrypted {
+            return Err(crate::i18n::tr(
+                "A criptografia do cofre mudou durante a sincronização. Sincronize de novo.",
+                "The vault's encryption changed during the sync. Sync again.",
+            )
+            .into());
+        }
+        fresh
+    };
 
     // 4. Incremental blobs/*.sblob sync
     let (blobs_uploaded, blobs_downloaded) =
@@ -584,6 +608,17 @@ mod tests {
             t0 + Duration::from_secs(61),
         );
         assert_eq!(due2, vec!["v1".to_string()]);
+    }
+
+    #[test]
+    fn running_sync_is_visible_until_it_ends() {
+        let bg = BackgroundServices::default();
+        assert!(!bg.is_sync_in_flight("v1"));
+        assert!(bg.try_acquire_sync_lock("v1"));
+        assert!(bg.is_sync_in_flight("v1"));
+        assert!(!bg.is_sync_in_flight("v2"));
+        bg.release_sync_lock("v1");
+        assert!(!bg.is_sync_in_flight("v1"));
     }
 
     #[test]
