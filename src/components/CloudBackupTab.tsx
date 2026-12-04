@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { api, formatBytes, pickOpenFileDialog, pickSaveFileDialog } from "../api";
 import { useI18n } from "../i18n";
+import { openExternalLink } from "../links";
 import type {
   AppSettings,
   CloudAccountStatus,
@@ -569,6 +570,21 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                 " from your Google or Microsoft account:"
               )}
             </p>
+            <button
+              type="button"
+              onClick={() =>
+                void openExternalLink(
+                  t(
+                    "https://github.com/jusgador/a-note/blob/main/docs/cloud-client-id.pt-BR.md",
+                    "https://github.com/jusgador/a-note/blob/main/docs/cloud-client-id.md"
+                  ),
+                  t
+                ).catch(() => {})
+              }
+              className="text-[11px] font-semibold text-amber-800 hover:underline"
+            >
+              {t("Abrir o guia completo no navegador", "Open the full guide in your browser")}
+            </button>
 
             <div className="grid grid-cols-1 gap-2.5">
               <div className="p-2.5 rounded-md bg-white border border-amber-200 space-y-2">
@@ -579,6 +595,14 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                     <code>console.cloud.google.com</code>
                     {t(" → crie um projeto → ative a ", " → create a project → enable the ")}
                     <strong>Google Drive API</strong>.
+                  </li>
+                  <li>
+                    {t("Configure a tela de permissão OAuth (tipo ", "Set up the OAuth consent screen (type ")}
+                    <strong>{t("Externo", "External")}</strong>
+                    {t(") e, em ", ") and, under ")}
+                    <strong>{t("Público-alvo", "Audience")}</strong>
+                    {t(", clique em ", ", click ")}
+                    <strong>{t("Publicar app", "Publish app")}</strong>.
                   </li>
                   <li>
                     {t("Em ", "In ")}
@@ -595,6 +619,12 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                     )}
                   </li>
                 </ol>
+                <p className="p-2 rounded bg-amber-100 border border-amber-300 text-[11px] text-[#422006] leading-relaxed">
+                  {t(
+                    "Enquanto o projeto do Google estiver “Em teste”, a autorização expira a cada 7 dias e a sincronização para até você reconectar (as notas continuam no dispositivo). Se você conectou antes de publicar, desconecte e conecte de novo em cada dispositivo.",
+                    "While the Google project is in “Testing”, the authorization expires every 7 days and sync stops until you reconnect (your notes stay on the device). If you connected before publishing, disconnect and connect again on each device."
+                  )}
+                </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
@@ -639,14 +669,17 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
                     )}
                   </li>
                   <li>
-                    {t("Em URI de redirecionamento, escolha ", "Under Redirect URI, choose ")}
-                    <strong>
-                      {t("Cliente público/nativo (desktop)", "Public client/native (mobile & desktop)")}
-                    </strong>
-                    {t(" e informe ", " and enter ")}
-                    <code>http://localhost</code>
-                    {t(" ou ", " or ")}
-                    <code>http://127.0.0.1</code>.
+                    {t(
+                      "Deixe o URI de redirecionamento em branco. Depois de registrar, abra ",
+                      "Leave the redirect URI empty. After registering, open "
+                    )}
+                    <strong>{t("Manifesto", "Manifest")}</strong>
+                    {t(", preencha ", ", fill in ")}
+                    <code>replyUrlsWithType</code>
+                    {t(" assim e salve:", " like this and save:")}
+                    <code className="block mt-1 p-1.5 rounded bg-stone-100 break-all select-all">
+                      {'"replyUrlsWithType": [{ "url": "http://127.0.0.1/callback", "type": "InstalledClient" }]'}
+                    </code>
                   </li>
                   <li>
                     {t("Copie o ", "Copy the ")}
