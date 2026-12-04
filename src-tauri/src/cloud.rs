@@ -680,6 +680,54 @@ struct GDriveFile {
 #[derive(Deserialize)]
 struct GDriveFileList {
     files: Vec<GDriveFile>,
+    #[serde(default, rename = "nextPageToken")]
+    next_page_token: Option<String>,
+}
+
+/// Upper bound on pages followed in one listing, so a provider that keeps handing back a
+/// continuation can not hold a sync forever.
+const MAX_LIST_PAGES: usize = 500;
+
+/// Runs a Drive `files.list` query to the end, following `nextPageToken`. A single answer holds
+/// at most 1000 files, and Drive may return fewer than asked even when more exist.
+/// `Ok(None)` when Drive answers 404 for the first page.
+async fn gdrive_list_paged(
+    http: &Client,
+    token: &str,
+    q: &str,
+    file_fields: &str,
+) -> Result<Option<Vec<GDriveFile>>, String> {
+    let fields = format!("nextPageToken,files({})", file_fields);
+    let mut out = Vec::new();
+    let mut page_token: Option<String> = None;
+    for page in 0..MAX_LIST_PAGES {
+        let mut query: Vec<(&str, &str)> =
+            vec![("q", q), ("pageSize", "1000"), ("fields", fields.as_str())];
+        if let Some(pt) = page_token.as_deref() {
+            query.push(("pageToken", pt));
+        }
+        let resp = http
+            .get(format!("{}/files", GOOGLE_DRIVE_API))
+            .bearer_auth(token)
+            .query(&query)
+            .send()
+            .await
+            .map_err(|e| format!("Erro ao listar arquivos no Google Drive: {}", e))?;
+        if page == 0 && resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            let t = resp.text().await.unwrap_or_default();
+            return Err(format!("Erro Google Drive: {}", t));
+        }
+        let list: GDriveFileList = resp.json().await.map_err(|e| e.to_string())?;
+        out.extend(list.files);
+        match list.next_page_token {
+            Some(next) if !next.is_empty() => page_token = Some(next),
+            _ => return Ok(Some(out)),
+        }
+    }
+    Err("Erro Google Drive: a listagem da pasta não terminou.".into())
 }
 
 async fn gdrive_find_child(
@@ -759,23 +807,9 @@ async fn gdrive_list_children(
     } else {
         q.push_str(" and mimeType!='application/vnd.google-apps.folder'");
     }
-    let resp = http
-        .get(format!("{}/files", GOOGLE_DRIVE_API))
-        .bearer_auth(token)
-        .query(&[
-            ("q", q.as_str()),
-            ("pageSize", "1000"),
-            ("fields", "files(id,name,size)"),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("Erro ao listar arquivos no Google Drive: {}", e))?;
-    if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Erro Google Drive: {}", t));
-    }
-    let list: GDriveFileList = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(list.files)
+    gdrive_list_paged(http, token, &q, "id,name,size")
+        .await?
+        .ok_or_else(|| "Erro Google Drive: pasta não encontrada.".to_string())
 }
 
 async fn gdrive_download_bytes(http: &Client, token: &str, file_id: &str) -> Result<Vec<u8>, String> {
@@ -795,6 +829,9 @@ async fn gdrive_download_bytes(http: &Client, token: &str, file_id: &str) -> Res
         .map_err(|e| e.to_string())
 }
 
+/// Sends a file with Drive's resumable upload: one request opens the upload session (carrying
+/// the name and folder when the file is new), a second one sends the content. Unlike the simple
+/// upload it has no size ceiling, and a new file only comes to exist once its content arrived.
 async fn gdrive_upload_bytes(
     http: &Client,
     token: &str,
@@ -803,49 +840,44 @@ async fn gdrive_upload_bytes(
     filename: &str,
     bytes: Vec<u8>,
 ) -> Result<String, String> {
-    if let Some(fid) = existing_file_id {
-        let resp = http
+    let start = match existing_file_id {
+        Some(fid) => http
             .patch(format!(
-                "{}/files/{}?uploadType=media&fields=id,name",
+                "{}/files/{}?uploadType=resumable&fields=id,name",
                 GOOGLE_DRIVE_UPLOAD_API, fid
             ))
-            .bearer_auth(token)
-            .header("Content-Type", "application/octet-stream")
-            .body(bytes)
-            .send()
-            .await
-            .map_err(|e| format!("Erro ao atualizar arquivo no Google Drive: {}", e))?;
-        if !resp.status().is_success() {
-            let t = resp.text().await.unwrap_or_default();
-            return Err(format!("Falha ao atualizar no Google Drive: {}", t));
-        }
-        let f: GDriveFile = resp.json().await.map_err(|e| e.to_string())?;
-        return Ok(f.id);
-    }
-
-    // Create file metadata first, then upload media content (clean, avoids multipart encoding bugs)
-    let meta = serde_json::json!({
-        "name": filename,
-        "parents": [parent_id],
-    });
-    let create_resp = http
-        .post(format!("{}/files?fields=id,name", GOOGLE_DRIVE_API))
+            .json(&serde_json::json!({})),
+        None => http
+            .post(format!(
+                "{}/files?uploadType=resumable&fields=id,name",
+                GOOGLE_DRIVE_UPLOAD_API
+            ))
+            .json(&serde_json::json!({
+                "name": filename,
+                "parents": [parent_id],
+            })),
+    };
+    let start_resp = start
         .bearer_auth(token)
-        .json(&meta)
+        .header("X-Upload-Content-Type", "application/octet-stream")
+        .header("X-Upload-Content-Length", bytes.len().to_string())
         .send()
         .await
-        .map_err(|e| format!("Erro ao criar arquivo no Google Drive: {}", e))?;
-    if !create_resp.status().is_success() {
-        let t = create_resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao criar arquivo no Google Drive: {}", t));
+        .map_err(|e| format!("Erro ao iniciar envio ao Google Drive: {}", e))?;
+    if !start_resp.status().is_success() {
+        let t = start_resp.text().await.unwrap_or_default();
+        return Err(format!("Falha ao iniciar envio ao Google Drive: {}", t));
     }
-    let created: GDriveFile = create_resp.json().await.map_err(|e| e.to_string())?;
+    let session_url = start_resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .filter(|u| is_google_upload_url(u))
+        .map(str::to_string)
+        .ok_or("Google Drive não informou o endereço de envio.")?;
 
     let upload_resp = http
-        .patch(format!(
-            "{}/files/{}?uploadType=media&fields=id,name",
-            GOOGLE_DRIVE_UPLOAD_API, created.id
-        ))
+        .put(&session_url)
         .bearer_auth(token)
         .header("Content-Type", "application/octet-stream")
         .body(bytes)
@@ -856,7 +888,20 @@ async fn gdrive_upload_bytes(
         let t = upload_resp.text().await.unwrap_or_default();
         return Err(format!("Falha ao enviar conteúdo ao Google Drive: {}", t));
     }
-    Ok(created.id)
+    let f: GDriveFile = upload_resp.json().await.map_err(|e| e.to_string())?;
+    Ok(f.id)
+}
+
+/// The upload session address comes from a response header and the content request carries the
+/// access token, so it is only used when it points back to Google's API host.
+fn is_google_upload_url(raw: &str) -> bool {
+    Url::parse(raw)
+        .map(|u| {
+            u.scheme() == "https"
+                && u.host_str()
+                    .is_some_and(|h| h == "googleapis.com" || h.ends_with(".googleapis.com"))
+        })
+        .unwrap_or(false)
 }
 
 async fn gdrive_item_exists_not_trashed(
@@ -893,26 +938,9 @@ async fn gdrive_list_all_children(
     parent_id: &str,
 ) -> Result<Vec<GDriveFile>, String> {
     let q = format!("'{}' in parents and trashed=false", parent_id);
-    let resp = http
-        .get(format!("{}/files", GOOGLE_DRIVE_API))
-        .bearer_auth(token)
-        .query(&[
-            ("q", q.as_str()),
-            ("pageSize", "1000"),
-            ("fields", "files(id,name)"),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("Erro ao listar pasta no Google Drive: {}", e))?;
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(vec![]);
-    }
-    if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Erro Google Drive: {}", t));
-    }
-    let list: GDriveFileList = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(list.files)
+    Ok(gdrive_list_paged(http, token, &q, "id,name")
+        .await?
+        .unwrap_or_default())
 }
 
 async fn gdrive_delete_item(http: &Client, token: &str, file_id: &str) -> Result<bool, String> {
@@ -948,6 +976,8 @@ struct OneDriveItem {
 #[derive(Deserialize)]
 struct OneDriveChildren {
     value: Vec<OneDriveItem>,
+    #[serde(default, rename = "@odata.nextLink")]
+    next_link: Option<String>,
 }
 
 async fn onedrive_ensure_app_root(http: &Client, token: &str) -> Result<String, String> {
@@ -1013,21 +1043,9 @@ async fn onedrive_list_children(
     token: &str,
     parent_id: &str,
 ) -> Result<Vec<OneDriveItem>, String> {
-    let resp = http
-        .get(format!(
-            "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder,size",
-            MS_GRAPH_API, parent_id
-        ))
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|e| format!("Erro ao listar pasta no OneDrive: {}", e))?;
-    if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Erro ao listar OneDrive: {}", t));
-    }
-    let list: OneDriveChildren = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(list.value)
+    onedrive_list_children_opt(http, token, parent_id)
+        .await?
+        .ok_or_else(|| "Erro ao listar OneDrive: pasta não encontrada.".to_string())
 }
 
 async fn onedrive_download_bytes(
@@ -1077,29 +1095,51 @@ async fn onedrive_upload_bytes(
     Ok(item.id)
 }
 
+/// Lists a folder to the end, following `@odata.nextLink`: Graph returns a folder in pages.
+/// `Ok(None)` when the folder does not exist.
 async fn onedrive_list_children_opt(
     http: &Client,
     token: &str,
     parent_id: &str,
 ) -> Result<Option<Vec<OneDriveItem>>, String> {
-    let resp = http
-        .get(format!(
-            "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder,size",
-            MS_GRAPH_API, parent_id
-        ))
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|e| format!("Erro ao listar pasta no OneDrive: {}", e))?;
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
+    let mut url = format!(
+        "{}/me/drive/items/{}/children?$top=999&$select=id,name,folder,size",
+        MS_GRAPH_API, parent_id
+    );
+    let mut out = Vec::new();
+    for page in 0..MAX_LIST_PAGES {
+        let resp = http
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| format!("Erro ao listar pasta no OneDrive: {}", e))?;
+        if page == 0 && resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            let t = resp.text().await.unwrap_or_default();
+            return Err(format!("Erro ao listar OneDrive: {}", t));
+        }
+        let list: OneDriveChildren = resp.json().await.map_err(|e| e.to_string())?;
+        out.extend(list.value);
+        match list.next_link {
+            // The link comes from the response body and the request carries the access token,
+            // so it is only followed back to Graph itself.
+            Some(next) if is_graph_url(&next) => url = next,
+            Some(_) => {
+                return Err("Erro ao listar OneDrive: link de continuação inesperado.".into())
+            }
+            None => return Ok(Some(out)),
+        }
     }
-    if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Erro ao listar OneDrive: {}", t));
-    }
-    let list: OneDriveChildren = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(Some(list.value))
+    Err("Erro ao listar OneDrive: a listagem da pasta não terminou.".into())
+}
+
+fn is_graph_url(raw: &str) -> bool {
+    Url::parse(raw)
+        .map(|u| u.scheme() == "https" && u.host_str() == Some("graph.microsoft.com"))
+        .unwrap_or(false)
 }
 
 async fn onedrive_delete_item(http: &Client, token: &str, item_id: &str) -> Result<bool, String> {
@@ -1836,6 +1876,42 @@ fn is_safe_blob_filename(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listing_pages_carry_their_continuation() {
+        let more: GDriveFileList =
+            serde_json::from_str(r#"{"nextPageToken":"abc","files":[{"id":"1","name":"a"}]}"#)
+                .unwrap();
+        assert_eq!(more.next_page_token.as_deref(), Some("abc"));
+        let last: GDriveFileList = serde_json::from_str(r#"{"files":[]}"#).unwrap();
+        assert!(last.next_page_token.is_none());
+
+        let more: OneDriveChildren = serde_json::from_str(
+            r#"{"value":[{"id":"1","name":"a"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/next"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            more.next_link.as_deref(),
+            Some("https://graph.microsoft.com/v1.0/next")
+        );
+        let last: OneDriveChildren = serde_json::from_str(r#"{"value":[]}"#).unwrap();
+        assert!(last.next_link.is_none());
+    }
+
+    #[test]
+    fn token_is_only_sent_back_to_the_provider() {
+        assert!(is_graph_url("https://graph.microsoft.com/v1.0/me/drive/items/x/children?$skiptoken=1"));
+        assert!(!is_graph_url("http://graph.microsoft.com/v1.0/x"));
+        assert!(!is_graph_url("https://graph.microsoft.com.evil.example/x"));
+        assert!(!is_graph_url("not a url"));
+
+        assert!(is_google_upload_url(
+            "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=x"
+        ));
+        assert!(!is_google_upload_url("http://www.googleapis.com/upload"));
+        assert!(!is_google_upload_url("https://evilgoogleapis.com/upload"));
+        assert!(!is_google_upload_url("https://www.googleapis.com.evil.example/upload"));
+    }
 
     #[test]
     fn pkce_pair_generates_valid_rfc7636_challenge() {
