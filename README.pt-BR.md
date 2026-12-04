@@ -93,7 +93,7 @@ pnpm release
 ## Roadmap
 
 * **Windows Desktop (v0.1.0):** Concluído — múltiplos cofres criptografados, *Key Slots* (Senha, *Recovery Key*, *Keyfile*, Windows Hello, FIDO2/YubiKey), post-its flutuantes com ancoragem na borda, atalhos globais, backup `.sbackup`, sync/merge de pastas e sync direto Google Drive / OneDrive.
-* **Android (Em andamento):** o código está neste repositório e compila, mas ainda não foi testado em uso real. Cliente mobile Tauri v2 compartilhando o mesmo núcleo criptográfico em Rust, motor de sincronização, desbloqueio por biometria (Android Keystore) e suporte a YubiKey NFC/USB.
+* **Android (Em andamento):** o código está neste repositório e compila. O login na nuvem e o desbloqueio por biometria foram validados em aparelho real antes da v0.2.0; o app não foi testado de novo depois das mudanças dessa versão, nem em uso diário. Cliente mobile Tauri v2 compartilhando o mesmo núcleo criptográfico em Rust, motor de sincronização, desbloqueio por biometria (Android Keystore) e suporte a YubiKey NFC/USB.
 
 ---
 

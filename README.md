@@ -93,7 +93,7 @@ pnpm release
 ## Roadmap
 
 * **Windows Desktop (v0.1.0):** Complete — multi-vault encryption, Key Slots (Password, Recovery Key, Keyfile, Windows Hello, FIDO2/YubiKey), floating edge-docked sticky notes, global shortcuts, `.sbackup`, folder sync/merge, and direct Google Drive / OneDrive OAuth sync.
-* **Android (In progress):** The code is in this repository and builds, but it has not been tested in real use yet. Tauri v2 mobile client sharing the same Rust cryptographic core, sync engine, biometric unlock (Android Keystore), and YubiKey NFC/USB support.
+* **Android (In progress):** The code is in this repository and builds. Cloud sign-in and biometric unlock were validated on a real device before v0.2.0; the app has not been tested again since that version's changes, nor in day-to-day use. Tauri v2 mobile client sharing the same Rust cryptographic core, sync engine, biometric unlock (Android Keystore), and YubiKey NFC/USB support.
 
 ---
 

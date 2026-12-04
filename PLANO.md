@@ -2,6 +2,8 @@
 
 Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post-it Clássico** + **Google Keep** + **Stiki** para **Windows** (e futuramente **Android**).
 
+> **Sobre este documento:** é o plano de trabalho do projeto, mantido como registro. As validações que ele cita foram feitas na época de cada fase, antes da versão 0.2.0, que reorganizou a sincronização com a nuvem e corrigiu falhas de segurança; nem tudo foi testado de novo desde então. O estado atual e os limites conhecidos estão no [README](README.pt-BR.md).
+
 ---
 
 ## 1. Visão Geral e Decisões Aprovadas
@@ -106,7 +108,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 - [x] **Validação & Notas técnicas Windows:** `pnpm build` (0 erros) e `cargo test` (14/14 testes passando, 0 warnings). Windows Hello, FIDO2/YubiKey e OAuth Google Drive testados e aprovados em hardware real no Windows. No Windows desktop Win32, `UserConsentVerifier` exige `IUserConsentVerifierInterop` com `HWND` + `RoInitialize(RO_INIT_MULTITHREADED)` (em `spawn_blocking`), e a abertura do navegador para URLs OAuth longas deve usar `ShellExecuteW` (não `explorer.exe`).
 
 ### 🚧 Fase 4 — Versão Mobile (**Android**) (EM ANDAMENTO — MVP COMPILADO)
-> **Status:** Ambiente Android leve instalado em `D:\Android` (JDK 17 + SDK 35/36 + NDK 28 + cache Gradle no `D:`), projeto Tauri v2 Android inicializado e **primeiro APK `aarch64` compilado e pronto para teste em aparelho real**.
+> **Status:** Ambiente Android leve instalado (JDK 17 + SDK 35/36 + NDK 28 + cache Gradle no `D:`), projeto Tauri v2 Android inicializado e **primeiro APK `aarch64` compilado e pronto para teste em aparelho real**.
 
 - [x] **Empacotamento com Tauri v2 Android** (`src-tauri/gen/android` gerado com `pnpm tauri android init`):
   * Backend Rust adaptado com `src-tauri/src/paths.rs` (`app.path().app_data_dir()` no Android mantendo `%APPDATA%\ANote` e `Documentos\A Note` inalterados no Windows).
@@ -116,7 +118,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 - [x] **Interface responsiva/adaptada ao toque (MVP):**
   * Menu de cofres/navegação como gaveta lateral retrátil (*drawer*) no mobile, topbar compacta, botão flutuante (`+`) para captura rápida, editor e configurações em tela cheia com *safe-area insets* (`viewport-fit=cover`), barra de ações sempre visível nos cartões e rolagem suave sem conflito de arraste por toque.
   * Opções exclusivas de PC (Post-it flutuante, borda lateral, atalhos globais, abrir pasta local) ocultadas automaticamente via `is_mobile_platform()`.
-- [x] **Conector OAuth Google Drive / OneDrive validado no Android 16 (Galaxy S23 Ultra):** retorno automático ao app via intent `anote://oauth-done` + retry na troca de token para contornar bloqueio de rede em segundo plano do Android 15/16.
+- [x] **Conector OAuth Google Drive / OneDrive validado em aparelho real (Android 16):** retorno automático ao app via intent `anote://oauth-done` + retry na troca de token para contornar bloqueio de rede em segundo plano do Android 15/16.
 - [x] **Biometria nativa Android validada em aparelho real:** `BiometricHelper.kt` (**BiometricPrompt + Android Keystore AES-256-GCM** vinculado a `AUTH_BIOMETRIC_STRONG` + `CryptoObject` + `setInvalidatedByBiometricEnrollment(true)`) integrada aos *Key Slots* via JNI (`android_biometric.rs`), 100% compatível com cofres sincronizados do Windows.
 - [ ] **Pendente na Fase 4:** build `release` leve assinado com keystore própria (~10–15 MB), refinamentos de seleção/importação `.sbackup`/`.skey` via SAF `content://` e suporte futuro a **YubiKey (NFC/USB)** / Passkey PRF.
 
