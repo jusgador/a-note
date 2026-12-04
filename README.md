@@ -23,20 +23,20 @@ Most note-taking apps force you into proprietary clouds, mandatory accounts, sub
   └── blobs/               # Created only when you attach images or files (immutable blobs)
       └── <sha256>.sblob
   ```
-* **Sync on your own terms (Bring Your Own Storage):** Point a vault to any folder managed by **Syncthing**, **Nextcloud**, **OwnCloud**, your **NAS / SMB share**, **Dropbox**, **Google Drive Desktop**, **OneDrive**, or a USB drive. A background file watcher automatically detects external changes and sync conflict copies, merging notes cleanly note-by-note.
-* **Optional direct cloud sync (BYOC):** Connect directly to your own **Google Drive** or **OneDrive** using your own OAuth 2.0 Client ID (PKCE + local loopback) — still with zero-knowledge encryption, so the cloud provider only ever sees encrypted blobs.
-* **Portable encrypted backups (`.sbackup`):** Export and restore any vault as a single `.sbackup` archive containing a SHA-256 integrity manifest, `vault.snote`, and `blobs/*.sblob` — keeping 100% of your encryption intact.
+* **Sync on your own terms (Bring Your Own Storage):** Point a vault to any folder managed by **Syncthing**, **Nextcloud**, **OwnCloud**, your **NAS / SMB share**, **Dropbox**, **Google Drive Desktop**, **OneDrive**, or a USB drive. A background file watcher automatically detects external changes and sync conflict copies, merging notes note-by-note. When the same note was edited on two devices in parallel, the later edit stays in place and the other one is kept as a separate "(Conflito/Conflict)" note, so neither text is lost.
+* **Optional direct cloud sync (BYOC):** Connect directly to your own **Google Drive** or **OneDrive** using your own OAuth 2.0 Client ID (PKCE + local loopback) — still with zero-knowledge encryption, so for an encrypted vault the provider only stores encrypted files (see [what stays visible](#security-limitations)).
+* **Portable encrypted backups (`.sbackup`):** Export and restore any vault as a single `.sbackup` archive containing a SHA-256 manifest (it detects corruption, not deliberate tampering), `vault.snote`, and `blobs/*.sblob` — keeping 100% of your encryption intact.
 
 ### Zero-Knowledge Cryptographic Architecture
 * **Modern cryptography:** Key derivation via **Argon2id** (32 MiB memory, 3 iterations) paired with authenticated encryption using **XChaCha20-Poly1305**.
 * **Encrypted metadata:** Not just note bodies — titles, tags, checklists, and attachment filenames are all encrypted inside `vault.snote`. Attachments are individually encrypted as content-addressed `blobs/<sha256>.sblob` files.
-* **DEK / KEK separation with Key Slots:** A random Data Encryption Key (DEK) encrypts your vault, while independent **Key Slots** wrap that DEK. This lets you change your master password or add/revoke unlock methods instantly without re-encrypting your notes or attachments. Revocation syncs to your other devices, but it cannot reach copies made earlier: an old backup or a previous version kept by your cloud provider still opens with the password it had at the time.
+* **DEK / KEK separation with Key Slots:** A random Data Encryption Key (DEK) encrypts your vault, while independent **Key Slots** wrap that DEK. This lets you change your master password or add/revoke unlock methods instantly without re-encrypting your notes or attachments. Revocation syncs to your other devices, but it cannot reach copies made earlier: an old backup or a previous version kept by your cloud provider still opens with the password it had at the time. The data key itself is not replaced, so revoking a password does not protect against someone who already had both that password and a copy of the vault.
 * **Flexible hardware & biometric unlock (Key Slots):**
   * **Master Password** + automatically generated **Recovery Key**
   * **Keyfile** (`.skey` or any file, used standalone or as 2FA combined with your password)
   * **Windows Hello** (native PIN/biometrics sealed per device using Windows DPAPI)
   * **FIDO2 / YubiKey** (`hmac-secret` 100% offline via Windows native `webauthn.dll`)
-* **Memory & runtime hygiene:** Sensitive keys are zeroized in memory on drop (`zeroize`), local OAuth tokens are sealed via Windows DPAPI, inactivity auto-lock and global "Lock All Vaults" shortcuts are built in, and locking a vault immediately hides/destroys all open floating sticky windows.
+* **Memory & runtime hygiene:** The vault key is zeroized in memory on drop (`zeroize`); note text and typed passwords are ordinary memory while a vault is unlocked. On Windows, local OAuth tokens are sealed via Windows DPAPI, inactivity auto-lock and global "Lock All Vaults" shortcuts are built in, and locking a vault immediately hides/destroys all open floating sticky windows.
 * **Open vaults when you want them:** You can also create unencrypted open vaults for non-sensitive notes, and enable encryption on them at any time.
 
 ---
@@ -81,8 +81,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ### Production Build (`.exe` / `.msi`)
 ```powershell
-pnpm tauri build
+pnpm release
 ```
+
+`pnpm release` runs `tauri build` with the build machine's folders (`C:\Users\<name>\...`, the project folder) removed from the binaries; a plain `pnpm tauri build` embeds them.
 
 *(Or run `gerar-instalador.bat` on Windows. Installers will be generated under `src-tauri/target/release/bundle/`.)*
 
@@ -91,7 +93,23 @@ pnpm tauri build
 ## Roadmap
 
 * **Windows Desktop (v0.1.0):** Complete — multi-vault encryption, Key Slots (Password, Recovery Key, Keyfile, Windows Hello, FIDO2/YubiKey), floating edge-docked sticky notes, global shortcuts, `.sbackup`, folder sync/merge, and direct Google Drive / OneDrive OAuth sync.
-* **Android (Planned):** Tauri v2 mobile client sharing the same Rust cryptographic core, sync engine, biometric unlock (Android Keystore), and YubiKey NFC/USB support.
+* **Android (In progress):** The code is in this repository and builds, but it has not been tested in real use yet. Tauri v2 mobile client sharing the same Rust cryptographic core, sync engine, biometric unlock (Android Keystore), and YubiKey NFC/USB support.
+
+---
+
+## Security limitations
+
+Known limits of the current version, so you can decide what to trust it with:
+
+* **What stays visible outside the encryption.** For an encrypted vault, someone who can read the vault folder or the cloud folder sees: how many attachments there are and their sizes; each attachment's file name, which is the SHA-256 of its unencrypted content (enough to confirm you hold a file they already have); the labels and creation dates of your unlock methods; and the device name stored with a Windows Hello slot. Open vaults are stored exactly as they are.
+* **Revoking is not re-keying.** Changing the password or removing an unlock method does not change the key that encrypts the data. Anyone who had the old password *and* a copy of the vault file can still read later versions they get hold of, and could forge changes to it.
+* **Someone who can write to the vault folder** cannot read an encrypted vault or add notes to it, but can damage it: delete or roll back files, or swap two encrypted attachments with each other.
+* **Enabling encryption is not crash-safe.** Back up the vault first. Copies made while it was still open (old backups, the provider's version history or recycle bin) stay readable.
+* **Minimum password length is 4 characters.** Use a long one: the vault file can be attacked offline.
+* **Windows Hello** is a confirmation prompt; the secret it releases is protected by Windows DPAPI (your Windows account), not by biometric hardware.
+* **Android:** OAuth tokens are stored unencrypted in the app's private storage, and system backup is not disabled.
+* **Cloud sync** was tested against a simulated provider, not yet against real Google Drive and OneDrive accounts.
+* **Compatibility:** vaults saved by this version use a new file signature. v0.1.0 refuses to open them; update every device.
 
 ---
 

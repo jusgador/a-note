@@ -36,7 +36,9 @@ echo ============================================
 echo  A Note - Gerando instalador Windows
 echo ============================================
 echo.
-call pnpm tauri build
+REM Pelo script, e nao por "pnpm tauri build" direto: ele tira dos binarios os
+REM caminhos das pastas desta maquina (pasta do usuario, pasta do projeto).
+call pnpm release
 if errorlevel 1 (
     echo.
     echo [ERRO] O build falhou. Veja as mensagens acima.

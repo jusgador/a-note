@@ -1,6 +1,6 @@
 # Plano do Projeto — A Note
 
-Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post-it Clássico** + **Google Keep** + **Stiki** para **Windows** (e futuramente **Android**), desenvolvido em `d:\dev\Notes`.
+Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post-it Clássico** + **Google Keep** + **Stiki** para **Windows** (e futuramente **Android**).
 
 ---
 
@@ -29,7 +29,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 
 ---
 
-## 2. Mapa Atual do Código (`d:\dev\Notes`)
+## 2. Mapa Atual do Código
 
 ### Backend Rust (`src-tauri/src/`)
 * `models.rs` — Estruturas de `Note`, `AttachmentMeta`, `VaultPayload`, `KeySlot` (`Password`, `RecoveryKey`, `Keyfile`, `WindowsHello`, `Fido2Hmac` com metadados opcionais retrocompatíveis), `KeySlotInfo`, `VaultFileEnvelope`, `AppSettings`, `OAuthClientSettings`, `CloudSyncConfig`, `BackupManifest`, `SyncMergeReport`, `ShortcutConfig`, `CustomColor`, `DockSettings`, `StickyWindowState` e testes de retrocompatibilidade.
@@ -65,7 +65,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 
 ### ✅ Fase 0 — Setup do Ambiente (CONCLUÍDA)
 - [x] Rust (`rustc 1.100.1` / `cargo 1.100.1`), Visual Studio C++ Build Tools (MSVC) e WebView2 configurados no Windows.
-- [x] Projeto Tauri v2 + React + Vite + TypeScript + Tailwind inicializado em `d:\dev\Notes` com Git e ícones Post-it gerados.
+- [x] Projeto Tauri v2 + React + Vite + TypeScript + Tailwind inicializado com Git e ícones Post-it gerados.
 - [x] `pnpm build` (`tsc --noEmit && vite build`) e `cargo test` (2/2 testes de criptografia) validados sem erros.
 
 ### ✅ Fase 1 — MVP Funcional no Windows (CONCLUÍDA E APROVADA)

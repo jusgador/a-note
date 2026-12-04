@@ -23,20 +23,20 @@ A maioria dos aplicativos de notas obriga você a depender de nuvens proprietár
   └── blobs/               # Criada apenas quando há imagens ou anexos (arquivos imutáveis)
       └── <sha256>.sblob
   ```
-* **Sincronize do seu jeito (*Bring Your Own Storage*):** aponte seu cofre para qualquer pasta sincronizada pelo **Syncthing**, **Nextcloud**, **OwnCloud**, seu **NAS / rede local**, **Dropbox**, **Google Drive Desktop**, **OneDrive** ou pen drive. Um monitor em segundo plano detecta alterações externas e cópias de conflito automaticamente, fazendo *merge* nota por nota sem perda de dados.
-* **Sincronização direta em nuvem opcional (BYOC):** conecte diretamente ao seu próprio **Google Drive** ou **OneDrive** usando seu próprio Client ID OAuth 2.0 (PKCE + loopback local) — sempre com criptografia *zero-knowledge*, de modo que a nuvem armazena apenas arquivos cifrados.
-* **Backups portáteis cifrados (`.sbackup`):** exporte e restaure qualquer cofre em um único arquivo `.sbackup` com manifesto de integridade SHA-256, `vault.snote` e `blobs/*.sblob`, preservando 100% da criptografia.
+* **Sincronize do seu jeito (*Bring Your Own Storage*):** aponte seu cofre para qualquer pasta sincronizada pelo **Syncthing**, **Nextcloud**, **OwnCloud**, seu **NAS / rede local**, **Dropbox**, **Google Drive Desktop**, **OneDrive** ou pen drive. Um monitor em segundo plano detecta alterações externas e cópias de conflito automaticamente, fazendo *merge* nota por nota. Quando a mesma nota foi editada em dois dispositivos em paralelo, a edição mais recente fica no lugar e a outra é guardada como uma nota separada "(Conflito/Conflict)", de modo que nenhum dos textos se perde.
+* **Sincronização direta em nuvem opcional (BYOC):** conecte diretamente ao seu próprio **Google Drive** ou **OneDrive** usando seu próprio Client ID OAuth 2.0 (PKCE + loopback local) — sempre com criptografia *zero-knowledge*, de modo que, num cofre criptografado, a nuvem armazena apenas arquivos cifrados (veja [o que continua visível](#limitações-de-segurança)).
+* **Backups portáteis cifrados (`.sbackup`):** exporte e restaure qualquer cofre em um único arquivo `.sbackup` com manifesto SHA-256 (detecta corrupção, não adulteração proposital), `vault.snote` e `blobs/*.sblob`, preservando 100% da criptografia.
 
 ### Arquitetura Criptográfica Zero-Knowledge
 * **Criptografia moderna:** derivação de chave com **Argon2id** (32 MiB de memória, 3 iterações) combinada com criptografia autenticada **XChaCha20-Poly1305**.
 * **Metadados também cifrados:** não apenas o texto das notas — títulos, tags, checklists e nomes de anexos permanecem cifrados dentro de `vault.snote`. Imagens e anexos são cifrados individualmente em `blobs/<sha256>.sblob`.
-* **Separação DEK / KEK com *Key Slots*:** uma chave aleatória de dados (DEK) cifra o cofre, enquanto *Key Slots* independentes protegem essa chave. Assim você pode trocar a senha-mestra ou adicionar/revogar métodos de desbloqueio instantaneamente, sem precisar re-cifrar notas ou anexos. A revogação é sincronizada com os seus outros dispositivos, mas não alcança cópias feitas antes: um backup antigo ou uma versão anterior guardada pelo provedor de nuvem ainda abre com a senha que tinha na época.
+* **Separação DEK / KEK com *Key Slots*:** uma chave aleatória de dados (DEK) cifra o cofre, enquanto *Key Slots* independentes protegem essa chave. Assim você pode trocar a senha-mestra ou adicionar/revogar métodos de desbloqueio instantaneamente, sem precisar re-cifrar notas ou anexos. A revogação é sincronizada com os seus outros dispositivos, mas não alcança cópias feitas antes: um backup antigo ou uma versão anterior guardada pelo provedor de nuvem ainda abre com a senha que tinha na época. A chave dos dados em si não é trocada; por isso revogar uma senha não protege contra quem já tinha essa senha e uma cópia do cofre.
 * **Múltiplos métodos de desbloqueio (*Key Slots*):**
   * **Senha-mestra** + **Chave de Recuperação (*Recovery Key*)** gerada automaticamente
   * **Arquivo-Chave (*Keyfile*)** (`.skey` ou qualquer arquivo, sozinho ou como 2FA combinado com senha)
   * **Windows Hello** (PIN/biometria nativa selada por dispositivo via Windows DPAPI)
   * **Chave física FIDO2 / YubiKey** (`hmac-secret` 100% offline via `webauthn.dll` nativa do Windows)
-* **Higiene de memória e execução:** chaves sensíveis são zeradas na memória ao serem descartadas (`zeroize`), tokens OAuth locais são protegidos via Windows DPAPI, há bloqueio automático por inatividade e atalho global para trancar todos os cofres — ocultando/destruindo imediatamente todos os post-its flutuantes abertos ao trancar.
+* **Higiene de memória e execução:** a chave do cofre é zerada na memória ao ser descartada (`zeroize`); o texto das notas e as senhas digitadas ficam em memória comum enquanto o cofre está destravado. No Windows, tokens OAuth locais são protegidos via Windows DPAPI, há bloqueio automático por inatividade e atalho global para trancar todos os cofres — ocultando/destruindo imediatamente todos os post-its flutuantes abertos ao trancar.
 * **Cofres abertos quando desejar:** também é possível criar cofres sem senha para anotações rápidas não sensíveis, com opção de ativar criptografia depois a qualquer momento.
 
 ---
@@ -81,8 +81,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ### Gerar instalador de produção (`.exe` / `.msi`)
 ```powershell
-pnpm tauri build
+pnpm release
 ```
+
+`pnpm release` executa o `tauri build` tirando dos binários as pastas da máquina que compilou (`C:\Users\<nome>\...`, a pasta do projeto); um `pnpm tauri build` direto as deixa embutidas.
 
 *(Ou execute `gerar-instalador.bat` no Windows. Os instaladores são gerados em `src-tauri/target/release/bundle/`.)*
 
@@ -91,7 +93,23 @@ pnpm tauri build
 ## Roadmap
 
 * **Windows Desktop (v0.1.0):** Concluído — múltiplos cofres criptografados, *Key Slots* (Senha, *Recovery Key*, *Keyfile*, Windows Hello, FIDO2/YubiKey), post-its flutuantes com ancoragem na borda, atalhos globais, backup `.sbackup`, sync/merge de pastas e sync direto Google Drive / OneDrive.
-* **Android (Planejado):** Cliente mobile Tauri v2 compartilhando o mesmo núcleo criptográfico em Rust, motor de sincronização, desbloqueio por biometria (Android Keystore) e suporte a YubiKey NFC/USB.
+* **Android (Em andamento):** o código está neste repositório e compila, mas ainda não foi testado em uso real. Cliente mobile Tauri v2 compartilhando o mesmo núcleo criptográfico em Rust, motor de sincronização, desbloqueio por biometria (Android Keystore) e suporte a YubiKey NFC/USB.
+
+---
+
+## Limitações de segurança
+
+Limites conhecidos da versão atual, para você decidir o que confiar a ela:
+
+* **O que continua visível fora da cifra.** Num cofre criptografado, quem consegue ler a pasta do cofre ou a pasta na nuvem vê: quantos anexos existem e o tamanho de cada um; o nome de arquivo de cada anexo, que é o SHA-256 do conteúdo sem cifra (o bastante para confirmar que você tem um arquivo que essa pessoa já possui); os rótulos e as datas de criação dos seus métodos de desbloqueio; e o nome do dispositivo gravado com um slot do Windows Hello. Cofres abertos são gravados exatamente como são.
+* **Revogar não é trocar a chave.** Mudar a senha ou remover um método de desbloqueio não muda a chave que cifra os dados. Quem tinha a senha antiga *e* uma cópia do arquivo do cofre continua lendo versões posteriores que conseguir obter, e poderia forjar alterações nele.
+* **Quem consegue gravar na pasta do cofre** não lê um cofre criptografado nem acrescenta notas a ele, mas pode danificá-lo: apagar arquivos, voltar a uma versão antiga ou trocar dois anexos cifrados entre si.
+* **Ativar a criptografia não é à prova de queda.** Faça um backup do cofre antes. Cópias feitas enquanto ele ainda era aberto (backups antigos, histórico de versões ou lixeira do provedor) continuam legíveis.
+* **A senha mínima tem 4 caracteres.** Use uma longa: o arquivo do cofre pode ser atacado offline.
+* **Windows Hello** é uma confirmação na tela; o segredo que ele libera é protegido pelo Windows DPAPI (a sua conta do Windows), não por hardware biométrico.
+* **Android:** os tokens OAuth ficam sem cifra no armazenamento privado do app, e o backup do sistema não está desativado.
+* **A sincronização com a nuvem** foi testada contra um provedor simulado, ainda não contra contas reais do Google Drive e do OneDrive.
+* **Compatibilidade:** os cofres gravados por esta versão usam uma assinatura de arquivo nova. A v0.1.0 se recusa a abri-los; atualize todos os dispositivos.
 
 ---
 

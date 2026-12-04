@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "release": "node scripts/release-build.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
