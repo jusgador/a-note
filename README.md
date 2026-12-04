@@ -109,7 +109,7 @@ Known limits of the current version, so you can decide what to trust it with:
 * **Windows Hello** is a confirmation prompt; the secret it releases is protected by Windows DPAPI (your Windows account), not by biometric hardware.
 * **Android:** OAuth tokens are stored unencrypted in the app's private storage, and system backup is not disabled.
 * **Cloud sync** was tested against a simulated provider, not yet against real Google Drive and OneDrive accounts.
-* **Compatibility:** vaults saved by this version use a new file signature. v0.1.0 refuses to open them; update every device.
+* **Compatibility:** vaults saved by v0.2.0 or later use a new file signature. v0.1.0 refuses to open them; update every device.
 
 ---
 

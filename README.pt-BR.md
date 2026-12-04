@@ -109,7 +109,7 @@ Limites conhecidos da versão atual, para você decidir o que confiar a ela:
 * **Windows Hello** é uma confirmação na tela; o segredo que ele libera é protegido pelo Windows DPAPI (a sua conta do Windows), não por hardware biométrico.
 * **Android:** os tokens OAuth ficam sem cifra no armazenamento privado do app, e o backup do sistema não está desativado.
 * **A sincronização com a nuvem** foi testada contra um provedor simulado, ainda não contra contas reais do Google Drive e do OneDrive.
-* **Compatibilidade:** os cofres gravados por esta versão usam uma assinatura de arquivo nova. A v0.1.0 se recusa a abri-los; atualize todos os dispositivos.
+* **Compatibilidade:** os cofres gravados pela v0.2.0 ou posterior usam uma assinatura de arquivo nova. A v0.1.0 se recusa a abri-los; atualize todos os dispositivos.
 
 ---
 
