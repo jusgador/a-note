@@ -98,9 +98,7 @@ pub fn export_vault_to_sbackup(
             .map_err(|e| VaultError::Invalid(format!("Erro ao finalizar arquivo .sbackup: {}", e)))?;
     }
 
-    if dest_path.exists() {
-        let _ = fs::remove_file(dest_path);
-    }
+    // `rename` replaces an existing destination in one step; the old backup is never deleted first.
     fs::rename(&tmp_path, dest_path)?;
 
     let total_bytes = fs::metadata(dest_path)?.len();

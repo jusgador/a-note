@@ -2258,11 +2258,18 @@ fn write_envelope(path: &Path, env: &VaultFileEnvelope) -> Result<String, VaultE
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+    use std::io::Write;
+
     let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, bytes)?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    {
+        let mut tmp = fs::File::create(&tmp_path)?;
+        tmp.write_all(bytes)?;
+        // On disk before it takes the old file's place, so a crash leaves either the old
+        // content or the new one, never a cut file.
+        tmp.sync_all()?;
     }
+    // `rename` replaces an existing destination in one step, on Windows too. The old file is
+    // never deleted first: that left a moment with no vault file at all.
     fs::rename(&tmp_path, path)?;
     Ok(())
 }
@@ -2403,6 +2410,20 @@ mod tests {
             .notes
             .iter()
             .any(|n| n.title.contains("(Conflito/Conflict)")));
+    }
+
+    #[test]
+    fn atomic_write_replaces_an_existing_file() {
+        let base = std::env::temp_dir().join(format!("anote_atomic_{}", Uuid::new_v4()));
+        fs::create_dir_all(&base).unwrap();
+        let path = base.join(VAULT_FILENAME);
+
+        atomic_write(&path, b"first").unwrap();
+        atomic_write(&path, b"second").unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert!(!path.with_extension("tmp").exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
