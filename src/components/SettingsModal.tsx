@@ -38,6 +38,7 @@ export type SettingsTab = "appearance" | "dock" | "startup" | "shortcuts" | "clo
 interface SettingsModalProps {
   settings: AppSettings;
   activeVault: VaultSummary | null;
+  vaults: VaultSummary[];
   initialTab?: SettingsTab;
   isMobile?: boolean;
   onSaveSettings: (next: AppSettings) => Promise<SaveSettingsResponse>;
@@ -103,6 +104,7 @@ function normalizeHex(raw: string): string | null {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   activeVault,
+  vaults,
   initialTab = "appearance",
   isMobile = false,
   onSaveSettings,
@@ -1051,6 +1053,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               draft={draft}
               setDraft={setDraft}
               activeVault={activeVault}
+              vaults={vaults}
               isMobile={isMobile}
               onSaveSettings={onSaveSettings}
               onVaultsChanged={onVaultsChanged}

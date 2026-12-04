@@ -1217,34 +1217,38 @@ pub async fn cloud_create_folder(
     cloud::create_cloud_vault_folder(&provider, &oauth, &folder_name).await
 }
 
+/// Links the vault to a cloud folder, after checking with the provider that the folder is there
+/// and does not hold another vault. A vault has one link at a time: `replace` says the user agreed
+/// to leave the current one.
 #[tauri::command]
-pub fn cloud_link_vault(
-    state: State<AppState>,
+pub async fn cloud_link_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
     vault_id: String,
     provider: CloudProvider,
     folder_id: String,
-    folder_name: String,
-    auto_sync: bool,
-    sync_interval_seconds: Option<u32>,
-    sync_on_save: Option<bool>,
+    replace: bool,
 ) -> Result<VaultSummary, String> {
+    let _guard = background::hold_cloud_sync(&app, &vault_id)?;
+    let (envelope_id, oauth) = {
+        let mgr = state.manager.lock().map_err(err_str)?;
+        let current = mgr.get_vault_entry(&vault_id).and_then(|v| v.cloud_sync);
+        if current.is_some_and(|c| !c.is_same_folder(&provider, &folder_id)) && !replace {
+            return Err(crate::i18n::tr(
+                "Este cofre já está em outra nuvem ou pasta. Confirme a troca para continuar.",
+                "This vault is already in another cloud or folder. Confirm the switch to continue.",
+            )
+            .into());
+        }
+        let envelope_id = mgr.envelope_vault_id(&vault_id).map_err(err_str)?;
+        (envelope_id, mgr.registry.settings.oauth.clone())
+    };
+    let files = cloud::CloudFiles::connect(&provider, &oauth).await?;
+    let folder_name = cloud::check_link_target(&files, &folder_id, &envelope_id).await?;
+
     let mut mgr = state.manager.lock().map_err(err_str)?;
-    let interval = match sync_interval_seconds.unwrap_or(300) {
-        0 => 0,
-        s => s.max(10),
-    };
-    let cfg = CloudSyncConfig {
-        provider,
-        remote_folder_id: folder_id,
-        remote_folder_name: folder_name,
-        auto_sync: auto_sync && interval > 0,
-        sync_interval_seconds: interval,
-        sync_on_save: sync_on_save.unwrap_or(true),
-        last_synced_at: None,
-        last_sync_status: Some("Vinculado — pronto para sincronizar".to_string()),
-        remote_vault_file_id: None,
-    };
-    mgr.set_cloud_sync(&vault_id, Some(cfg)).map_err(err_str)
+    mgr.link_cloud_folder(&vault_id, provider, folder_id, folder_name)
+        .map_err(err_str)
 }
 
 #[tauri::command]
@@ -1261,7 +1265,13 @@ pub fn cloud_update_sync_options(
         .iter()
         .find(|v| v.id == vault_id)
         .and_then(|v| v.cloud_sync.clone())
-        .ok_or_else(|| "Este cofre não está vinculado à nuvem.".to_string())?;
+        .ok_or_else(|| {
+            crate::i18n::tr(
+                "Este cofre não está em nenhuma nuvem.",
+                "This vault is not in any cloud.",
+            )
+            .to_string()
+        })?;
 
     let clamped = if sync_interval_seconds == 0 {
         0
@@ -1304,9 +1314,17 @@ pub async fn cloud_import_vault(
     local_folder: Option<String>,
     custom_name: Option<String>,
 ) -> Result<VaultSummary, String> {
-    let oauth = {
+    let (oauth, known_vaults, used_paths) = {
         let mgr = state.manager.lock().map_err(err_str)?;
-        mgr.registry.settings.oauth.clone()
+        let vaults = &mgr.registry.vaults;
+        (
+            mgr.registry.settings.oauth.clone(),
+            vaults
+                .iter()
+                .map(|v| (v.id.clone(), v.name.clone()))
+                .collect::<Vec<_>>(),
+            vaults.iter().map(|v| v.path.clone()).collect::<Vec<_>>(),
+        )
     };
 
     let display_name = custom_name
@@ -1328,7 +1346,11 @@ pub async fn cloud_import_vault(
                 })
                 .collect();
             let mut candidate = VaultManager::default_vaults_root().join(safe_slug.trim());
-            if candidate.join("vault.snote").exists() {
+            // A folder can also belong to a listed vault whose files are missing right now
+            let taken = used_paths
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&candidate.to_string_lossy()));
+            if taken || candidate.join("vault.snote").exists() {
                 candidate = VaultManager::default_vaults_root().join(format!(
                     "{} (Nuvem {})",
                     safe_slug.trim(),
@@ -1339,28 +1361,34 @@ pub async fn cloud_import_vault(
         }
     };
 
-    let (vault_fid, downloaded_blobs) =
-        cloud::download_cloud_vault_to_dir(&provider, &oauth, &folder_id, &target_dir).await?;
+    let files = cloud::CloudFiles::connect(&provider, &oauth).await?;
+    let imported = cloud::download_cloud_vault_to_dir(&files, &folder_id, &target_dir, |id| {
+        cloud::already_on_this_device(id, &known_vaults)
+    })
+    .await?;
 
     let summary = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         let registered = mgr
             .register_existing_vault(display_name, target_dir.to_string_lossy().to_string())
             .map_err(err_str)?;
-        let cfg = CloudSyncConfig {
-            provider,
-            remote_folder_id: folder_id,
-            remote_folder_name: folder_name,
-            auto_sync: true,
-            sync_interval_seconds: 300,
-            sync_on_save: true,
-            last_synced_at: Some(Utc::now().to_rfc3339()),
-            last_sync_status: Some(format!(
-                "Importado da nuvem ({} anexos baixados)",
-                downloaded_blobs
-            )),
-            remote_vault_file_id: vault_fid,
-        };
+        // Registering returns the existing entry when the vault was added in the meantime: its
+        // cloud link is not ours to change
+        if registered.cloud_sync.is_some() || registered.id != imported.vault_id {
+            return Err(cloud::already_on_this_device(
+                &registered.id,
+                &[(registered.id.clone(), registered.name.clone())],
+            )
+            .unwrap_or_default());
+        }
+        let mut cfg = CloudSyncConfig::new(provider, folder_id, folder_name);
+        cfg.last_synced_at = Some(Utc::now().to_rfc3339());
+        cfg.last_sync_status = Some(if crate::i18n::is_pt() {
+            format!("Trazido da nuvem ({} anexos baixados)", imported.blobs_downloaded)
+        } else {
+            format!("Brought from the cloud ({} attachments downloaded)", imported.blobs_downloaded)
+        });
+        cfg.remote_vault_file_id = Some(imported.remote_vault_file_id);
         mgr.set_cloud_sync(&registered.id, Some(cfg))
             .map_err(err_str)?
     };

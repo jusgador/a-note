@@ -209,8 +209,34 @@ pub struct CloudSyncConfig {
     pub last_synced_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_sync_status: Option<String>,
+    /// Whether `last_sync_status` describes a sync that did not work. `last_synced_at` keeps the
+    /// time of the last one that did.
+    #[serde(default)]
+    pub last_sync_failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_vault_file_id: Option<String>,
+}
+
+impl CloudSyncConfig {
+    /// A link that has not synced yet, with the default options.
+    pub fn new(provider: CloudProvider, folder_id: String, folder_name: String) -> Self {
+        Self {
+            provider,
+            remote_folder_id: folder_id,
+            remote_folder_name: folder_name,
+            auto_sync: true,
+            sync_interval_seconds: default_sync_interval_seconds(),
+            sync_on_save: true,
+            last_synced_at: None,
+            last_sync_status: None,
+            last_sync_failed: false,
+            remote_vault_file_id: None,
+        }
+    }
+
+    pub fn is_same_folder(&self, provider: &CloudProvider, folder_id: &str) -> bool {
+        self.provider == *provider && self.remote_folder_id == folder_id
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -237,6 +263,8 @@ pub struct CloudAccountStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudFolderInfo {
+    /// Where the folder is: an id only means something inside its own provider.
+    pub provider: CloudProvider,
     pub id: String,
     pub name: String,
     pub has_vault_file: bool,

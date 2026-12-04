@@ -2,6 +2,7 @@ mod android_biometric;
 mod background;
 mod backup;
 mod cloud;
+mod cloud_errors;
 mod commands;
 mod crypto;
 mod dpapi;

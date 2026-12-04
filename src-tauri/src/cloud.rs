@@ -11,8 +11,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
+use crate::cloud_errors::{self, provider_name, Target};
 use crate::crypto::{generate_random_32, BLOB_MAGIC};
 use crate::dpapi;
+use crate::i18n::{is_pt, tr};
 use crate::models::{
     CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig, OAuthClientSettings,
 };
@@ -31,6 +33,9 @@ const GOOGLE_DRIVE_UPLOAD_API: &str = "https://www.googleapis.com/upload/drive/v
 const MS_AUTH_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const MS_TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const MS_GRAPH_API: &str = "https://graph.microsoft.com/v1.0";
+
+const GOOGLE: CloudProvider = CloudProvider::GoogleDrive;
+const ONEDRIVE: CloudProvider = CloudProvider::OneDrive;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,7 +227,14 @@ fn parse_oauth_callback_request(request_line: &str) -> Result<(String, String), 
     }
 
     if let Some(e) = err {
-        return Err(format!("Autorização recusada ou cancelada ({}).", e));
+        return Err(format!(
+            "{}\n{}",
+            tr(
+                "A autorização foi recusada ou cancelada no navegador. Nada foi alterado.",
+                "The authorization was refused or cancelled in the browser. Nothing was changed.",
+            ),
+            e
+        ));
     }
     match (code, state) {
         (Some(c), Some(s)) if !c.is_empty() && !s.is_empty() => Ok((c, s)),
@@ -230,48 +242,42 @@ fn parse_oauth_callback_request(request_line: &str) -> Result<(String, String), 
     }
 }
 
-fn format_reqwest_err(e: &reqwest::Error) -> String {
-    use std::error::Error;
-    let mut parts = vec![e.to_string()];
-    let mut src = e.source();
-    while let Some(cause) = src {
-        parts.push(cause.to_string());
-        src = cause.source();
-    }
-    parts.join(" | ")
-}
-
 async fn post_oauth_token_with_retry<T: Serialize + ?Sized>(
     http: &Client,
     url: &str,
     form: &T,
-    err_prefix: &str,
+    provider: &CloudProvider,
 ) -> Result<reqwest::Response, String> {
     #[cfg(target_os = "android")]
     let max_attempts: u32 = 30;
     #[cfg(not(target_os = "android"))]
     let max_attempts: u32 = 1;
 
-    let mut last_err = String::new();
-    for attempt in 1..=max_attempts {
+    let mut attempt = 1;
+    loop {
         match http.post(url).form(form).send().await {
             Ok(resp) => return Ok(resp),
-            Err(e) => {
-                last_err = format_reqwest_err(&e);
-                if attempt < max_attempts {
-                    // Android 15/16 blocks outbound sockets while the browser is still
-                    // in foreground during OAuth loopback; wait briefly for foreground return.
-                    tokio::time::sleep(Duration::from_millis(800)).await;
-                }
-            }
+            Err(e) if attempt >= max_attempts => return Err(cloud_errors::from_request(provider, e)),
+            // Android 15/16 blocks outbound sockets while the browser is still
+            // in foreground during OAuth loopback; wait briefly for foreground return.
+            Err(_) => tokio::time::sleep(Duration::from_millis(800)).await,
         }
+        attempt += 1;
     }
-    Err(format!("{}: {}", err_prefix, last_err))
 }
 
 fn build_http_client() -> Client {
     Client::builder()
         .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap_or_else(|_| Client::new())
+}
+
+/// For transfers: no limit on the whole request, since a large attachment can take long, but
+/// not being able to connect fails soon instead of holding the vault's sync.
+fn build_transfer_client() -> Client {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(20))
         .build()
         .unwrap_or_else(|_| Client::new())
 }
@@ -293,6 +299,14 @@ fn oauth_success_html() -> &'static str {
     }
 }
 
+fn sign_in_timed_out() -> String {
+    tr(
+        "O login no navegador não foi concluído em 3 minutos. Tente conectar de novo.",
+        "The browser sign-in was not finished within 3 minutes. Try connecting again.",
+    )
+    .into()
+}
+
 async fn run_loopback_oauth_flow(
     app: &tauri::AppHandle,
     auth_url: &str,
@@ -306,13 +320,13 @@ async fn run_loopback_oauth_flow(
     loop {
         let now = tokio::time::Instant::now();
         if now >= deadline {
-            return Err("Tempo esgotado (3 min) aguardando login no navegador.".to_string());
+            return Err(sign_in_timed_out());
         }
         let remaining = deadline - now;
 
         let accept_res = tokio::time::timeout(remaining, listener.accept())
             .await
-            .map_err(|_| "Tempo esgotado (3 min) aguardando login no navegador.".to_string())?
+            .map_err(|_| sign_in_timed_out())?
             .map_err(|e| format!("Erro ao receber callback OAuth local: {}", e))?;
 
         let (mut stream, _addr) = accept_res;
@@ -370,6 +384,15 @@ struct OAuthTokenResponse {
     expires_in: Option<u64>,
 }
 
+fn missing_client_id(provider: &CloudProvider) -> String {
+    let p = provider_name(provider);
+    if is_pt() {
+        format!("Falta o Client ID do {p}. Cole-o em Avançado, no fim da tela, e conecte de novo.")
+    } else {
+        format!("The {p} Client ID is missing. Paste it under Advanced, at the end of the screen, and connect again.")
+    }
+}
+
 pub async fn connect_cloud_account(
     app: &tauri::AppHandle,
     provider: CloudProvider,
@@ -392,10 +415,7 @@ pub async fn connect_cloud_account(
         CloudProvider::GoogleDrive => {
             let (client_id, client_secret) = effective_google_client(oauth);
             if client_id.is_empty() {
-                return Err(
-                    "Informe primeiro o Client ID do Google Drive nas configurações de Nuvem."
-                        .into(),
-                );
+                return Err(missing_client_id(&GOOGLE));
             }
 
             let mut auth_url = Url::parse(GOOGLE_AUTH_URL).map_err(|e| e.to_string())?;
@@ -431,17 +451,16 @@ pub async fn connect_cloud_account(
                 &http,
                 GOOGLE_TOKEN_URL,
                 &form,
-                "Erro ao trocar token do Google",
+                &GOOGLE,
             )
             .await?;
             if !resp.status().is_success() {
-                let txt = resp.text().await.unwrap_or_default();
-                return Err(format!("Google recusou a troca do token: {}", txt));
+                return Err(cloud_errors::from_response(&GOOGLE, Target::SignIn, resp).await);
             }
             let tok: OAuthTokenResponse = resp
                 .json()
                 .await
-                .map_err(|e| format!("Resposta de token do Google inválida: {}", e))?;
+                .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
 
             let (email, name) = fetch_google_profile(&http, &tok.access_token).await;
             let expires_at = now_epoch_secs() + tok.expires_in.unwrap_or(3600);
@@ -467,10 +486,7 @@ pub async fn connect_cloud_account(
         CloudProvider::OneDrive => {
             let client_id = effective_onedrive_client_id(oauth);
             if client_id.is_empty() {
-                return Err(
-                    "Informe primeiro o Application (Client) ID do OneDrive nas configurações de Nuvem."
-                        .into(),
-                );
+                return Err(missing_client_id(&ONEDRIVE));
             }
 
             let mut auth_url = Url::parse(MS_AUTH_URL).map_err(|e| e.to_string())?;
@@ -499,17 +515,16 @@ pub async fn connect_cloud_account(
                 &http,
                 MS_TOKEN_URL,
                 &form,
-                "Erro ao trocar token do OneDrive",
+                &ONEDRIVE,
             )
             .await?;
             if !resp.status().is_success() {
-                let txt = resp.text().await.unwrap_or_default();
-                return Err(format!("Microsoft recusou a troca do token: {}", txt));
+                return Err(cloud_errors::from_response(&ONEDRIVE, Target::SignIn, resp).await);
             }
             let tok: OAuthTokenResponse = resp
                 .json()
                 .await
-                .map_err(|e| format!("Resposta de token do OneDrive inválida: {}", e))?;
+                .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
 
             let (email, name) = fetch_onedrive_profile(&http, &tok.access_token).await;
             let expires_at = now_epoch_secs() + tok.expires_in.unwrap_or(3600);
@@ -590,15 +605,16 @@ async fn get_valid_access_token(
         CloudProvider::GoogleDrive => store.google_drive.clone(),
         CloudProvider::OneDrive => store.onedrive.clone(),
     }
-    .ok_or_else(|| "Conta de nuvem não conectada. Faça login primeiro.".to_string())?;
+    .ok_or_else(|| cloud_errors::not_connected(provider))?;
 
     if rec.expires_at_epoch > now_epoch_secs() + 60 {
         return Ok(rec.access_token);
     }
 
-    let refresh_token = rec.refresh_token.clone().ok_or_else(|| {
-        "Sessão expirada e sem refresh_token. Reconecte sua conta nas Configurações.".to_string()
-    })?;
+    let refresh_token = rec
+        .refresh_token
+        .clone()
+        .ok_or_else(|| cloud_errors::session_expired(provider))?;
 
     match provider {
         CloudProvider::GoogleDrive => {
@@ -616,11 +632,14 @@ async fn get_valid_access_token(
                 .form(&form)
                 .send()
                 .await
-                .map_err(|e| format!("Erro ao renovar token do Google: {}", e))?;
+                .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
             if !resp.status().is_success() {
-                return Err("Sessão do Google Drive expirou. Reconecte sua conta.".into());
+                return Err(cloud_errors::from_response(&GOOGLE, Target::SignIn, resp).await);
             }
-            let tok: OAuthTokenResponse = resp.json().await.map_err(|e| e.to_string())?;
+            let tok: OAuthTokenResponse = resp
+                .json()
+                .await
+                .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
             let updated = OAuthTokenRecord {
                 access_token: tok.access_token.clone(),
                 refresh_token: tok.refresh_token.or(Some(refresh_token)),
@@ -645,11 +664,14 @@ async fn get_valid_access_token(
                 .form(&form)
                 .send()
                 .await
-                .map_err(|e| format!("Erro ao renovar token do OneDrive: {}", e))?;
+                .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
             if !resp.status().is_success() {
-                return Err("Sessão do OneDrive expirou. Reconecte sua conta.".into());
+                return Err(cloud_errors::from_response(&ONEDRIVE, Target::SignIn, resp).await);
             }
-            let tok: OAuthTokenResponse = resp.json().await.map_err(|e| e.to_string())?;
+            let tok: OAuthTokenResponse = resp
+                .json()
+                .await
+                .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
             let updated = OAuthTokenRecord {
                 access_token: tok.access_token.clone(),
                 refresh_token: tok.refresh_token.or(Some(refresh_token)),
@@ -688,6 +710,15 @@ struct GDriveFileList {
 /// continuation can not hold a sync forever.
 const MAX_LIST_PAGES: usize = 500;
 
+fn unfinished_listing(provider: &CloudProvider) -> String {
+    let p = provider_name(provider);
+    if is_pt() {
+        format!("O {p} não terminou de listar a pasta. Tente de novo mais tarde.")
+    } else {
+        format!("{p} did not finish listing the folder. Try again later.")
+    }
+}
+
 /// Runs a Drive `files.list` query to the end, following `nextPageToken`. A single answer holds
 /// at most 1000 files, and Drive may return fewer than asked even when more exist.
 /// `Ok(None)` when Drive answers 404 for the first page.
@@ -712,22 +743,21 @@ async fn gdrive_list_paged(
             .query(&query)
             .send()
             .await
-            .map_err(|e| format!("Erro ao listar arquivos no Google Drive: {}", e))?;
+            .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
         if page == 0 && resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
         if !resp.status().is_success() {
-            let t = resp.text().await.unwrap_or_default();
-            return Err(format!("Erro Google Drive: {}", t));
+            return Err(cloud_errors::from_response(&GOOGLE, Target::Folder, resp).await);
         }
-        let list: GDriveFileList = resp.json().await.map_err(|e| e.to_string())?;
+        let list: GDriveFileList = resp.json().await.map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
         out.extend(list.files);
         match list.next_page_token {
             Some(next) if !next.is_empty() => page_token = Some(next),
             _ => return Ok(Some(out)),
         }
     }
-    Err("Erro Google Drive: a listagem da pasta não terminou.".into())
+    Err(unfinished_listing(&GOOGLE))
 }
 
 async fn gdrive_find_child(
@@ -751,12 +781,11 @@ async fn gdrive_find_child(
         .query(&[("q", q.as_str()), ("fields", "files(id,name)")])
         .send()
         .await
-        .map_err(|e| format!("Erro ao consultar Google Drive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Google Drive retornou erro: {}", t));
+        return Err(cloud_errors::from_response(&GOOGLE, Target::Folder, resp).await);
     }
-    let list: GDriveFileList = resp.json().await.map_err(|e| e.to_string())?;
+    let list: GDriveFileList = resp.json().await.map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     Ok(list.files.into_iter().next())
 }
 
@@ -779,12 +808,11 @@ async fn gdrive_create_folder(
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Erro ao criar pasta no Google Drive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao criar pasta no Google Drive: {}", t));
+        return Err(cloud_errors::from_response(&GOOGLE, Target::Folder, resp).await);
     }
-    resp.json::<GDriveFile>().await.map_err(|e| e.to_string())
+    resp.json::<GDriveFile>().await.map_err(|e| cloud_errors::from_request(&GOOGLE, e))
 }
 
 async fn gdrive_ensure_app_root(http: &Client, token: &str) -> Result<String, String> {
@@ -809,7 +837,7 @@ async fn gdrive_list_children(
     }
     gdrive_list_paged(http, token, &q, "id,name,size")
         .await?
-        .ok_or_else(|| "Erro Google Drive: pasta não encontrada.".to_string())
+        .ok_or_else(|| cloud_errors::folder_not_found(&GOOGLE))
 }
 
 async fn gdrive_download_bytes(http: &Client, token: &str, file_id: &str) -> Result<Vec<u8>, String> {
@@ -818,15 +846,14 @@ async fn gdrive_download_bytes(http: &Client, token: &str, file_id: &str) -> Res
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("Erro ao baixar arquivo do Google Drive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao baixar do Google Drive: {}", t));
+        return Err(cloud_errors::from_response(&GOOGLE, Target::File, resp).await);
     }
     resp.bytes()
         .await
         .map(|b| b.to_vec())
-        .map_err(|e| e.to_string())
+        .map_err(|e| cloud_errors::from_request(&GOOGLE, e))
 }
 
 /// Sends a file with Drive's resumable upload: one request opens the upload session (carrying
@@ -863,10 +890,9 @@ async fn gdrive_upload_bytes(
         .header("X-Upload-Content-Length", bytes.len().to_string())
         .send()
         .await
-        .map_err(|e| format!("Erro ao iniciar envio ao Google Drive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     if !start_resp.status().is_success() {
-        let t = start_resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao iniciar envio ao Google Drive: {}", t));
+        return Err(cloud_errors::from_response(&GOOGLE, Target::File, start_resp).await);
     }
     let session_url = start_resp
         .headers()
@@ -883,12 +909,11 @@ async fn gdrive_upload_bytes(
         .body(bytes)
         .send()
         .await
-        .map_err(|e| format!("Erro ao enviar conteúdo ao Google Drive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     if !upload_resp.status().is_success() {
-        let t = upload_resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao enviar conteúdo ao Google Drive: {}", t));
+        return Err(cloud_errors::from_response(&GOOGLE, Target::File, upload_resp).await);
     }
-    let f: GDriveFile = upload_resp.json().await.map_err(|e| e.to_string())?;
+    let f: GDriveFile = upload_resp.json().await.map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     Ok(f.id)
 }
 
@@ -904,32 +929,37 @@ fn is_google_upload_url(raw: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn gdrive_item_exists_not_trashed(
+/// Name of the folder, or `None` when there is no such folder in this account (or it is in the
+/// trash).
+async fn gdrive_folder_name(
     http: &Client,
     token: &str,
     file_id: &str,
-) -> Result<bool, String> {
+) -> Result<Option<String>, String> {
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct Meta {
+        name: String,
+        mime_type: String,
         #[serde(default)]
         trashed: bool,
     }
     let resp = http
         .get(format!("{}/files/{}", GOOGLE_DRIVE_API, file_id))
         .bearer_auth(token)
-        .query(&[("fields", "id,trashed")])
+        .query(&[("fields", "name,mimeType,trashed")])
         .send()
         .await
-        .map_err(|e| format!("Erro ao verificar pasta no Google Drive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(false);
+        return Ok(None);
     }
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Erro ao consultar pasta no Google Drive: {}", t));
+        return Err(cloud_errors::from_response(&GOOGLE, Target::File, resp).await);
     }
-    let meta: Meta = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(!meta.trashed)
+    let meta: Meta = resp.json().await.map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
+    let is_folder = meta.mime_type == "application/vnd.google-apps.folder";
+    Ok((is_folder && !meta.trashed).then_some(meta.name))
 }
 
 async fn gdrive_list_all_children(
@@ -949,13 +979,12 @@ async fn gdrive_delete_item(http: &Client, token: &str, file_id: &str) -> Result
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("Erro ao excluir item no Google Drive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&GOOGLE, e))?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(false);
     }
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao excluir no Google Drive: {}", t));
+        return Err(cloud_errors::from_response(&GOOGLE, Target::File, resp).await);
     }
     Ok(true)
 }
@@ -987,10 +1016,13 @@ async fn onedrive_ensure_app_root(http: &Client, token: &str) -> Result<String, 
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("Erro ao acessar OneDrive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
     if resp.status().is_success() {
-        let item: OneDriveItem = resp.json().await.map_err(|e| e.to_string())?;
+        let item: OneDriveItem = resp.json().await.map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
         return Ok(item.id);
+    }
+    if resp.status() != reqwest::StatusCode::NOT_FOUND {
+        return Err(cloud_errors::from_response(&ONEDRIVE, Target::File, resp).await);
     }
 
     let body = serde_json::json!({
@@ -1004,12 +1036,11 @@ async fn onedrive_ensure_app_root(http: &Client, token: &str) -> Result<String, 
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Erro ao criar pasta no OneDrive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
     if !create_resp.status().is_success() {
-        let t = create_resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao criar pasta raiz no OneDrive: {}", t));
+        return Err(cloud_errors::from_response(&ONEDRIVE, Target::File, create_resp).await);
     }
-    let item: OneDriveItem = create_resp.json().await.map_err(|e| e.to_string())?;
+    let item: OneDriveItem = create_resp.json().await.map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
     Ok(item.id)
 }
 
@@ -1030,12 +1061,11 @@ async fn onedrive_create_subfolder(
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Erro ao criar subpasta no OneDrive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao criar pasta no OneDrive: {}", t));
+        return Err(cloud_errors::from_response(&ONEDRIVE, Target::Folder, resp).await);
     }
-    resp.json::<OneDriveItem>().await.map_err(|e| e.to_string())
+    resp.json::<OneDriveItem>().await.map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))
 }
 
 async fn onedrive_list_children(
@@ -1045,7 +1075,39 @@ async fn onedrive_list_children(
 ) -> Result<Vec<OneDriveItem>, String> {
     onedrive_list_children_opt(http, token, parent_id)
         .await?
-        .ok_or_else(|| "Erro ao listar OneDrive: pasta não encontrada.".to_string())
+        .ok_or_else(|| cloud_errors::folder_not_found(&ONEDRIVE))
+}
+
+/// Name of the folder, or `None` when there is no such folder in this account.
+async fn onedrive_folder_name(
+    http: &Client,
+    token: &str,
+    item_id: &str,
+) -> Result<Option<String>, String> {
+    let resp = http
+        .get(format!(
+            "{}/me/drive/items/{}?$select=id,name,folder",
+            MS_GRAPH_API, item_id
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
+    // Graph answers 400 to an id that is not in its own format, such as one from Google Drive
+    if matches!(
+        resp.status(),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST
+    ) {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(cloud_errors::from_response(&ONEDRIVE, Target::Folder, resp).await);
+    }
+    let item: OneDriveItem = resp
+        .json()
+        .await
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
+    Ok(item.folder.is_some().then_some(item.name))
 }
 
 async fn onedrive_download_bytes(
@@ -1058,15 +1120,14 @@ async fn onedrive_download_bytes(
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("Erro ao baixar arquivo do OneDrive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao baixar do OneDrive: {}", t));
+        return Err(cloud_errors::from_response(&ONEDRIVE, Target::File, resp).await);
     }
     resp.bytes()
         .await
         .map(|b| b.to_vec())
-        .map_err(|e| e.to_string())
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))
 }
 
 async fn onedrive_upload_bytes(
@@ -1086,12 +1147,11 @@ async fn onedrive_upload_bytes(
         .body(bytes)
         .send()
         .await
-        .map_err(|e| format!("Erro ao enviar arquivo ao OneDrive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao enviar para o OneDrive: {}", t));
+        return Err(cloud_errors::from_response(&ONEDRIVE, Target::File, resp).await);
     }
-    let item: OneDriveItem = resp.json().await.map_err(|e| e.to_string())?;
+    let item: OneDriveItem = resp.json().await.map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
     Ok(item.id)
 }
 
@@ -1113,27 +1173,26 @@ async fn onedrive_list_children_opt(
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|e| format!("Erro ao listar pasta no OneDrive: {}", e))?;
+            .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
         if page == 0 && resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
         if !resp.status().is_success() {
-            let t = resp.text().await.unwrap_or_default();
-            return Err(format!("Erro ao listar OneDrive: {}", t));
+            return Err(cloud_errors::from_response(&ONEDRIVE, Target::Folder, resp).await);
         }
-        let list: OneDriveChildren = resp.json().await.map_err(|e| e.to_string())?;
+        let list: OneDriveChildren = resp.json().await.map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
         out.extend(list.value);
         match list.next_link {
             // The link comes from the response body and the request carries the access token,
             // so it is only followed back to Graph itself.
             Some(next) if is_graph_url(&next) => url = next,
             Some(_) => {
-                return Err("Erro ao listar OneDrive: link de continuação inesperado.".into())
+                return Err(unfinished_listing(&ONEDRIVE));
             }
             None => return Ok(Some(out)),
         }
     }
-    Err("Erro ao listar OneDrive: a listagem da pasta não terminou.".into())
+    Err(unfinished_listing(&ONEDRIVE))
 }
 
 fn is_graph_url(raw: &str) -> bool {
@@ -1148,13 +1207,12 @@ async fn onedrive_delete_item(http: &Client, token: &str, item_id: &str) -> Resu
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("Erro ao excluir item no OneDrive: {}", e))?;
+        .map_err(|e| cloud_errors::from_request(&ONEDRIVE, e))?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(false);
     }
     if !resp.status().is_success() {
-        let t = resp.text().await.unwrap_or_default();
-        return Err(format!("Falha ao excluir no OneDrive: {}", t));
+        return Err(cloud_errors::from_response(&ONEDRIVE, Target::File, resp).await);
     }
     Ok(true)
 }
@@ -1167,7 +1225,7 @@ pub async fn list_cloud_folders(
     provider: &CloudProvider,
     oauth: &OAuthClientSettings,
 ) -> Result<Vec<CloudFolderInfo>, String> {
-    let http = Client::new();
+    let http = build_transfer_client();
     let token = get_valid_access_token(&http, provider, oauth).await?;
 
     match provider {
@@ -1177,11 +1235,10 @@ pub async fn list_cloud_folders(
             let mut out = Vec::with_capacity(folders.len());
             for f in folders {
                 let has_vault = gdrive_find_child(&http, &token, Some(&f.id), VAULT_FILENAME, false)
-                    .await
-                    .ok()
-                    .flatten()
+                    .await?
                     .is_some();
                 out.push(CloudFolderInfo {
+                    provider: provider.clone(),
                     id: f.id,
                     name: f.name,
                     has_vault_file: has_vault,
@@ -1195,11 +1252,10 @@ pub async fn list_cloud_folders(
             let mut out = Vec::new();
             for item in items {
                 if item.folder.is_some() {
-                    let children = onedrive_list_children(&http, &token, &item.id)
-                        .await
-                        .unwrap_or_default();
+                    let children = onedrive_list_children(&http, &token, &item.id).await?;
                     let has_vault = children.iter().any(|c| c.name == VAULT_FILENAME);
                     out.push(CloudFolderInfo {
+                        provider: provider.clone(),
                         id: item.id,
                         name: item.name,
                         has_vault_file: has_vault,
@@ -1218,9 +1274,13 @@ pub async fn create_cloud_vault_folder(
 ) -> Result<CloudFolderInfo, String> {
     let clean = folder_name.trim();
     if clean.is_empty() {
-        return Err("Informe um nome para a pasta na nuvem.".into());
+        return Err(tr(
+            "Digite um nome para a pasta na nuvem.",
+            "Type a name for the cloud folder.",
+        )
+        .into());
     }
-    let http = Client::new();
+    let http = build_transfer_client();
     let token = get_valid_access_token(&http, provider, oauth).await?;
 
     match provider {
@@ -1231,11 +1291,10 @@ pub async fn create_cloud_vault_folder(
             {
                 let has_vault =
                     gdrive_find_child(&http, &token, Some(&existing.id), VAULT_FILENAME, false)
-                        .await
-                        .ok()
-                        .flatten()
+                        .await?
                         .is_some();
                 return Ok(CloudFolderInfo {
+                    provider: provider.clone(),
                     id: existing.id,
                     name: existing.name,
                     has_vault_file: has_vault,
@@ -1243,6 +1302,7 @@ pub async fn create_cloud_vault_folder(
             }
             let created = gdrive_create_folder(&http, &token, Some(&root_id), clean).await?;
             Ok(CloudFolderInfo {
+                provider: provider.clone(),
                 id: created.id,
                 name: created.name,
                 has_vault_file: false,
@@ -1255,10 +1315,9 @@ pub async fn create_cloud_vault_folder(
                 .into_iter()
                 .find(|c| c.folder.is_some() && c.name.eq_ignore_ascii_case(clean))
             {
-                let inner = onedrive_list_children(&http, &token, &existing.id)
-                    .await
-                    .unwrap_or_default();
+                let inner = onedrive_list_children(&http, &token, &existing.id).await?;
                 return Ok(CloudFolderInfo {
+                    provider: provider.clone(),
                     id: existing.id,
                     name: existing.name,
                     has_vault_file: inner.iter().any(|c| c.name == VAULT_FILENAME),
@@ -1266,6 +1325,7 @@ pub async fn create_cloud_vault_folder(
             }
             let created = onedrive_create_subfolder(&http, &token, &root_id, clean).await?;
             Ok(CloudFolderInfo {
+                provider: provider.clone(),
                 id: created.id,
                 name: created.name,
                 has_vault_file: false,
@@ -1286,6 +1346,52 @@ pub async fn fetch_remote_vault(
             Ok(Some((id, bytes)))
         }
         None => Ok(None),
+    }
+}
+
+/// Checks, before a vault is linked to a cloud folder, that the folder exists in that provider
+/// and does not hold some other vault. Returns the folder's name there.
+pub async fn check_link_target(
+    files: &impl RemoteFiles,
+    folder_id: &str,
+    envelope_vault_id: &str,
+) -> Result<String, String> {
+    let Some(name) = files.folder_name(folder_id).await? else {
+        let p = provider_name(&files.provider());
+        return Err(if is_pt() {
+            format!("Esta pasta não existe no {p}. Nada foi alterado. Atualize a lista de pastas e escolha de novo.")
+        } else {
+            format!("This folder does not exist on {p}. Nothing was changed. Refresh the folder list and choose again.")
+        });
+    };
+    if let Some((_, bytes)) = fetch_remote_vault(files, folder_id).await? {
+        // An empty or cut short file is replaced by the first sync
+        if serde_json::from_slice::<serde_json::Value>(&bytes).is_ok() {
+            let envelope = read_remote_envelope(&bytes)?;
+            if envelope.vault_id != envelope_vault_id {
+                return Err(cloud_errors::other_vault());
+            }
+        }
+    }
+    Ok(name)
+}
+
+fn read_remote_envelope(bytes: &[u8]) -> Result<VaultFileEnvelope, String> {
+    let not_a_vault = || {
+        tr(
+            "O arquivo vault.snote desta pasta da nuvem não é um cofre do A Note. Nada foi alterado.",
+            "The vault.snote file in this cloud folder is not an A Note vault. Nothing was changed.",
+        )
+        .to_string()
+    };
+    match crate::models::peek_vault_format(bytes) {
+        VaultFormat::Supported => serde_json::from_slice(bytes).map_err(|_| not_a_vault()),
+        VaultFormat::TooNew => Err(tr(
+            "Este cofre foi gravado por uma versão mais nova do A Note. Atualize o aplicativo neste dispositivo.",
+            "This vault was saved by a newer version of A Note. Update the app on this device.",
+        )
+        .into()),
+        VaultFormat::NotAVault => Err(not_a_vault()),
     }
 }
 
@@ -1355,6 +1461,9 @@ fn plan_blob_sync(
 /// its rules can be tested against an in-memory provider (see `sync.rs`).
 #[allow(async_fn_in_trait)]
 pub trait RemoteFiles {
+    fn provider(&self) -> CloudProvider;
+    /// Name of the folder, or `None` when this account has no such folder.
+    async fn folder_name(&self, folder_id: &str) -> Result<Option<String>, String>;
     /// Id of the file (not folder) called `name` directly inside `folder_id`.
     async fn find_file(&self, folder_id: &str, name: &str) -> Result<Option<String>, String>;
     async fn find_folder(&self, parent_id: &str, name: &str) -> Result<Option<String>, String>;
@@ -1385,7 +1494,7 @@ impl CloudFiles {
         provider: &CloudProvider,
         oauth: &OAuthClientSettings,
     ) -> Result<Self, String> {
-        let http = Client::new();
+        let http = build_transfer_client();
         let token = get_valid_access_token(&http, provider, oauth).await?;
         Ok(Self {
             http,
@@ -1396,6 +1505,21 @@ impl CloudFiles {
 }
 
 impl RemoteFiles for CloudFiles {
+    fn provider(&self) -> CloudProvider {
+        self.provider.clone()
+    }
+
+    async fn folder_name(&self, folder_id: &str) -> Result<Option<String>, String> {
+        match self.provider {
+            CloudProvider::GoogleDrive => {
+                gdrive_folder_name(&self.http, &self.token, folder_id).await
+            }
+            CloudProvider::OneDrive => {
+                onedrive_folder_name(&self.http, &self.token, folder_id).await
+            }
+        }
+    }
+
     async fn find_file(&self, folder_id: &str, name: &str) -> Result<Option<String>, String> {
         Ok(match self.provider {
             CloudProvider::GoogleDrive => {
@@ -1684,35 +1808,52 @@ fn write_local_blob(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> 
     fs::write(dir.join(name), bytes).map_err(|e| e.to_string())
 }
 
+/// Message refusing to bring from the cloud a vault that is already listed here: importing it
+/// again would leave a second copy on disk and change where the first one syncs.
+/// `known` holds the id and name of the vaults on this device.
+pub fn already_on_this_device(vault_id: &str, known: &[(String, String)]) -> Option<String> {
+    let (_, name) = known.iter().find(|(id, _)| id == vault_id)?;
+    Some(if is_pt() {
+        format!("O cofre \"{name}\" já está neste aparelho. Nada foi alterado. Para guardá-lo nesta nuvem, abra o cofre e use Trocar de nuvem. Se os arquivos dele sumiram daqui, remova-o da lista antes.")
+    } else {
+        format!("The vault \"{name}\" is already on this device. Nothing was changed. To keep it in this cloud, open the vault and use Switch cloud. If its files are gone from here, remove it from the list first.")
+    })
+}
+
+pub struct ImportedVault {
+    pub vault_id: String,
+    pub remote_vault_file_id: String,
+    pub blobs_downloaded: usize,
+}
+
 /// Downloads an entire existing cloud vault (`vault.snote` + `blobs/*.sblob`) into `target_dir`.
+/// `refuse` gets the vault's id before anything is written and may stop the import with a message.
 pub async fn download_cloud_vault_to_dir(
-    provider: &CloudProvider,
-    oauth: &OAuthClientSettings,
+    files: &impl RemoteFiles,
     remote_folder_id: &str,
     target_dir: &Path,
-) -> Result<(Option<String>, usize), String> {
+    refuse: impl FnOnce(&str) -> Option<String>,
+) -> Result<ImportedVault, String> {
     if target_dir.join(VAULT_FILENAME).exists() {
-        return Err("A pasta local escolhida já contém um vault.snote.".into());
+        return Err(tr(
+            "A pasta escolhida neste computador já contém um cofre.",
+            "The chosen folder on this computer already holds a vault.",
+        )
+        .into());
     }
-    let files = CloudFiles::connect(provider, oauth).await?;
-    let (vault_file_id, vault_bytes) = fetch_remote_vault(&files, remote_folder_id)
+    let (vault_file_id, vault_bytes) = fetch_remote_vault(files, remote_folder_id)
         .await?
         .ok_or_else(|| {
-            "A pasta escolhida na nuvem ainda não contém um arquivo vault.snote.".to_string()
+            tr(
+                "Esta pasta da nuvem ainda não tem um cofre. Sincronize primeiro o aparelho onde o cofre está.",
+                "This cloud folder has no vault yet. First sync the device where the vault is.",
+            )
+            .to_string()
         })?;
 
-    let envelope: VaultFileEnvelope = serde_json::from_slice(&vault_bytes)
-        .map_err(|e| format!("Arquivo vault.snote remoto inválido: {}", e))?;
-    match envelope.format() {
-        VaultFormat::Supported => {}
-        VaultFormat::TooNew => {
-            return Err(crate::i18n::tr(
-                "Este cofre foi gravado por uma versão mais nova do A Note. Atualize o aplicativo neste dispositivo para importá-lo.",
-                "This vault was saved by a newer version of A Note. Update the app on this device to import it.",
-            )
-            .into())
-        }
-        VaultFormat::NotAVault => return Err("Arquivo vault.snote remoto inválido.".into()),
+    let envelope = read_remote_envelope(&vault_bytes)?;
+    if let Some(reason) = refuse(&envelope.vault_id) {
+        return Err(reason);
     }
 
     fs::create_dir_all(target_dir).map_err(|e| e.to_string())?;
@@ -1726,9 +1867,13 @@ pub async fn download_cloud_vault_to_dir(
         dead: HashSet::new(),
     };
     let (_up, downloaded_blobs) =
-        sync_blobs(&files, remote_folder_id, target_dir, &policy).await?;
+        sync_blobs(files, remote_folder_id, target_dir, &policy).await?;
 
-    Ok((Some(vault_file_id), downloaded_blobs))
+    Ok(ImportedVault {
+        vault_id: envelope.vault_id,
+        remote_vault_file_id: vault_file_id,
+        blobs_downloaded: downloaded_blobs,
+    })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1744,13 +1889,16 @@ pub async fn delete_cloud_vault_files(
     cfg: &CloudSyncConfig,
     oauth: &OAuthClientSettings,
 ) -> Result<CloudDeleteReport, String> {
-    let http = Client::new();
+    let http = build_transfer_client();
     let token = get_valid_access_token(&http, &cfg.provider, oauth).await?;
     let mut report = CloudDeleteReport::default();
 
     match cfg.provider {
         CloudProvider::GoogleDrive => {
-            if !gdrive_item_exists_not_trashed(&http, &token, &cfg.remote_folder_id).await? {
+            if gdrive_folder_name(&http, &token, &cfg.remote_folder_id)
+                .await?
+                .is_none()
+            {
                 return Ok(report);
             }
 

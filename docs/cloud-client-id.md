@@ -15,8 +15,9 @@ Before you start:
   with the same Client ID; with a different one, the second device cannot find the vault.
 * The consoles change names and places often. If a screen does not match the text, search for the
   item's name.
-* These steps were written from the app's code and the providers' documentation and have not yet
-  been checked end to end on a real account.
+* The OneDrive registration described here was used to connect a real personal account in December
+  2026. The Google steps were written from the app's code and the documentation and have not yet been
+  checked end to end.
 
 ## Google Drive
 
@@ -30,8 +31,9 @@ Before you start:
    production**. Without this, sync stops every 7 days (see below).
 5. Under **Credentials → Create credentials → OAuth client ID**, choose the type **Desktop app**.
 6. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret**.
-7. In A Note, open the cloud tab, click **Configure Client ID**, paste both values, save, and click
-   to connect. The browser opens Google's sign-in page.
+7. In A Note, open **Settings → Cloud & Backup → Advanced**, paste both values under **Configure
+   Client ID** and save. Then, under **Connected accounts**, click **Connect Google Drive**. The
+   browser opens Google's sign-in page.
 
 Good to know:
 
@@ -62,20 +64,20 @@ Azure account is enough).
 2. Give it any name. Under **Supported account types**, choose **Accounts in any organizational
    directory and personal Microsoft accounts**.
 3. Leave the redirect URI empty and click **Register**.
-4. In the new registration, open **Manifest** and add the app's return address to the
-   `replyUrlsWithType` list:
+4. In the new registration, open **Manifest**, find `publicClient` and add the app's return address
+   to its `redirectUris` list (`web` and `spa` have a list with the same name; leave those alone):
 
    ```json
-   "replyUrlsWithType": [
-     { "url": "http://127.0.0.1/callback", "type": "InstalledClient" }
-   ]
+   "publicClient": {
+     "redirectUris": ["http://127.0.0.1/callback"]
+   },
    ```
 
    Save. The portal's redirect URI text box does not accept `http` addresses with `127.0.0.1`,
    which is why this goes through the manifest.
 5. On the **Overview** page, copy the **Application (client) ID**.
-6. In A Note, open the cloud tab, click **Configure Client ID**, paste the value, save, and click
-   to connect.
+6. In A Note, open **Settings → Cloud & Backup → Advanced**, paste the value under **Configure Client
+   ID** and save. Then, under **Connected accounts**, click **Connect OneDrive**.
 
 Good to know:
 
@@ -87,6 +89,14 @@ Good to know:
 * The app uses no client secret with OneDrive.
 * The app creates an **A Note** folder in your OneDrive and syncs inside it. The permission it asks
   for (`Files.ReadWrite`) reaches all your files; the app reads nothing outside its own folder.
+
+## Choosing where each vault is kept
+
+Connecting an account does not move any vault. Open the vault and, under **Cloud & Backup**, click
+**Also keep it in a cloud**, choose the cloud and the folder, and click **Sync now**.
+
+Each vault uses one cloud at a time. With **Switch cloud**, the old copy stops where it is, without
+being deleted, and your other devices keep using the old place until you make the same switch on each.
 
 ## Disconnecting and revoking
 

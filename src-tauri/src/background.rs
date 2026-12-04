@@ -8,8 +8,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::cloud;
 use crate::commands::AppState;
+use crate::i18n::{is_pt, tr};
 use crate::models::{
-    CloudProvider, CloudSyncReport, NoteDeletedEvent, NoteUpdatedEvent, VaultNotesReloadedEvent,
+    CloudProvider, CloudSyncConfig, CloudSyncReport, NoteDeletedEvent, NoteUpdatedEvent,
+    OAuthClientSettings, VaultNotesReloadedEvent,
 };
 use crate::shortcuts;
 use crate::sticky;
@@ -179,7 +181,7 @@ impl BackgroundServices {
     }
 }
 
-struct SyncFlightGuard {
+pub struct SyncFlightGuard {
     app: AppHandle,
     vault_id: String,
 }
@@ -198,6 +200,25 @@ impl Drop for SyncFlightGuard {
             },
         );
     }
+}
+
+/// Reserves the vault's cloud link until the returned guard is dropped: one sync at a time, and
+/// none while the link is being changed.
+pub fn hold_cloud_sync(app: &AppHandle, vault_id: &str) -> Result<SyncFlightGuard, String> {
+    let acquired = app
+        .try_state::<AppState>()
+        .is_some_and(|state| state.background.try_acquire_sync_lock(vault_id));
+    if !acquired {
+        return Err(tr(
+            "Há uma sincronização com a nuvem em andamento. Aguarde terminar e tente de novo.",
+            "A cloud sync is in progress. Wait for it to finish and try again.",
+        )
+        .into());
+    }
+    Ok(SyncFlightGuard {
+        app: app.clone(),
+        vault_id: vault_id.to_string(),
+    })
 }
 
 pub fn schedule_cloud_sync_on_save_if_enabled(app: &AppHandle, vault_id: &str) {
@@ -235,19 +256,7 @@ pub async fn run_cloud_sync_for_vault(
     let state = app
         .try_state::<AppState>()
         .ok_or_else(|| "Estado da aplicação indisponível.".to_string())?;
-
-    if !state.background.try_acquire_sync_lock(vault_id) {
-        return Err(crate::i18n::tr(
-            "Sincronização já está em andamento para este cofre.",
-            "Sync is already in progress for this vault.",
-        )
-        .to_string());
-    }
-
-    let _guard = SyncFlightGuard {
-        app: app.clone(),
-        vault_id: vault_id.to_string(),
-    };
+    let _guard = hold_cloud_sync(app, vault_id)?;
 
     let _ = app.emit(
         "cloud:sync-status",
@@ -266,7 +275,11 @@ pub async fn run_cloud_sync_for_vault(
             .find(|v| v.id == vault_id)
             .ok_or_else(|| "Cofre não encontrado.".to_string())?;
         let cfg = entry.cloud_sync.clone().ok_or_else(|| {
-            "Este cofre não está vinculado ao Google Drive nem ao OneDrive.".to_string()
+            tr(
+                "Este cofre está só neste aparelho. Escolha uma nuvem para ele em Nuvem & Backup.",
+                "This vault is only on this device. Choose a cloud for it under Cloud & Backup.",
+            )
+            .to_string()
         })?;
         let oauth = mgr.registry.settings.oauth.clone();
         let unlocked = mgr.unlocked.contains_key(vault_id);
@@ -274,17 +287,39 @@ pub async fn run_cloud_sync_for_vault(
     };
 
     if !is_unlocked {
-        return Err(
-            "Destrave o cofre primeiro para executar o merge seguro nota-por-nota com a nuvem."
-                .into(),
-        );
+        return Err(tr(
+            "Destrave o cofre para sincronizar.",
+            "Unlock the vault to sync.",
+        )
+        .into());
     }
 
+    let result = sync_linked_vault(app, &state, vault_id, &cfg, &oauth).await;
+    if let Err(e) = &result {
+        // Often nobody is waiting for this result (background sync): leave the reason visible in
+        // the cloud settings, otherwise a blocked sync would go unnoticed.
+        if let Ok(mut mgr) = state.manager.lock() {
+            let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
+                c.last_sync_status = Some(e.clone());
+                c.last_sync_failed = true;
+            });
+        }
+    }
+    result
+}
+
+async fn sync_linked_vault(
+    app: &AppHandle,
+    state: &AppState,
+    vault_id: &str,
+    cfg: &CloudSyncConfig,
+    oauth: &OAuthClientSettings,
+) -> Result<CloudSyncReport, String> {
     let source_label = match cfg.provider {
         CloudProvider::GoogleDrive => "google-drive",
         CloudProvider::OneDrive => "onedrive",
     };
-    let files = cloud::CloudFiles::connect(&cfg.provider, &oauth).await?;
+    let files = cloud::CloudFiles::connect(&cfg.provider, oauth).await?;
 
     // 1. Download the cloud vault.snote (if any) and merge it note by note. The rules live in
     //    `sync.rs`, where they are tested against an in-memory provider.
@@ -327,10 +362,17 @@ pub async fn run_cloud_sync_for_vault(
     let should_upload = merged.should_upload;
 
     let synced_at = Utc::now().to_rfc3339();
-    let msg = format!(
-        "Sincronizado (+{} novas, {} atualizadas, {} conflitos, {} anexos enviados, {} baixados)",
-        merge_added, merge_updated, conflicts, blobs_uploaded, blobs_downloaded
-    );
+    let msg = if is_pt() {
+        format!(
+            "Sincronizado (+{} novas, {} atualizadas, {} conflitos, {} anexos enviados, {} baixados)",
+            merge_added, merge_updated, conflicts, blobs_uploaded, blobs_downloaded
+        )
+    } else {
+        format!(
+            "Synced (+{} new, {} updated, {} conflicts, {} attachments sent, {} downloaded)",
+            merge_added, merge_updated, conflicts, blobs_uploaded, blobs_downloaded
+        )
+    };
 
     // 3. Persist sync timestamp & status in registry
     {
@@ -338,6 +380,7 @@ pub async fn run_cloud_sync_for_vault(
         let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
             c.last_synced_at = Some(synced_at.clone());
             c.last_sync_status = Some(msg.clone());
+            c.last_sync_failed = false;
         });
     }
 
@@ -368,7 +411,7 @@ pub async fn run_cloud_sync_for_vault(
 
     Ok(CloudSyncReport {
         vault_id: vault_id.to_string(),
-        provider: cfg.provider,
+        provider: cfg.provider.clone(),
         merged_notes_added: merge_added,
         merged_notes_updated: merge_updated,
         conflicts_created: conflicts,
@@ -382,19 +425,7 @@ pub async fn run_cloud_sync_for_vault(
 
 fn spawn_silent_cloud_sync(app: AppHandle, vault_id: String) {
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = run_cloud_sync_for_vault(&app, &vault_id).await {
-            // Nobody is waiting for this result: leave the reason visible in the cloud settings,
-            // otherwise a blocked sync (e.g. tampered cloud copy) would go unnoticed.
-            if let Some(state) = app.try_state::<AppState>() {
-                if let Ok(mut mgr) = state.manager.lock() {
-                    let cfg = mgr.get_vault_entry(&vault_id).and_then(|v| v.cloud_sync);
-                    if let Some(mut cfg) = cfg {
-                        cfg.last_sync_status = Some(e);
-                        let _ = mgr.set_cloud_sync(&vault_id, Some(cfg));
-                    }
-                }
-            }
-        }
+        let _ = run_cloud_sync_for_vault(&app, &vault_id).await;
     });
 }
 

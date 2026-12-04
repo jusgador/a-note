@@ -119,6 +119,7 @@ impl TestVault {
             sync_on_save: true,
             last_synced_at: None,
             last_sync_status: None,
+            last_sync_failed: false,
             remote_vault_file_id: None,
         };
         self.mgr.set_cloud_sync(&self.id, Some(cfg)).unwrap();
@@ -466,6 +467,35 @@ fn window_for_open_cloud_copies_exists_only_for_the_folder_linked_at_that_moment
     b.link_to_cloud();
     let forged = serde_json::to_vec(&forge_open_copy(&b.envelope(), vec![evil_note(&note)])).unwrap();
     assert!(b.merge(&forged).is_err());
+}
+
+#[test]
+fn switching_clouds_closes_the_window_for_open_copies_and_keeps_the_sync_options() {
+    let mut v = TestVault::new(None);
+    v.link_to_cloud();
+    let mut cfg = v.mgr.registry.vaults[0].cloud_sync.clone().unwrap();
+    cfg.auto_sync = false;
+    cfg.sync_interval_seconds = 0;
+    cfg.sync_on_save = false;
+    cfg.last_synced_at = Some("2026-01-01T00:00:00Z".into());
+    v.mgr.set_cloud_sync(&v.id, Some(cfg)).unwrap();
+    v.mgr.enable_encryption(&v.id, NEW_PASSWORD.into()).unwrap();
+
+    // Same folder: still the place where the open copy is
+    v.mgr
+        .link_cloud_folder(&v.id, CloudProvider::GoogleDrive, "folder".into(), "folder".into())
+        .unwrap();
+    assert!(v.mgr.registry.vaults[0].accept_open_remote);
+
+    v.mgr
+        .link_cloud_folder(&v.id, CloudProvider::OneDrive, "outra".into(), "Outra".into())
+        .unwrap();
+    let entry = &v.mgr.registry.vaults[0];
+    assert!(!entry.accept_open_remote);
+    let cfg = entry.cloud_sync.as_ref().unwrap();
+    assert_eq!(cfg.provider, CloudProvider::OneDrive);
+    assert_eq!((cfg.auto_sync, cfg.sync_interval_seconds, cfg.sync_on_save), (false, 0, false));
+    assert!(cfg.last_synced_at.is_none(), "nothing was synced with the new cloud yet");
 }
 
 #[test]

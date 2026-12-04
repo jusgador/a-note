@@ -44,6 +44,10 @@ pub async fn merge_phase(
     source: &str,
 ) -> Result<MergePhase, String> {
     let remote = cloud::fetch_remote_vault(files, folder_id).await?;
+    // A folder in the trash looks empty: sending the vault there would look like a backup
+    if remote.is_none() && files.folder_name(folder_id).await?.is_none() {
+        return Err(crate::cloud_errors::folder_not_found(&files.provider()));
+    }
 
     let mut mgr = manager.lock().map_err(|e| e.to_string())?;
     if !mgr.unlocked.contains_key(vault_id) {

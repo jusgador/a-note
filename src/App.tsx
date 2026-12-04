@@ -25,6 +25,7 @@ import { api, clearAllBlobCache, clearBlobCacheForVault } from "./api";
 import { ContextMenu, type ContextMenuEntry } from "./components/ContextMenu";
 import { NoteCard } from "./components/NoteCard";
 import { NoteEditorModal } from "./components/NoteEditorModal";
+import { PROVIDER_LABELS, splitError } from "./cloud";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import {
   CreateVaultModal,
@@ -697,7 +698,7 @@ export default function App() {
               if (activeVaultId === v.id) await loadNotes(v.id);
               setToastMsg(`${t("Nuvem", "Cloud")} (${v.name}): ${rep.message}`);
             } catch (err) {
-              setToastMsg(`${t("Erro na nuvem", "Cloud error")}: ${String(err)}`);
+              setToastMsg(splitError(err).message);
             } finally {
               cloudSyncInFlightRef.current = false;
               setCloudSyncing(false);
@@ -783,7 +784,7 @@ export default function App() {
       await refreshVaults(activeVault.id);
       setToastMsg(rep.message);
     } catch (err) {
-      setToastMsg(`${t("Erro na sincronização", "Sync error")}: ${String(err)}`);
+      setToastMsg(splitError(err).message);
     } finally {
       cloudSyncInFlightRef.current = false;
       setCloudSyncing(false);
@@ -1440,11 +1441,23 @@ export default function App() {
                     <span className="flex items-center gap-1 shrink-0">
                       {v.cloudSync && (
                         <span
-                          title={`${t("Sincronizado com", "Synced with")} ${
-                            v.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
-                          }`}
+                          title={
+                            v.cloudSync.lastSyncFailed
+                              ? t(
+                                  `A última sincronização com o ${PROVIDER_LABELS[v.cloudSync.provider]} falhou`,
+                                  `The last sync with ${PROVIDER_LABELS[v.cloudSync.provider]} failed`
+                                )
+                              : t(
+                                  `Guardado no ${PROVIDER_LABELS[v.cloudSync.provider]}`,
+                                  `Kept on ${PROVIDER_LABELS[v.cloudSync.provider]}`
+                                )
+                          }
                         >
-                          <Cloud className="w-3 h-3 text-sky-600" />
+                          <Cloud
+                            className={`w-3 h-3 ${
+                              v.cloudSync.lastSyncFailed ? "text-rose-600" : "text-sky-600"
+                            }`}
+                          />
                         </span>
                       )}
                       {v.noteCount !== null && (
@@ -2082,6 +2095,7 @@ export default function App() {
         <SettingsModal
           settings={settings}
           activeVault={activeVault}
+          vaults={vaults}
           initialTab={settingsTab}
           isMobile={isMobile}
           onSaveSettings={async (next): Promise<SaveSettingsResponse> => {

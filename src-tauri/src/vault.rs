@@ -15,8 +15,8 @@ use crate::crypto::{
 };
 use crate::keyslots::UnwrappedKey;
 use crate::models::{
-    AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudSyncConfig,
-    CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, Note, NoteTombstone, RegistryFile,
+    AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudProvider,
+    CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, Note, NoteTombstone, RegistryFile,
     RevokedKeySlot, StickyWindowState, SyncMergeReport, VaultFileEnvelope, VaultPayload,
     VaultFormat, VaultRegistryEntry, VaultSummary, LEGACY_EDITS_KEY, VAULT_MAGIC,
     VAULT_SCHEMA_VERSION,
@@ -765,7 +765,11 @@ impl VaultManager {
             .iter_mut()
             .find(|v| v.id == vault_id)
             .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
-        if config.is_none() {
+        let same_folder = match (&entry.cloud_sync, &config) {
+            (Some(old), Some(new)) => old.is_same_folder(&new.provider, &new.remote_folder_id),
+            _ => false,
+        };
+        if !same_folder {
             // The window only makes sense for the cloud folder that was linked back then
             entry.accept_open_remote = false;
         }
@@ -775,6 +779,35 @@ impl VaultManager {
             .into_iter()
             .find(|v| v.id == vault_id)
             .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))
+    }
+
+    /// Links the vault to a cloud folder already checked by `cloud::check_link_target`. The sync
+    /// options the user chose survive a change of folder or provider.
+    pub fn link_cloud_folder(
+        &mut self,
+        vault_id: &str,
+        provider: CloudProvider,
+        folder_id: String,
+        folder_name: String,
+    ) -> Result<VaultSummary, VaultError> {
+        let previous = self.get_vault_entry(vault_id).and_then(|v| v.cloud_sync);
+        let mut cfg = CloudSyncConfig::new(provider, folder_id, folder_name);
+        if let Some(old) = previous {
+            cfg.auto_sync = old.auto_sync;
+            cfg.sync_interval_seconds = old.sync_interval_seconds;
+            cfg.sync_on_save = old.sync_on_save;
+        }
+        self.set_cloud_sync(vault_id, Some(cfg))
+    }
+
+    /// Id written inside the vault's own file. It is what identifies the vault across devices:
+    /// the registry id differs from it in a copy restored from a backup.
+    pub fn envelope_vault_id(&self, vault_id: &str) -> Result<String, VaultError> {
+        if let Some(uv) = self.unlocked.get(vault_id) {
+            return Ok(uv.envelope.vault_id.clone());
+        }
+        let path = self.get_vault_path(vault_id)?;
+        Ok(read_envelope(&path.join(VAULT_FILENAME))?.vault_id)
     }
 
     /// Changes the vault's cloud link in place. Does nothing if, meanwhile, the vault was
@@ -945,14 +978,16 @@ impl VaultManager {
             }
         }
         let remote_env: VaultFileEnvelope = serde_json::from_slice(remote_bytes)?;
+        // Nothing else tells two unencrypted vaults apart: their notes would be mixed
+        if remote_env.vault_id != uv.envelope.vault_id {
+            return Err(VaultError::Invalid(crate::cloud_errors::other_vault()));
+        }
 
         let mut replace_remote = false;
         let mut remote_env = remote_env;
         let remote_payload = match read_foreign_payload(&remote_env, uv) {
             ForeignPayload::Readable(p) => p,
-            ForeignPayload::OpenCopyOfEncryptedVault
-                if accept_open_remote && remote_env.vault_id == uv.envelope.vault_id =>
-            {
+            ForeignPayload::OpenCopyOfEncryptedVault if accept_open_remote => {
                 replace_remote = true;
                 let open = remote_env
                     .plaintext_payload

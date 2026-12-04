@@ -15,8 +15,9 @@ Antes de começar:
   arquivos criados com o mesmo Client ID; com outro, o segundo dispositivo não encontra o cofre.
 * Os painéis mudam de nome e de lugar com frequência. Se uma tela não bater com o texto, procure
   pelo nome do item.
-* Estes passos foram escritos a partir do código do app e da documentação dos provedores e ainda
-  não foram conferidos de ponta a ponta numa conta real.
+* O registro do OneDrive descrito aqui foi usado para conectar uma conta pessoal real em dezembro de
+  2026. Os passos do Google foram escritos a partir do código do app e da documentação e ainda não
+  foram conferidos de ponta a ponta.
 
 ## Google Drive
 
@@ -32,8 +33,9 @@ Antes de começar:
    computador**.
 6. Copie o **ID do cliente** (termina em `.apps.googleusercontent.com`) e a **chave secreta do
    cliente**.
-7. No A Note, abra a aba de nuvem, clique em **Configurar Client ID**, cole os dois valores, salve
-   e clique para conectar. O navegador abre a tela de login do Google.
+7. No A Note, abra **Configurações → Nuvem & Backup → Avançado**, cole os dois valores em
+   **Configurar Client ID** e salve. Depois, em **Contas conectadas**, clique em **Conectar Google
+   Drive**. O navegador abre a tela de login do Google.
 
 O que saber:
 
@@ -65,20 +67,20 @@ gratuita do Azure serve).
 2. Dê um nome qualquer. Em **Tipos de conta com suporte**, escolha **Contas em qualquer diretório
    organizacional e contas pessoais da Microsoft**.
 3. Deixe o URI de redirecionamento em branco e clique em **Registrar**.
-4. No registro criado, abra **Manifesto** e acrescente o endereço de retorno do app à lista
-   `replyUrlsWithType`:
+4. No registro criado, abra **Manifesto**, procure `publicClient` e acrescente o endereço de retorno
+   do app à lista `redirectUris` dele (`web` e `spa` têm uma lista com o mesmo nome; não mexa nelas):
 
    ```json
-   "replyUrlsWithType": [
-     { "url": "http://127.0.0.1/callback", "type": "InstalledClient" }
-   ]
+   "publicClient": {
+     "redirectUris": ["http://127.0.0.1/callback"]
+   },
    ```
 
    Salve. A caixa de texto de URI de redirecionamento do portal não aceita endereços `http` com
    `127.0.0.1`; por isso a edição é pelo manifesto.
 5. Na **Visão geral**, copie o **ID do aplicativo (cliente)**.
-6. No A Note, abra a aba de nuvem, clique em **Configurar Client ID**, cole o valor, salve e clique
-   para conectar.
+6. No A Note, abra **Configurações → Nuvem & Backup → Avançado**, cole o valor em **Configurar
+   Client ID** e salve. Depois, em **Contas conectadas**, clique em **Conectar OneDrive**.
 
 O que saber:
 
@@ -90,6 +92,14 @@ O que saber:
 * O app não usa segredo de cliente no OneDrive.
 * O app cria uma pasta **A Note** no seu OneDrive e sincroniza dentro dela. A permissão pedida
   (`Files.ReadWrite`) alcança todos os seus arquivos; o app não lê nada fora da pasta dele.
+
+## Escolher onde cada cofre é guardado
+
+Conectar uma conta não move nenhum cofre. Abra o cofre e, em **Nuvem & Backup**, clique em **Guardar
+também numa nuvem**, escolha a nuvem e a pasta e clique em **Sincronizar agora**.
+
+Cada cofre usa uma nuvem por vez. Em **Trocar de nuvem**, a cópia antiga fica parada, sem ser apagada,
+e os seus outros aparelhos continuam usando o lugar antigo até você fazer a mesma troca em cada um.
 
 ## Desconectar e revogar
 

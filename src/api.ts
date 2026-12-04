@@ -239,10 +239,8 @@ export const api = {
     vaultId: string;
     provider: CloudProvider;
     folderId: string;
-    folderName: string;
-    autoSync: boolean;
-    syncIntervalSeconds?: number;
-    syncOnSave?: boolean;
+    /** The user agreed to leave the cloud or folder the vault uses now. */
+    replace: boolean;
   }) => invoke<VaultSummary>("cloud_link_vault", params),
   cloudUpdateSyncOptions: (params: {
     vaultId: string;

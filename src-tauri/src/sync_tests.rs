@@ -46,6 +46,8 @@ struct CloudState {
     /// Every change made to the cloud, in order: "create x", "update x", "delete x".
     log: Vec<String>,
     fail_attachment_listing: bool,
+    /// The vault's folder was deleted or is in the trash: it lists as empty.
+    root_is_gone: bool,
 }
 
 #[derive(Default)]
@@ -111,6 +113,18 @@ impl FakeCloud {
 }
 
 impl RemoteFiles for FakeCloud {
+    fn provider(&self) -> CloudProvider {
+        CloudProvider::GoogleDrive
+    }
+
+    async fn folder_name(&self, folder_id: &str) -> Result<Option<String>, String> {
+        let s = self.state.lock().unwrap();
+        if folder_id == ROOT {
+            return Ok((!s.root_is_gone).then(|| "Pasta do cofre".to_string()));
+        }
+        Ok(s.folders.get(folder_id).map(|(_, name)| name.clone()))
+    }
+
     async fn find_file(&self, folder_id: &str, name: &str) -> Result<Option<String>, String> {
         let s = self.state.lock().unwrap();
         Ok(s.files
@@ -273,6 +287,7 @@ impl Device {
             sync_on_save: true,
             last_synced_at: None,
             last_sync_status: None,
+            last_sync_failed: false,
             remote_vault_file_id: None,
         };
         self.mgr
@@ -564,4 +579,92 @@ fn attachments_of_permanently_deleted_notes_leave_the_cloud_and_do_not_come_back
     assert!(b.local_blob(&blob).is_none());
     assert!(b.notes().iter().all(|n| n.id != note_id));
     assert!(cloud.copies(&blob).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Linking a vault to a folder, and importing one
+// ---------------------------------------------------------------------------
+
+/// What the window sends when the user picks a folder: checked against the provider first.
+fn check_link(device: &Device, cloud: &FakeCloud, folder_id: &str) -> Result<String, String> {
+    let id = device.mgr.lock().unwrap().envelope_vault_id(&device.id).unwrap();
+    run(cloud::check_link_target(cloud, folder_id, &id))
+}
+
+#[test]
+fn folder_of_another_provider_is_refused_before_the_link_is_saved() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    let err = check_link(&a, &cloud, "0123456789ABCDEF!s0123456789abcdef").unwrap_err();
+    assert!(err.contains("Google Drive"), "{err}");
+    assert_eq!(check_link(&a, &cloud, ROOT).unwrap(), "Pasta do cofre");
+}
+
+#[test]
+fn folder_holding_another_vault_is_refused_but_the_vaults_own_folder_is_not() {
+    for password in [None, Some(PASSWORD)] {
+        let cloud = FakeCloud::default();
+        let a = Device::new(password);
+        a.sync(&cloud).unwrap();
+        let same_vault = Device::copy_of(&a, password);
+        let other_vault = Device::new(password);
+
+        assert!(check_link(&same_vault, &cloud, ROOT).is_ok());
+        assert_eq!(
+            check_link(&other_vault, &cloud, ROOT).unwrap_err(),
+            crate::cloud_errors::other_vault()
+        );
+
+        // Locked vaults are told apart too, from the file on disk
+        same_vault.mgr.lock().unwrap().lock_vault(&same_vault.id);
+        assert!(check_link(&same_vault, &cloud, ROOT).is_ok());
+    }
+}
+
+#[test]
+fn unencrypted_vaults_linked_to_the_same_folder_never_mix_their_notes() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(None);
+    let b = Device::new(None);
+    a.sync(&cloud).unwrap();
+    let (before, log) = (b.notes().len(), cloud.log());
+
+    assert!(b.sync(&cloud).is_err());
+    assert_eq!(b.notes().len(), before);
+    assert_eq!(cloud.log(), log, "nothing was sent");
+}
+
+#[test]
+fn vault_is_not_sent_to_a_folder_that_is_gone() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    cloud.state.lock().unwrap().root_is_gone = true;
+    assert_eq!(
+        a.sync(&cloud).err().unwrap(),
+        crate::cloud_errors::folder_not_found(&CloudProvider::GoogleDrive)
+    );
+    assert!(cloud.log().is_empty());
+}
+
+#[test]
+fn importing_a_vault_that_is_already_here_writes_nothing() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    a.sync(&cloud).unwrap();
+    let known = vec![(a.id.clone(), "Meu cofre".to_string())];
+
+    let target = Device::temp_dir();
+    let import = |known: &[(String, String)]| {
+        run(cloud::download_cloud_vault_to_dir(&cloud, ROOT, &target, |id| {
+            cloud::already_on_this_device(id, known)
+        }))
+    };
+    let err = import(&known).err().unwrap();
+    assert!(err.contains("Meu cofre"), "{err}");
+    assert!(!target.exists());
+
+    let imported = import(&[]).unwrap();
+    assert_eq!(imported.vault_id, a.id);
+    assert!(target.join(VAULT_FILENAME).exists());
+    let _ = fs::remove_dir_all(&target);
 }

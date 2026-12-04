@@ -77,6 +77,8 @@ export interface CloudSyncConfig {
   syncOnSave?: boolean;
   lastSyncedAt: string | null;
   lastSyncStatus: string | null;
+  /** Whether `lastSyncStatus` describes a sync that failed. */
+  lastSyncFailed?: boolean;
   remoteVaultFileId: string | null;
 }
 
@@ -95,6 +97,8 @@ export interface CloudAccountStatus {
 }
 
 export interface CloudFolderInfo {
+  /** Where the folder is: its id only means something inside this provider. */
+  provider: CloudProvider;
   id: string;
   name: string;
   hasVaultFile: boolean;
