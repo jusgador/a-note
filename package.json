@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "release": "node scripts/release-build.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:recovery": "node scripts/build-recovery.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
@@ -32,11 +33,14 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@noble/ciphers": "^2.4.0",
     "@tauri-apps/cli": "^2.2.7",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "fflate": "^0.8.3",
+    "hash-wasm": "^4.13.0",
     "jsdom": "^31.0.1",
     "postcss": "^8.5.1",
     "tailwindcss": "^3.4.17",

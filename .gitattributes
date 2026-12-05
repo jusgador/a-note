@@ -1,0 +1,2 @@
+# Sample vault for the recovery tools: exact bytes matter (the keyfile is hashed), never convert line endings
+recovery/sample/** -text

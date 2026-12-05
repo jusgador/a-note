@@ -20,3 +20,6 @@ src-tauri/target/
 .env.*
 .DS_Store
 Thumbs.db
+
+# Sample vault for the recovery tools (fake data, password in credentials.json)
+!recovery/sample/**

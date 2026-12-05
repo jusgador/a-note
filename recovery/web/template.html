@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No network at all: every request (fetch, images, fonts, frames) is refused. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="generator" content="A Note recovery page, built from recovery/web (docs/recovery.md)">
+<title>Recuperar cofre do A Note / Recover an A Note vault</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f1e7; --card: #fffdf8; --ink: #2b2620; --muted: #6f665a; --line: #d6cfc2; --accent: #b7791f; --error: #b42318; --ok: #2f7a3d; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1d1b18; --card: #282521; --ink: #eee7da; --muted: #a89f92; --line: #3f3a33; --accent: #e0a24a; --error: #f07a6e; --ok: #7cc68a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h2 { font-size: 1.15rem; margin: 0 0 8px; }
+  h3 { font-size: 1.05rem; margin: 0 0 2px; overflow-wrap: anywhere; }
+  .lead, .muted { color: var(--muted); }
+  .lead { margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .drop.over { border-color: var(--accent); border-style: dashed; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  button, .button { font: inherit; border: 1px solid var(--accent); background: var(--accent); color: #fff; padding: 8px 14px; border-radius: 8px; cursor: pointer; display: inline-block; }
+  button.secondary, .button.secondary { background: transparent; color: var(--ink); border-color: var(--line); }
+  button.small { padding: 3px 10px; font-size: .9rem; }
+  button:disabled { opacity: .6; cursor: wait; }
+  .button input { display: none; }
+  .field { display: block; margin-top: 12px; font-weight: 600; }
+  .field input { display: block; width: 100%; margin-top: 4px; font: inherit; font-weight: normal; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--accent); }
+  .slots { margin: 4px 0 0; padding-left: 20px; }
+  .status { min-height: 1.5em; margin: 12px 0 0; }
+  .status.error { color: var(--error); }
+  .status.ok { color: var(--ok); }
+  .warn { border-left: 4px solid var(--accent); padding: 4px 10px; margin: 8px 0; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .toolbar input { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+  .tab { background: transparent; color: var(--ink); border-color: var(--line); }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .note { background: var(--card); border: 1px solid var(--line); border-left: 6px solid #e8c547; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  .note .muted { margin: 0 0 8px; font-size: .9rem; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; }
+  .rich { width: 100%; min-height: 240px; border: 1px solid var(--line); border-radius: 8px; background: #fff; resize: vertical; }
+  .attachments { margin: 10px 0 0; padding-left: 20px; }
+  .attachments li { margin-bottom: 6px; overflow-wrap: anywhere; }
+  .thumb { display: block; max-width: 100%; max-height: 240px; margin-top: 6px; border-radius: 6px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .lang { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-top: 4px; }
+  .lang button { background: transparent; color: var(--muted); border: 0; border-radius: 0; padding: 4px 10px; font-size: .85rem; font-weight: 600; }
+  .lang button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  footer { color: var(--muted); font-size: .85rem; margin-top: 32px; }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1 id="title">Recuperar cofre do A Note / Recover an A Note vault</h1>
+    <div id="lang" class="lang" role="group" aria-label="Idioma / Language">
+      <button type="button" data-lang="pt" lang="pt-BR" title="Português">PT</button>
+      <button type="button" data-lang="en" lang="en" title="English">EN</button>
+    </div>
+  </header>
+  <p id="lead" class="lead"></p>
+  <div id="app"><noscript>Ative o JavaScript / Enable JavaScript.</noscript></div>
+  <footer>A Note · GPL-3.0-or-later · XChaCha20-Poly1305 (@noble/ciphers, MIT) · Argon2id (hash-wasm, MIT) · ZIP (fflate, MIT)</footer>
+</main>
+<script>/*__APP__*/</script>
+</body>
+</html>

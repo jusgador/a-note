@@ -2817,3 +2817,7 @@ mod tests {
 #[cfg(test)]
 #[path = "vault_security_tests.rs"]
 mod security_tests;
+
+#[cfg(test)]
+#[path = "recovery_recipe_tests.rs"]
+mod recovery_recipe_tests;
