@@ -106,7 +106,22 @@ pub fn run() {
         std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-gpu");
     }
 
-    let mut builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+
+    // Only one copy of the app may run. A second one would hold the same vaults open and write
+    // and sync their files at the same time as the first. Launching the app again (Start menu,
+    // shortcut) instead brings the running copy's main window back; a second autostart launch
+    // just exits. This plugin must be registered before any other.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--autostart") {
+                shortcuts::show_main_window(app);
+            }
+        }));
+    }
+
+    builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init());
 

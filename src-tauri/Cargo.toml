@@ -39,6 +39,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
 notify = "7"
 
 [target.'cfg(target_os = "android")'.dependencies]
