@@ -17,7 +17,7 @@ use crate::models::{
 };
 use crate::shortcuts;
 use crate::sticky;
-use crate::vault::{self, VaultManager};
+use crate::vault::{self, NewVaultProtection, VaultManager};
 use crate::watcher::VaultWatcherManager;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -127,10 +127,17 @@ pub fn create_vault(
     folder_path: Option<String>,
     encrypted: bool,
     password: Option<String>,
+    passwordless: Option<bool>,
 ) -> Result<CreateVaultResponse, String> {
+    // Asked for explicitly, never inferred from a missing password
+    let protection = match (encrypted, passwordless.unwrap_or(false)) {
+        (false, _) => NewVaultProtection::Open,
+        (true, true) => NewVaultProtection::RecoveryKeyOnly,
+        (true, false) => NewVaultProtection::Password(password.unwrap_or_default()),
+    };
     let res = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
-        mgr.create_vault(name, folder_path, encrypted, password)
+        mgr.create_vault_protected(name, folder_path, protection)
             .map_err(err_str)?
     };
     start_watching_vault(&app, &state, &res.summary.id);
@@ -1084,6 +1091,7 @@ pub async fn enroll_fido2_slot(
     state: State<'_, AppState>,
     vault_id: String,
     label: Option<String>,
+    require_pin: Option<bool>,
 ) -> Result<KeySlotInfo, String> {
     let hwnd = main_window_hwnd(&app);
     let (dek, vault_name) = {
@@ -1099,8 +1107,11 @@ pub async fn enroll_fido2_slot(
         (dek, name)
     };
 
+    // Without an explicit choice the key's PIN is required: possession alone should not open
+    // a vault unless the user asked for that
+    let require_pin = require_pin.unwrap_or(true);
     let slot = tokio::task::spawn_blocking(move || {
-        keyslots::enroll_fido2_slot(hwnd, &dek, &vault_name, label)
+        keyslots::enroll_fido2_slot(hwnd, &dek, &vault_name, label, require_pin)
     })
     .await
     .map_err(err_str)??;
@@ -1188,8 +1199,8 @@ pub async fn cloud_connect_account(
 }
 
 #[tauri::command]
-pub fn cloud_disconnect_account(provider: CloudProvider) -> Result<(), String> {
-    cloud::disconnect_provider(&provider)
+pub async fn cloud_disconnect_account(provider: CloudProvider) -> Result<bool, String> {
+    cloud::disconnect_provider(&provider).await
 }
 
 #[tauri::command]

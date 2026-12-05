@@ -26,6 +26,7 @@ const APP_CLOUD_ROOT_FOLDER: &str = "A Note";
 
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const GOOGLE_REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
 const GOOGLE_DRIVE_API: &str = "https://www.googleapis.com/drive/v3";
 const GOOGLE_DRIVE_UPLOAD_API: &str = "https://www.googleapis.com/upload/drive/v3";
@@ -149,13 +150,35 @@ pub fn get_account_statuses(oauth: &OAuthClientSettings) -> Vec<CloudAccountStat
     ]
 }
 
-pub fn disconnect_provider(provider: &CloudProvider) -> Result<(), String> {
+/// Forgets the account on this device and, where the provider allows it, cancels the
+/// authorization itself, so a copy of the tokens taken earlier stops working. Returns whether
+/// the provider confirmed that. The tokens are forgotten here either way.
+pub async fn disconnect_provider(provider: &CloudProvider) -> Result<bool, String> {
     let mut store = load_token_store();
-    match provider {
-        CloudProvider::GoogleDrive => store.google_drive = None,
-        CloudProvider::OneDrive => store.onedrive = None,
+    let record = match provider {
+        CloudProvider::GoogleDrive => store.google_drive.take(),
+        CloudProvider::OneDrive => store.onedrive.take(),
+    };
+    save_token_store(&store)?;
+
+    match (provider, record) {
+        (CloudProvider::GoogleDrive, Some(rec)) => {
+            Ok(revoke_google_token(&build_http_client(), GOOGLE_REVOKE_URL, &rec).await)
+        }
+        // Microsoft has no endpoint for a public client to revoke its own refresh token: the
+        // user removes the app's access in the account page.
+        _ => Ok(false),
     }
-    save_token_store(&store)
+}
+
+/// Revoking the refresh token also ends the access tokens issued from it.
+async fn revoke_google_token(http: &Client, url: &str, rec: &OAuthTokenRecord) -> bool {
+    let token = rec.refresh_token.as_deref().unwrap_or(&rec.access_token);
+    match http.post(url).form(&[("token", token)]).send().await {
+        // 400 is Google's answer for a token that is already expired or revoked
+        Ok(resp) => resp.status().is_success() || resp.status() == reqwest::StatusCode::BAD_REQUEST,
+        Err(_) => false,
+    }
 }
 
 /// Generates a PKCE `(code_verifier, code_challenge_s256)` pair per RFC 7636.
@@ -2024,6 +2047,51 @@ fn is_safe_blob_filename(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One-request HTTP server that answers `status` and hands back what it received.
+    async fn revoke_against(status: &str, rec: &OAuthTokenRecord) -> (bool, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/revoke", listener.local_addr().unwrap());
+        let reply = format!(
+            "HTTP/1.1 {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            status
+        );
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = stream.read(&mut buf).await.unwrap();
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        let revoked = revoke_google_token(&build_http_client(), &url, rec).await;
+        (revoked, server.await.unwrap())
+    }
+
+    #[test]
+    fn disconnecting_revokes_the_refresh_token_at_google() {
+        let rec = OAuthTokenRecord {
+            access_token: "acesso".into(),
+            refresh_token: Some("renovacao".into()),
+            expires_at_epoch: 0,
+            account_email: None,
+            account_name: None,
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (revoked, request) = revoke_against("200 OK", &rec).await;
+            assert!(revoked);
+            assert!(request.starts_with("POST /revoke"));
+            assert!(request.ends_with("token=renovacao"));
+
+            // Already expired or revoked: nothing left to cancel
+            assert!(revoke_against("400 Bad Request", &rec).await.0);
+            // Not confirmed: the user is told to remove the access by hand
+            assert!(!revoke_against("503 Service Unavailable", &rec).await.0);
+
+            let only_access = OAuthTokenRecord { refresh_token: None, ..rec.clone() };
+            assert!(revoke_against("200 OK", &only_access).await.1.ends_with("token=acesso"));
+        });
+    }
 
     #[test]
     fn listing_pages_carry_their_continuation() {

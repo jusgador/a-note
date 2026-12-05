@@ -134,7 +134,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **O resto da criptografia não depende disso:** Argon2id, XChaCha20-Poly1305, SHA-256, DPAPI, Android Keystore e FIDO2 hmac-secret são simétricos ou locais. O A Note não usa ML-KEM/ML-DSA nem criptografia de chave pública para guardar as notas.
 * **Caminho provável:** atualizar para o `reqwest` 0.13 ou trocar o provedor do rustls para o `aws-lc-rs`, que oferece `X25519MLKEM768` e volta sozinho ao clássico quando o servidor não aceita. Não muda nada para o usuário nem exige configuração no Google Cloud ou no cadastro do app na Microsoft.
 * **Riscos a testar antes:** compilação do `aws-lc-sys` (código C) no Windows e, principalmente, no build cruzado do Android; tamanho do executável; mudanças de API no `cloud.rs`; confirmar, numa conexão real, qual grupo de troca de chaves foi negociado com cada provedor.
-* **Enquanto isso:** desconectar e reconectar a conta de nuvem de tempos em tempos invalida *refresh tokens* antigos.
+* **Enquanto isso:** desconectar a conta do Google Drive no app revoga o *refresh token* no Google (desde a 0.2.5; antes só apagava o registro local, e o token continuava válido). No OneDrive não há revogação por token para cliente público: é preciso remover o acesso do app na página da conta Microsoft.
 
 ### ✅ Otimização Aplicada — Desativação de GPU no WebView2 (`--disable-gpu`)
 > **Status:** Ativada em `src-tauri/src/lib.rs` (facilmente reversível).

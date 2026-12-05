@@ -33,12 +33,19 @@ pub const KDF_CURRENT: KdfParams = KdfParams {
     parallelism: 1,
 };
 
-/// Costs accepted from a vault file. The file is not authenticated, so an absurd value could
-/// make unlocking exhaust memory or hang.
-const KDF_MAX_MEMORY_KIB: u32 = 1024 * 1024;
+/// Costs accepted from a vault file. The key slots are not authenticated, so anyone able to
+/// write to the vault's folder can add one with any cost: the ceiling is what a phone can
+/// still derive (4 times the memory of `KDF_CURRENT`), not what a desktop could.
+/// Versions with these limits refuse slots above them, so raising `KDF_CURRENT` beyond the
+/// ceiling needs a new schema version.
+const KDF_MAX_MEMORY_KIB: u32 = 256 * 1024;
 const KDF_MIN_MEMORY_KIB: u32 = 8 * 1024;
-const KDF_MAX_ITERATIONS: u32 = 16;
-const KDF_MAX_PARALLELISM: u32 = 8;
+const KDF_MAX_ITERATIONS: u32 = 8;
+const KDF_MAX_PARALLELISM: u32 = 4;
+
+/// Most key slots a vault may hold, and most derivations one unlock attempt may run. Far above
+/// what a person registers, and it bounds what a forged file can cost.
+pub const MAX_KEY_SLOTS: usize = 32;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -84,6 +91,19 @@ fn slot_kdf(slot: &KeySlot) -> KdfParams {
 pub fn slot_kdf_is_outdated(slot: &KeySlot) -> bool {
     let kdf = slot_kdf(slot);
     kdf.memory_kib < KDF_CURRENT.memory_kib || kdf.iterations < KDF_CURRENT.iterations
+}
+
+/// The slots an unlock attempt will try, cheapest first and at most `MAX_KEY_SLOTS`. A slot
+/// forged with the highest accepted cost is then derived only after every ordinary one failed,
+/// so it cannot delay the right password.
+pub fn unlock_order<'a>(slots: impl IntoIterator<Item = &'a KeySlot>) -> Vec<&'a KeySlot> {
+    let mut ordered: Vec<&KeySlot> = slots.into_iter().collect();
+    ordered.sort_by_key(|slot| {
+        let kdf = slot_kdf(slot);
+        u64::from(kdf.memory_kib) * u64::from(kdf.iterations)
+    });
+    ordered.truncate(MAX_KEY_SLOTS);
+    ordered
 }
 
 fn derive_kek(secret: &[u8], salt: &[u8], kdf: KdfParams) -> Result<[u8; KEY_LEN], CryptoError> {
@@ -196,6 +216,7 @@ fn wrap_key_slot(
         credential_id_b64: None,
         hmac_salt_b64: None,
         device_name: None,
+        fido2_requires_pin: None,
         kdf: Some(kdf),
     })
 }
@@ -468,6 +489,10 @@ mod tests {
             KdfParams { iterations: 1_000_000, ..KDF_CURRENT },
             KdfParams { parallelism: 0, ..KDF_CURRENT },
             KdfParams { memory_kib: 1, ..KDF_CURRENT },
+            // Just above each ceiling
+            KdfParams { memory_kib: 256 * 1024 + 1, ..KDF_CURRENT },
+            KdfParams { iterations: 9, ..KDF_CURRENT },
+            KdfParams { parallelism: 5, ..KDF_CURRENT },
         ] {
             slot.kdf = Some(kdf);
             assert!(matches!(
@@ -475,6 +500,31 @@ mod tests {
                 Err(CryptoError::InvalidFormat(_))
             ));
         }
+    }
+
+    #[test]
+    fn unlock_tries_cheap_slots_first_and_a_bounded_number() {
+        let dek = Dek::generate();
+        let slot = create_key_slot(&dek, "senha", KeySlotKind::Password, "S".into()).unwrap();
+        let with = |id: &str, kdf: Option<KdfParams>| KeySlot {
+            id: id.into(),
+            kdf,
+            ..slot.clone()
+        };
+        let costly = KdfParams { memory_kib: 256 * 1024, iterations: 8, parallelism: 4 };
+        let slots = vec![
+            with("forjado", Some(costly)),
+            with("atual", Some(KDF_CURRENT)),
+            with("antigo", None),
+        ];
+        let ids: Vec<&str> = unlock_order(&slots).iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["antigo", "atual", "forjado"]);
+
+        // The ceiling itself is still a valid cost: a later version may use it
+        assert!(Params::new(costly.memory_kib, costly.iterations, costly.parallelism, Some(KEY_LEN)).is_ok());
+
+        let many: Vec<KeySlot> = (0..MAX_KEY_SLOTS + 5).map(|i| with(&i.to_string(), None)).collect();
+        assert_eq!(unlock_order(&many).len(), MAX_KEY_SLOTS);
     }
 
     #[test]

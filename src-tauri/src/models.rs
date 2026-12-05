@@ -156,6 +156,12 @@ pub struct KeySlot {
     /// Machine or device identifier (e.g., PC name for `WindowsHello`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
+    /// Whether a `Fido2Hmac` slot is used with the key's PIN (user verification). The key
+    /// gives a different secret with and without it, so every unlock has to ask the same way
+    /// the enrollment did. Absent on slots enrolled before the choice existed, which leave it
+    /// to the key ("preferred").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fido2_requires_pin: Option<bool>,
     /// Argon2id cost that wraps this slot. Absent on slots written before schema 3, which all
     /// used `crypto::KDF_LEGACY`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -179,6 +185,7 @@ pub struct KeySlotInfo {
     pub created_at: String,
     pub requires_password: bool,
     pub device_name: Option<String>,
+    pub fido2_requires_pin: Option<bool>,
 }
 
 impl From<&KeySlot> for KeySlotInfo {
@@ -190,6 +197,7 @@ impl From<&KeySlot> for KeySlotInfo {
             created_at: s.created_at.clone(),
             requires_password: s.requires_password,
             device_name: s.device_name.clone(),
+            fido2_requires_pin: s.fido2_requires_pin,
         }
     }
 }
@@ -709,6 +717,24 @@ pub struct SaveSettingsResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fido2_pin_choice_is_kept_per_slot_and_absent_on_older_slots() {
+        // As written before the choice existed
+        let old = r#"{"id":"a","kind":"fido2Hmac","label":"YubiKey","saltB64":"","nonceB64":"",
+            "wrappedDekB64":"","createdAt":"","credentialIdB64":"AA==","hmacSaltB64":"AA=="}"#;
+        let slot: KeySlot = serde_json::from_str(old).unwrap();
+        assert_eq!(slot.fido2_requires_pin, None);
+        assert!(!serde_json::to_string(&slot).unwrap().contains("fido2RequiresPin"));
+
+        for choice in [true, false] {
+            let chosen = KeySlot { fido2_requires_pin: Some(choice), ..slot.clone() };
+            let back: KeySlot =
+                serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+            assert_eq!(back.fido2_requires_pin, Some(choice));
+            assert_eq!(KeySlotInfo::from(&back).fido2_requires_pin, Some(choice));
+        }
+    }
 
     #[test]
     fn phase1_registry_deserializes_with_phase2_and_phase3_defaults() {

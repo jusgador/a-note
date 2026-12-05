@@ -242,7 +242,7 @@ describe("state of the vault's cloud", () => {
   });
 
   it("warns which vaults stop syncing before disconnecting an account", async () => {
-    const disconnect = vi.spyOn(api, "cloudDisconnectAccount").mockResolvedValue();
+    const disconnect = vi.spyOn(api, "cloudDisconnectAccount").mockResolvedValue(true);
     await render(vaultWith(linkTo(GOOGLE_FOLDER)));
     await click("Desconectar"); // the Google Drive card comes first
     expect(disconnect).not.toHaveBeenCalled();

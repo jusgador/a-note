@@ -11,8 +11,8 @@ use crate::backup;
 use crate::crypto::{
     create_key_slot, decrypt_blob, decrypt_payload_bytes, encrypt_blob, encrypt_payload_bytes,
     generate_recovery_key, normalize_recovery_key, rewrap_key_slot_bytes, sha256_hex,
-    slot_kdf_is_outdated, try_unwrap_key_slot, try_unwrap_key_slot_bytes, CryptoError,
-    Dek, BLOB_MAGIC,
+    slot_kdf_is_outdated, try_unwrap_key_slot, try_unwrap_key_slot_bytes, unlock_order,
+    CryptoError, Dek, BLOB_MAGIC, MAX_KEY_SLOTS,
 };
 use crate::keyslots::UnwrappedKey;
 use crate::models::{
@@ -67,6 +67,18 @@ enum ForeignPayload {
     /// Our vault is still open here, but was encrypted on another device.
     EncryptedElsewhere,
     Unreadable,
+}
+
+/// How a new vault is protected.
+pub enum NewVaultProtection {
+    /// Not encrypted.
+    Open,
+    /// Encrypted; opens with this master password or with the recovery key.
+    Password(String),
+    /// Encrypted with no password slot at all: it starts with the recovery key alone, and the
+    /// user then adds a security key, Windows Hello or a keyfile. With no password to guess,
+    /// a copy of the file can only be attacked through 120-bit or 256-bit random secrets.
+    RecoveryKeyOnly,
 }
 
 pub struct VaultManager {
@@ -179,6 +191,21 @@ impl VaultManager {
         encrypted: bool,
         password: Option<String>,
     ) -> Result<CreateVaultResponse, VaultError> {
+        let protection = if encrypted {
+            NewVaultProtection::Password(password.unwrap_or_default())
+        } else {
+            NewVaultProtection::Open
+        };
+        self.create_vault_protected(name, folder_path, protection)
+    }
+
+    pub fn create_vault_protected(
+        &mut self,
+        name: String,
+        folder_path: Option<String>,
+        protection: NewVaultProtection,
+    ) -> Result<CreateVaultResponse, VaultError> {
+        let encrypted = !matches!(protection, NewVaultProtection::Open);
         let trimmed_name = name.trim().to_string();
         if trimmed_name.is_empty() {
             return Err(VaultError::Invalid("Informe um nome para o cofre.".into()));
@@ -265,19 +292,23 @@ impl VaultManager {
         };
 
         let (envelope, dek, recovery_key) = if encrypted {
-            let pwd = password.unwrap_or_default();
-            if pwd.len() < 4 {
-                return Err(VaultError::Invalid(
-                    "A senha-mestra deve ter pelo menos 4 caracteres.".into(),
-                ));
-            }
             let dek = Dek::generate();
-            let pass_slot = create_key_slot(
-                &dek,
-                &pwd,
-                KeySlotKind::Password,
-                "Senha Mestra".to_string(),
-            )?;
+            let pass_slot = match &protection {
+                NewVaultProtection::Password(pwd) => {
+                    if pwd.len() < 4 {
+                        return Err(VaultError::Invalid(
+                            "A senha-mestra deve ter pelo menos 4 caracteres.".into(),
+                        ));
+                    }
+                    Some(create_key_slot(
+                        &dek,
+                        pwd,
+                        KeySlotKind::Password,
+                        "Senha Mestra".to_string(),
+                    )?)
+                }
+                _ => None,
+            };
             let rec_key = generate_recovery_key();
             let rec_slot = create_key_slot(
                 &dek,
@@ -294,7 +325,7 @@ impl VaultManager {
                 version: VAULT_SCHEMA_VERSION,
                 vault_id: vault_id.clone(),
                 encrypted: true,
-                key_slots: vec![pass_slot, rec_slot],
+                key_slots: pass_slot.into_iter().chain([rec_slot]).collect(),
                 nonce_b64: Some(nonce_b64),
                 ciphertext_b64: Some(ciphertext_b64),
                 plaintext_payload: None,
@@ -470,7 +501,11 @@ impl VaultManager {
         let normalized_rec = normalize_recovery_key(&raw_secret);
 
         let mut unwrapped: Option<UnwrappedKey> = None;
-        for slot in &envelope.key_slots {
+        let typed_secret_slots = envelope
+            .key_slots
+            .iter()
+            .filter(|s| matches!(s.kind, KeySlotKind::Password | KeySlotKind::RecoveryKey));
+        for slot in unlock_order(typed_secret_slots) {
             match slot.kind {
                 KeySlotKind::Password => {
                     if let Ok(d) = try_unwrap_key_slot(slot, raw_secret.as_str()) {
@@ -677,6 +712,15 @@ impl VaultManager {
                 "Ative a criptografia do cofre antes de adicionar chaves de desbloqueio.".into(),
             ));
         }
+        if uv.envelope.key_slots.len() >= MAX_KEY_SLOTS {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este cofre já tem o número máximo de métodos de desbloqueio. Remova um antes de adicionar outro.",
+                    "This vault already has the maximum number of unlock methods. Remove one before adding another.",
+                )
+                .into(),
+            ));
+        }
         let info = KeySlotInfo::from(&slot);
         uv.envelope.key_slots.push(slot);
         persist_unlocked_vault(&vault_path, uv)?;
@@ -704,6 +748,23 @@ impl VaultManager {
             .iter()
             .position(|s| s.id == slot_id)
             .ok_or_else(|| VaultError::NotFound(format!("KeySlot {}", slot_id)))?;
+        // Windows Hello and Android biometrics live in this device alone: its secret is lost
+        // with the Windows profile or a new fingerprint, and then nothing would open the vault
+        let leaves_portable = uv
+            .envelope
+            .key_slots
+            .iter()
+            .enumerate()
+            .any(|(i, s)| i != pos && s.kind != KeySlotKind::WindowsHello);
+        if !leaves_portable {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este é o último método que funciona fora deste aparelho. O Windows Hello e a biometria ficam presos ao aparelho: se ele for trocado ou reinstalado, o cofre não abriria mais. Cadastre antes outro método (chave física, arquivo-chave ou senha).",
+                    "This is the last method that works outside this device. Windows Hello and biometrics are tied to the device: if it is replaced or reinstalled, the vault could no longer be opened. Add another method first (security key, keyfile or password).",
+                )
+                .into(),
+            ));
+        }
         let removed = uv.envelope.key_slots.remove(pos);
         revoke_key_slots(&mut uv.payload, [removed.id.as_str()]);
         persist_unlocked_vault(&vault_path, uv)?;
@@ -2106,6 +2167,11 @@ fn merge_key_slots(
 ) -> Vec<KeySlot> {
     let mut merged: Vec<KeySlot> = local_slots.to_vec();
     for r in remote_slots {
+        // The other copy's slots are not authenticated: they may add to ours up to the limit,
+        // never push ours out
+        if merged.len() >= MAX_KEY_SLOTS {
+            break;
+        }
         if !merged.iter().any(|l| l.id == r.id) {
             merged.push(r.clone());
         }

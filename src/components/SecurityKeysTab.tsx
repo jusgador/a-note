@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { api, pickOpenFileDialog, pickSaveFileDialog } from "../api";
 import { useI18n } from "../i18n";
+import { PasswordStrengthMeter } from "./PasswordStrengthMeter";
 import type {
   AppSettings,
   AuthCapabilities,
@@ -84,12 +85,12 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
   const [keyfilePath, setKeyfilePath] = useState("");
   const [keyfileLabel, setKeyfileLabel] = useState("");
   const [keyfile2fa, setKeyfile2fa] = useState(false);
+  const [fidoRequirePin, setFidoRequirePin] = useState(true);
   const [keyfilePwd, setKeyfilePwd] = useState("");
 
   // Hardware labels
-  const [fidoLabel, setFidoLabel] = useState(() =>
-    t("YubiKey / Chave FIDO2", "YubiKey / FIDO2 Key")
-  );
+  const [fidoLabel, setFidoLabel] = useState("");
+  const [helloLabel, setHelloLabel] = useState("");
 
   const reloadSlots = async () => {
     if (!activeVault || !activeVault.encrypted) {
@@ -250,7 +251,8 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     setSlotMsg(null);
     setSlotBusy("hello");
     try {
-      const info = await api.enrollWindowsHelloSlot(activeVault.id, null);
+      const info = await api.enrollWindowsHelloSlot(activeVault.id, helloLabel.trim() || null);
+      setHelloLabel("");
       setSlotMsg(
         isMobile
           ? t(
@@ -277,7 +279,12 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     setSlotMsg(null);
     setSlotBusy("fido2");
     try {
-      const info = await api.enrollFido2Slot(activeVault.id, fidoLabel.trim() || null);
+      const info = await api.enrollFido2Slot(
+        activeVault.id,
+        fidoLabel.trim() || null,
+        fidoRequirePin
+      );
+      setFidoLabel("");
       setSlotMsg(
         t(
           `Chave FIDO2 / YubiKey vinculada ("${info.label}") usando hmac-secret 100% offline!`,
@@ -395,6 +402,7 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                 className="px-3 py-1.5 rounded-lg border border-[#d6cfc2] text-xs"
               />
             </div>
+            <PasswordStrengthMeter password={newPassword} />
             {secErr && <p className="text-xs text-rose-600">{secErr}</p>}
             {secMsg && <p className="text-xs text-emerald-700 font-medium">{secMsg}</p>}
             <button
@@ -463,6 +471,13 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                     {slot.requiresPassword && (
                       <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
                         {t("+ Senha (2FA)", "+ Password (2FA)")}
+                      </span>
+                    )}
+                    {slot.kind === "fido2Hmac" && slot.fido2RequiresPin !== null && (
+                      <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[10px] font-semibold">
+                        {slot.fido2RequiresPin
+                          ? t("+ PIN", "+ PIN")
+                          : t("PIN não exigido", "PIN not required")}
                       </span>
                     )}
                     <span className="text-[10px] text-[#78716c]">
@@ -600,6 +615,18 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                         `Quick unlock on this computer (${caps?.deviceName ?? "Windows"}) with native DPAPI protection + Windows Hello verification.`
                       )}
                 </p>
+                <input
+                  type="text"
+                  value={helloLabel}
+                  onChange={(e) => setHelloLabel(e.target.value)}
+                  maxLength={60}
+                  placeholder={
+                    isMobile
+                      ? t("Nome (ex: Meu celular)", "Name (e.g. My phone)")
+                      : t("Nome (ex: PC de casa)", "Name (e.g. Home PC)")
+                  }
+                  className="w-full px-2.5 py-1 rounded-md border border-[#d6cfc2] text-xs"
+                />
                 {caps && !caps.windowsHelloAvailable && (
                   <p className="text-[11px] text-amber-700 font-medium">
                     {isMobile
@@ -650,9 +677,36 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                     type="text"
                     value={fidoLabel}
                     onChange={(e) => setFidoLabel(e.target.value)}
-                    placeholder={t("Nome da chave (ex: YubiKey 5C)", "Key name (e.g. YubiKey 5C)")}
+                    maxLength={60}
+                    placeholder={t("Nome da chave (ex: YubiKey 5C azul)", "Key name (e.g. blue YubiKey 5C)")}
                     className="w-full px-2.5 py-1 rounded-md border border-[#d6cfc2] text-xs"
                   />
+                  <label className="flex items-start gap-2 text-[11px] text-[#44403c] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={fidoRequirePin}
+                      onChange={(e) => setFidoRequirePin(e.target.checked)}
+                    />
+                    <span>{t("Exigir o PIN da chave ao destravar", "Require the key's PIN to unlock")}</span>
+                  </label>
+                  <p className="text-[11px] text-[#78716c]">
+                    {fidoRequirePin
+                      ? t(
+                          "Quem pegar a chave ainda precisa do PIN. Se ela não tiver um, o Windows pede para criar.",
+                          "Whoever takes the key still needs the PIN. If it has none, Windows asks you to create one."
+                        )
+                      : t(
+                          "Só faz diferença em chave sem PIN: basta tocá-la, e quem tiver a chave e uma cópia do cofre consegue abri-lo. Se a chave tem PIN, o Windows pede o PIN de qualquer forma. Se você criar um PIN nela depois, este método pode parar de abrir o cofre: cadastre a chave de novo.",
+                          "Only matters for a key with no PIN: touching it is enough, and whoever has the key and a copy of the vault can open it. If the key has a PIN, Windows asks for it anyway. If you set a PIN on it later, this method may stop opening the vault: register the key again."
+                        )}
+                  </p>
+                  <p className="text-[11px] text-[#78716c]">
+                    {t(
+                      "O Windows pede a chave duas vezes no cadastro: uma para criar a credencial e outra para obter o segredo que abre o cofre.",
+                      "Windows asks for the key twice when registering: once to create the credential and once to get the secret that opens the vault."
+                    )}
+                  </p>
                   {caps && !caps.fido2Available && (
                     <p className="text-[11px] text-amber-700 font-medium">
                       {t(

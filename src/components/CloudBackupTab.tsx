@@ -219,12 +219,23 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
 
   const disconnect = (provider: CloudProvider) =>
     run(`disconnect-${provider}`, async () => {
-      await api.cloudDisconnectAccount(provider);
+      const revoked = await api.cloudDisconnectAccount(provider);
       setConfirm(null);
       await refreshAccounts();
+      if (revoked) {
+        return t(
+          `${PROVIDER_LABELS[provider]} desconectado deste aparelho, e a autorização do A Note foi cancelada na sua conta.`,
+          `${PROVIDER_LABELS[provider]} disconnected from this device, and A Note's authorization was cancelled in your account.`
+        );
+      }
+      // Forgetting the tokens here does not cancel them at the provider
+      const where =
+        provider === "googleDrive"
+          ? "myaccount.google.com/connections"
+          : "account.live.com/consent/Manage";
       return t(
-        `${PROVIDER_LABELS[provider]} desconectado deste aparelho.`,
-        `${PROVIDER_LABELS[provider]} disconnected from this device.`
+        `${PROVIDER_LABELS[provider]} desconectado deste aparelho. A autorização do A Note continua válida na sua conta: para cancelá-la, remova o acesso do app em ${where}.`,
+        `${PROVIDER_LABELS[provider]} disconnected from this device. A Note's authorization is still valid in your account: to cancel it, remove the app's access at ${where}.`
       );
     });
 

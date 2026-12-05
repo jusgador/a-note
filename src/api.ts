@@ -85,12 +85,15 @@ export const api = {
     folderPath?: string | null;
     encrypted: boolean;
     password?: string | null;
+    /** Encrypted with no password slot: only the recovery key, until other methods are added. */
+    passwordless?: boolean;
   }) =>
     invoke<CreateVaultResponse>("create_vault", {
       name: params.name,
       folderPath: params.folderPath ?? null,
       encrypted: params.encrypted,
       password: params.password ?? null,
+      passwordless: params.passwordless ?? false,
     }),
   openExistingVault: (name: string, folderPath: string) =>
     invoke<VaultSummary>("open_existing_vault", { name, folderPath }),
@@ -215,8 +218,8 @@ export const api = {
     invoke<KeySlotInfo>("enroll_windows_hello_slot", { vaultId, label: label ?? null }),
   unlockVaultWithWindowsHello: (vaultId: string) =>
     invoke<VaultSummary>("unlock_vault_with_windows_hello", { vaultId }),
-  enrollFido2Slot: (vaultId: string, label?: string | null) =>
-    invoke<KeySlotInfo>("enroll_fido2_slot", { vaultId, label: label ?? null }),
+  enrollFido2Slot: (vaultId: string, label: string | null, requirePin: boolean) =>
+    invoke<KeySlotInfo>("enroll_fido2_slot", { vaultId, label, requirePin }),
   unlockVaultWithFido2: (vaultId: string, slotIdHint?: string | null) =>
     invoke<VaultSummary>("unlock_vault_with_fido2", {
       vaultId,
@@ -229,8 +232,9 @@ export const api = {
   cloudGetAccountStatuses: () => invoke<CloudAccountStatus[]>("cloud_get_account_statuses"),
   cloudConnectAccount: (provider: CloudProvider) =>
     invoke<CloudAccountStatus>("cloud_connect_account", { provider }),
+  /** Resolves to whether the provider confirmed that the authorization itself was cancelled. */
   cloudDisconnectAccount: (provider: CloudProvider) =>
-    invoke<void>("cloud_disconnect_account", { provider }),
+    invoke<boolean>("cloud_disconnect_account", { provider }),
   cloudListFolders: (provider: CloudProvider) =>
     invoke<CloudFolderInfo[]>("cloud_list_folders", { provider }),
   cloudCreateFolder: (provider: CloudProvider, folderName: string) =>

@@ -64,6 +64,9 @@ export interface KeySlotInfo {
   createdAt: string;
   requiresPassword: boolean;
   deviceName: string | null;
+  /** FIDO2 slots: whether unlocking asks for the key's PIN. `null` on slots enrolled before
+   *  the choice existed, where it depends on the key having a PIN. */
+  fido2RequiresPin: boolean | null;
 }
 
 export type CloudProvider = "googleDrive" | "oneDrive";

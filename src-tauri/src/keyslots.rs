@@ -7,7 +7,7 @@ use zeroize::Zeroize;
 
 use crate::crypto::{
     create_key_slot_bytes, derive_keyfile_secret, generate_keyfile_content, generate_random_32,
-    try_unwrap_key_slot_bytes, Dek,
+    try_unwrap_key_slot_bytes, unlock_order, Dek,
 };
 use crate::dpapi;
 use crate::models::{AuthCapabilities, KeySlot, KeySlotKind, VaultFileEnvelope};
@@ -122,11 +122,12 @@ pub fn try_unwrap_with_keyfile(
         return Err("O arquivo-chave selecionado está vazio.".into());
     }
 
-    let keyfile_slots: Vec<&KeySlot> = envelope
-        .key_slots
-        .iter()
-        .filter(|s| s.kind == KeySlotKind::Keyfile)
-        .collect();
+    let keyfile_slots: Vec<&KeySlot> = unlock_order(
+        envelope
+            .key_slots
+            .iter()
+            .filter(|s| s.kind == KeySlotKind::Keyfile),
+    );
 
     if keyfile_slots.is_empty() {
         return Err("Este cofre não possui nenhum Arquivo-Chave cadastrado.".into());
@@ -532,7 +533,21 @@ mod win_webauthn {
     const RP_ID: &str = "a-note.local";
     const RP_NAME: &str = "A Note";
     const WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM: u32 = 2;
+    const WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED: u32 = 1;
     const WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED: u32 = 2;
+    const WEBAUTHN_USER_VERIFICATION_REQUIREMENT_DISCOURAGED: u32 = 3;
+
+    /// How to ask for the key's PIN, from what the slot recorded (`KeySlot::fido2_requires_pin`).
+    /// hmac-secret answers with one secret when the user was verified and another when not, so
+    /// a slot only opens if it is asked the way it was enrolled. "Preferred" depends on whether
+    /// the key has a PIN that day; it is kept only for slots enrolled before the choice existed.
+    pub fn user_verification(requires_pin: Option<bool>) -> u32 {
+        match requires_pin {
+            Some(true) => WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED,
+            Some(false) => WEBAUTHN_USER_VERIFICATION_REQUIREMENT_DISCOURAGED,
+            None => WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED,
+        }
+    }
     const WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE: u32 = 1;
     const WEBAUTHN_AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG: u32 = 0x0010_0000;
 
@@ -614,11 +629,19 @@ mod win_webauthn {
         pb_second: *const u8,
     }
 
+    // Matches WEBAUTHN_CRED_WITH_HMAC_SECRET_SALT (webauthn.h)
+    #[repr(C)]
+    struct CredWithHmacSecretSalt {
+        cb_cred_id: u32,
+        pb_cred_id: *const u8,
+        p_hmac_secret_salt: *const HmacSecretSalt,
+    }
+
     #[repr(C)]
     struct HmacSecretSaltValues {
         p_global_hmac_salt: *const HmacSecretSalt,
         c_cred_with_hmac_secret_salt_list: u32,
-        p_cred_with_hmac_secret_salt_list: *const c_void,
+        p_cred_with_hmac_secret_salt_list: *const CredWithHmacSecretSalt,
     }
 
     // Matches WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS_VERSION_1 (webauthn.h)
@@ -778,6 +801,29 @@ mod win_webauthn {
             .unwrap_or(false)
     }
 
+    /// Why an assertion failed. Asking again, in another way, only makes sense for `Other`.
+    pub enum AssertionError {
+        /// The user cancelled, the wait ran out, or the key holds none of the credentials.
+        Final(String),
+        Other(String),
+    }
+
+    impl AssertionError {
+        pub fn message(self) -> String {
+            match self {
+                AssertionError::Final(m) | AssertionError::Other(m) => m,
+            }
+        }
+    }
+
+    fn assertion_error(hr: i32, action: &str) -> AssertionError {
+        let message = format_hresult_err(hr, action);
+        match hr as u32 {
+            0x8007_04C7 | 0x8009_0011 | 0x8007_05B4 => AssertionError::Final(message),
+            _ => AssertionError::Other(message),
+        }
+    }
+
     fn format_hresult_err(hr: i32, action: &str) -> String {
         let code = hr as u32;
         match code {
@@ -798,6 +844,7 @@ mod win_webauthn {
         hwnd_raw: Option<isize>,
         vault_name: &str,
         user_id: &[u8; 32],
+        user_verification: u32,
     ) -> Result<Vec<u8>, String> {
         let dll = WebAuthnDll::load()?;
         if dll.api_version() < 4 {
@@ -882,7 +929,7 @@ mod win_webauthn {
             },
             dw_authenticator_attachment: WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM,
             b_require_resident_key: 0,
-            dw_user_verification_requirement: WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED,
+            dw_user_verification_requirement: user_verification,
             dw_attestation_conveyance_preference: WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE,
             dw_flags: 0,
         };
@@ -918,14 +965,22 @@ mod win_webauthn {
         Ok(cred_id)
     }
 
+    /// Asks whichever key is plugged in for the hmac-secret of the credential it holds, in a
+    /// single Windows prompt. `credentials` pairs each credential id with its own salt; the
+    /// answer says which one the key had (its index) and the secret for that salt.
+    ///
+    /// Asking credential by credential instead would show one prompt per key registered in the
+    /// vault, each failing with "this key doesn't look familiar" until the right one comes up.
     pub fn evaluate_hmac_secret(
         hwnd_raw: Option<isize>,
-        credential_id: &[u8],
-        salt_32: &[u8; 32],
-    ) -> Result<[u8; 32], String> {
-        let dll = WebAuthnDll::load()?;
-        if dll.api_version() < 4 {
-            return Err("API WebAuthn do Windows não suporta avaliação hmac-secret.".into());
+        credentials: &[(Vec<u8>, [u8; 32])],
+        user_verification: u32,
+    ) -> Result<(usize, [u8; 32]), AssertionError> {
+        let dll = WebAuthnDll::load().map_err(AssertionError::Final)?;
+        if dll.api_version() < 4 || credentials.is_empty() {
+            return Err(AssertionError::Final(
+                "API WebAuthn do Windows não suporta avaliação hmac-secret.".into(),
+            ));
         }
 
         let hwnd = match hwnd_raw {
@@ -950,38 +1005,63 @@ mod win_webauthn {
             pwsz_hash_alg_id: sha256_w.as_ptr(),
         };
 
-        let cred = Credential {
-            dw_version: 1,
-            cb_id: credential_id.len() as u32,
-            pb_id: credential_id.as_ptr(),
-            pwsz_credential_type: cred_type_w.as_ptr(),
-        };
+        let creds: Vec<Credential> = credentials
+            .iter()
+            .map(|(id, _)| Credential {
+                dw_version: 1,
+                cb_id: id.len() as u32,
+                pb_id: id.as_ptr(),
+                pwsz_credential_type: cred_type_w.as_ptr(),
+            })
+            .collect();
 
-        let hmac_salt = HmacSecretSalt {
-            cb_first: salt_32.len() as u32,
-            pb_first: salt_32.as_ptr(),
-            cb_second: 0,
-            pb_second: null(),
+        let salts: Vec<HmacSecretSalt> = credentials
+            .iter()
+            .map(|(_, salt)| HmacSecretSalt {
+                cb_first: salt.len() as u32,
+                pb_first: salt.as_ptr(),
+                cb_second: 0,
+                pb_second: null(),
+            })
+            .collect();
+        // One credential: its salt goes as the global one, exactly as before. Several: each
+        // gets its own, and the global one only stands in for a credential missing from the list.
+        let per_credential: Vec<CredWithHmacSecretSalt> = if credentials.len() > 1 {
+            credentials
+                .iter()
+                .zip(&salts)
+                .map(|((id, _), salt)| CredWithHmacSecretSalt {
+                    cb_cred_id: id.len() as u32,
+                    pb_cred_id: id.as_ptr(),
+                    p_hmac_secret_salt: salt,
+                })
+                .collect()
+        } else {
+            Vec::new()
         };
         let hmac_salt_values = HmacSecretSaltValues {
-            p_global_hmac_salt: &hmac_salt,
-            c_cred_with_hmac_secret_salt_list: 0,
-            p_cred_with_hmac_secret_salt_list: null(),
+            p_global_hmac_salt: &salts[0],
+            c_cred_with_hmac_secret_salt_list: per_credential.len() as u32,
+            p_cred_with_hmac_secret_salt_list: if per_credential.is_empty() {
+                null()
+            } else {
+                per_credential.as_ptr()
+            },
         };
 
         let options = GetAssertionOptionsV6 {
             dw_version: 6,
             dw_timeout_milliseconds: 60_000,
             credential_list: Credentials {
-                c_credentials: 1,
-                p_credentials: &cred,
+                c_credentials: creds.len() as u32,
+                p_credentials: creds.as_ptr(),
             },
             extensions: Extensions {
                 c_extensions: 0,
                 p_extensions: null(),
             },
             dw_authenticator_attachment: WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM,
-            dw_user_verification_requirement: WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED,
+            dw_user_verification_requirement: user_verification,
             dw_flags: WEBAUTHN_AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG,
             pwsz_u2f_app_id: null(),
             pb_u2f_app_id: null_mut(),
@@ -1006,11 +1086,25 @@ mod win_webauthn {
         };
 
         if hr < 0 || assertion_ptr.is_null() {
-            return Err(format_hresult_err(hr, "desbloqueio FIDO2 hmac-secret"));
+            return Err(assertion_error(hr, "desbloqueio FIDO2 hmac-secret"));
         }
 
         let secret_res = unsafe {
             let assertion = &*assertion_ptr;
+            let used: &[u8] = if assertion.credential.pb_id.is_null() {
+                &[]
+            } else {
+                std::slice::from_raw_parts(
+                    assertion.credential.pb_id,
+                    assertion.credential.cb_id as usize,
+                )
+            };
+            let index = match credentials.iter().position(|(id, _)| id.as_slice() == used) {
+                Some(i) => Some(i),
+                // A single credential was asked for: the answer can only be about it
+                None if credentials.len() == 1 => Some(0),
+                None => None,
+            };
             let res = if assertion.dw_version >= 3 && !assertion.p_hmac_secret.is_null() {
                 let hs = &*assertion.p_hmac_secret;
                 if hs.cb_first == 32 && !hs.pb_first.is_null() {
@@ -1028,10 +1122,17 @@ mod win_webauthn {
                 )
             };
             (dll.free_assertion)(assertion_ptr);
-            res
+            match (index, res) {
+                (Some(i), Ok(secret)) => Ok((i, secret)),
+                (None, Ok(_)) => Err(
+                    "A chave FIDO2 respondeu por uma credencial que este cofre não conhece."
+                        .to_string(),
+                ),
+                (_, Err(e)) => Err(e),
+            }
         };
 
-        secret_res
+        secret_res.map_err(AssertionError::Other)
     }
 }
 
@@ -1050,21 +1151,26 @@ pub fn enroll_fido2_slot(
     dek: &Dek,
     vault_name: &str,
     label: Option<String>,
+    require_pin: bool,
 ) -> Result<KeySlot, String> {
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (hwnd_raw, dek, vault_name, label);
+        let _ = (hwnd_raw, dek, vault_name, label, require_pin);
         return Err("Chave FIDO2 / YubiKey nativa está disponível no Windows (Android na Fase 4).".into());
     }
 
     #[cfg(target_os = "windows")]
     {
         let user_id = generate_random_32();
-        let cred_id = win_webauthn::create_credential_with_hmac_secret(hwnd_raw, vault_name, &user_id)?;
+        let uv = win_webauthn::user_verification(Some(require_pin));
+        let cred_id =
+            win_webauthn::create_credential_with_hmac_secret(hwnd_raw, vault_name, &user_id, uv)?;
 
         // Derive the deterministic 32-byte hmac-secret output offline with a fresh salt
         let hmac_salt = generate_random_32();
-        let mut hmac_secret = win_webauthn::evaluate_hmac_secret(hwnd_raw, &cred_id, &hmac_salt)?;
+        let (_, mut hmac_secret) =
+            win_webauthn::evaluate_hmac_secret(hwnd_raw, &[(cred_id.clone(), hmac_salt)], uv)
+                .map_err(win_webauthn::AssertionError::message)?;
 
         let final_label = label
             .map(|l| l.trim().to_string())
@@ -1078,6 +1184,7 @@ pub fn enroll_fido2_slot(
         slot.credential_id_b64 = Some(B64.encode(&cred_id));
         slot.hmac_salt_b64 = Some(B64.encode(hmac_salt));
         slot.device_name = Some("FIDO2 hmac-secret".to_string());
+        slot.fido2_requires_pin = Some(require_pin);
         Ok(slot)
     }
 }
@@ -1109,43 +1216,108 @@ pub fn try_unwrap_with_fido2(
             return Err("Este cofre não possui nenhuma chave física FIDO2 / YubiKey cadastrada.".into());
         }
 
-        let mut last_err = "Falha ao autenticar com a chave FIDO2 / YubiKey.".to_string();
-        for slot in fido_slots {
-            let (Some(cred_b64), Some(salt_b64)) =
-                (slot.credential_id_b64.as_deref(), slot.hmac_salt_b64.as_deref())
-            else {
-                continue;
-            };
-            let Ok(cred_id) = B64.decode(cred_b64) else {
-                continue;
-            };
-            let Ok(salt_vec) = B64.decode(salt_b64) else {
-                continue;
-            };
-            if salt_vec.len() != 32 {
-                continue;
-            }
-            let mut salt_32 = [0u8; 32];
-            salt_32.copy_from_slice(&salt_vec);
+        use win_webauthn::{evaluate_hmac_secret, user_verification, AssertionError};
 
-            match win_webauthn::evaluate_hmac_secret(hwnd_raw, &cred_id, &salt_32) {
-                Ok(mut hmac_secret) => {
-                    let res = try_unwrap_key_slot_bytes(slot, &hmac_secret);
-                    hmac_secret.zeroize();
-                    if let Ok(dek) = res {
-                        return Ok(UnwrappedKey {
-                            dek,
-                            slot_id: slot.id.clone(),
-                        });
-                    }
-                    last_err = "O segredo retornado pela chave FIDO2 não corresponde ao cofre.".into();
-                }
-                Err(e) => {
-                    last_err = e;
-                }
-            }
+        // Slots whose credential and salt can be read, with what the key needs to answer
+        let usable: Vec<(&KeySlot, (Vec<u8>, [u8; 32]))> = fido_slots
+            .into_iter()
+            .filter_map(|slot| {
+                let cred_id = B64.decode(slot.credential_id_b64.as_deref()?).ok()?;
+                let salt: [u8; 32] = B64
+                    .decode(slot.hmac_salt_b64.as_deref()?)
+                    .ok()?
+                    .try_into()
+                    .ok()?;
+                Some((slot, (cred_id, salt)))
+            })
+            .collect();
+        if usable.is_empty() {
+            return Err("Falha ao autenticar com a chave FIDO2 / YubiKey.".into());
         }
 
-        Err(last_err)
+        let open = |slot: &KeySlot, mut secret: [u8; 32]| {
+            let res = try_unwrap_key_slot_bytes(slot, &secret);
+            secret.zeroize();
+            res.ok().map(|dek| UnwrappedKey {
+                dek,
+                slot_id: slot.id.clone(),
+            })
+        };
+        let wrong_secret =
+            || "O segredo retornado pela chave FIDO2 não corresponde ao cofre.".to_string();
+
+        // One prompt for every key registered in the vault: the key plugged in answers for
+        // its own credential.
+        let shared = shared_pin_choice(usable.iter().map(|(slot, _)| slot.fido2_requires_pin));
+        let credentials: Vec<(Vec<u8>, [u8; 32])> =
+            usable.iter().map(|(_, c)| c.clone()).collect();
+        match evaluate_hmac_secret(hwnd_raw, &credentials, user_verification(shared)) {
+            Ok((index, secret)) => {
+                let (slot, credential) = &usable[index];
+                if let Some(key) = open(slot, secret) {
+                    return Ok(key);
+                }
+                // Asked in a way this slot was not enrolled with (slots with different PIN
+                // choices share the prompt): ask again its own way
+                if slot.fido2_requires_pin == shared {
+                    return Err(wrong_secret());
+                }
+                let own = user_verification(slot.fido2_requires_pin);
+                let (_, secret) =
+                    evaluate_hmac_secret(hwnd_raw, std::slice::from_ref(credential), own)
+                        .map_err(AssertionError::message)?;
+                open(slot, secret).ok_or_else(wrong_secret)
+            }
+            Err(AssertionError::Final(message)) => Err(message),
+            Err(AssertionError::Other(message)) if usable.len() == 1 => Err(message),
+            // The joint request was not accepted: fall back to one key at a time
+            Err(AssertionError::Other(mut last_err)) => {
+                for (slot, credential) in &usable {
+                    let own = user_verification(slot.fido2_requires_pin);
+                    match evaluate_hmac_secret(hwnd_raw, std::slice::from_ref(credential), own) {
+                        Ok((_, secret)) => match open(slot, secret) {
+                            Some(key) => return Ok(key),
+                            None => last_err = wrong_secret(),
+                        },
+                        Err(e) => last_err = e.message(),
+                    }
+                }
+                Err(last_err)
+            }
+        }
+    }
+}
+
+/// The PIN choice to ask with when several FIDO2 slots share one prompt: theirs if they all
+/// agree, otherwise none, which leaves it to the key ("preferred").
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn shared_pin_choice(choices: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    let mut choices = choices.into_iter();
+    let first = choices.next()?;
+    choices.all(|c| c == first).then_some(first).flatten()
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::shared_pin_choice;
+    use super::win_webauthn::user_verification;
+
+    #[test]
+    fn keys_sharing_a_prompt_are_asked_their_common_pin_choice_or_left_to_the_key() {
+        assert_eq!(shared_pin_choice([Some(true), Some(true)]), Some(true));
+        assert_eq!(shared_pin_choice([Some(false)]), Some(false));
+        assert_eq!(shared_pin_choice([Some(true), Some(false)]), None);
+        assert_eq!(shared_pin_choice([Some(true), None]), None);
+        assert_eq!(shared_pin_choice([None, None]), None);
+        assert_eq!(shared_pin_choice([]), None);
+    }
+
+    /// Values of WEBAUTHN_USER_VERIFICATION_REQUIREMENT_* in webauthn.h.
+    #[test]
+    fn a_slot_is_always_asked_for_the_pin_the_way_it_was_enrolled() {
+        assert_eq!(user_verification(Some(true)), 1); // required
+        assert_eq!(user_verification(Some(false)), 3); // discouraged
+        // Enrolled before the choice existed: left to the key, as it was then
+        assert_eq!(user_verification(None), 2); // preferred
     }
 }

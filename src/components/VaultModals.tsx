@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -21,7 +21,9 @@ import {
 } from "lucide-react";
 import { api, pickFolderDialog, pickOpenFileDialog } from "../api";
 import { useI18n } from "../i18n";
+import { PasswordStrengthMeter } from "./PasswordStrengthMeter";
 import type {
+  AuthCapabilities,
   BackupImportReport,
   BackupManifest,
   CreateVaultResponse,
@@ -43,7 +45,8 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
   const { t, locale } = useI18n();
   const [name, setName] = useState(() => t("Pessoal", "Personal"));
   const [folderPath, setFolderPath] = useState("");
-  const [encrypted, setEncrypted] = useState(true);
+  const [mode, setMode] = useState<"password" | "passwordless" | "open">("password");
+  const encrypted = mode !== "open";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,7 +69,7 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
       setError(t("Informe um nome para o cofre.", "Please enter a name for the vault."));
       return;
     }
-    if (encrypted) {
+    if (mode === "password") {
       if (password.length < 4) {
         setError(
           t(
@@ -88,7 +91,8 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
         name: name.trim(),
         folderPath: folderPath.trim() || null,
         encrypted,
-        password: encrypted ? password : null,
+        password: mode === "password" ? password : null,
+        passwordless: mode === "passwordless",
       });
       onCreated(res);
     } catch (err) {
@@ -164,47 +168,84 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
-              onClick={() => setEncrypted(true)}
-              className={`p-3 rounded-lg border text-left transition ${
-                encrypted
+              onClick={() => setMode("password")}
+              className={`p-2.5 rounded-lg border text-left transition ${
+                mode === "password"
                   ? "bg-amber-100/80 border-amber-500 text-[#422006]"
                   : "bg-white border-[#d6cfc2] text-[#57534e] hover:bg-stone-50"
               }`}
             >
               <div className="flex items-center gap-1.5 font-semibold text-xs">
-                <Lock className="w-3.5 h-3.5" />
-                {t("Criptografado", "Encrypted")}
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                {t("Senha-mestra", "Master password")}
               </div>
               <p className="text-[11px] opacity-80 mt-0.5">
-                XChaCha20 + Argon2id + Recovery Key
+                {t("Criptografado; abre com uma senha que você escolhe", "Encrypted; opens with a password you choose")}
               </p>
             </button>
             <button
               type="button"
-              onClick={() => setEncrypted(false)}
-              className={`p-3 rounded-lg border text-left transition ${
-                !encrypted
+              onClick={() => setMode("passwordless")}
+              className={`p-2.5 rounded-lg border text-left transition ${
+                mode === "passwordless"
                   ? "bg-amber-100/80 border-amber-500 text-[#422006]"
                   : "bg-white border-[#d6cfc2] text-[#57534e] hover:bg-stone-50"
               }`}
             >
               <div className="flex items-center gap-1.5 font-semibold text-xs">
-                <LockOpen className="w-3.5 h-3.5" />
-                {t("Aberto (sem senha)", "Open (no password)")}
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                {t("Chave física ou biometria", "Security key or biometrics")}
               </div>
               <p className="text-[11px] opacity-80 mt-0.5">
                 {t(
-                  "Abre direto; você pode cifrar depois",
-                  "Opens immediately; you can encrypt later"
+                  "Criptografado; abre com YubiKey / FIDO2 ou Windows Hello, sem senha para digitar",
+                  "Encrypted; opens with YubiKey / FIDO2 or Windows Hello, no password to type"
+                )}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("open")}
+              className={`p-2.5 rounded-lg border text-left transition ${
+                mode === "open"
+                  ? "bg-amber-100/80 border-amber-500 text-[#422006]"
+                  : "bg-white border-[#d6cfc2] text-[#57534e] hover:bg-stone-50"
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-semibold text-xs">
+                <LockOpen className="w-3.5 h-3.5 shrink-0" />
+                {t("Aberto", "Open")}
+              </div>
+              <p className="text-[11px] opacity-80 mt-0.5">
+                {t(
+                  "Sem criptografia; você pode cifrar depois",
+                  "Not encrypted; you can encrypt later"
                 )}
               </p>
             </button>
           </div>
 
-          {encrypted && (
+          {mode === "passwordless" && (
+            <div className="p-3 rounded-lg bg-white border border-[#d6cfc2] text-[11px] leading-relaxed text-[#44403c] space-y-1.5">
+              <p>
+                {t(
+                  "O cofre é criptografado e recebe uma Chave de Recuperação. No passo seguinte você cadastra o método do dia a dia: chave física (YubiKey / FIDO2), Windows Hello ou biometria.",
+                  "The vault is encrypted and gets a Recovery Key. In the next step you add the everyday method: security key (YubiKey / FIDO2), Windows Hello or biometrics."
+                )}
+              </p>
+              <p>
+                {t(
+                  "Como não existe senha, não há o que adivinhar a partir de uma cópia do arquivo. Em troca, a Chave de Recuperação é a única saída se você perder a chave física ou trocar de aparelho.",
+                  "As there is no password, there is nothing to guess from a copy of the file. In exchange, the Recovery Key is the only way out if you lose the security key or change devices."
+                )}
+              </p>
+            </div>
+          )}
+
+          {mode === "password" && (
             <div className="space-y-3 pt-1">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
@@ -217,6 +258,7 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
                   placeholder={t("Digite uma senha forte...", "Enter a strong password...")}
                   className="w-full px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
                 />
+                <PasswordStrengthMeter password={password} />
               </div>
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
@@ -264,12 +306,15 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
 interface RecoveryKeyModalProps {
   vaultName: string;
   recoveryKey: string;
+  /** The vault has no password: the key is the only way in besides the methods added next. */
+  passwordless?: boolean;
   onConfirm: () => void;
 }
 
 export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
   vaultName,
   recoveryKey,
+  passwordless = false,
   onConfirm,
 }) => {
   const { t, locale } = useI18n();
@@ -293,7 +338,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4">
-          <p className="text-sm text-[#44403c] leading-relaxed">
+          <p className={`text-sm text-[#44403c] leading-relaxed ${passwordless ? "hidden" : ""}`}>
             {locale === "pt-BR" ? (
               <>
                 Como o <strong>A Note</strong> usa criptografia <em>zero-knowledge</em>, se você
@@ -322,6 +367,15 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
             </button>
           </div>
 
+          {passwordless && (
+            <p className="text-sm text-[#44403c] leading-relaxed">
+              {t(
+                "Este cofre não tem senha. Se você perder a chave física, reinstalar o Windows ou trocar de aparelho, esta chave é a única forma de abrir o cofre. Ela não será exibida de novo: guarde-a fora deste aparelho.",
+                "This vault has no password. If you lose the security key, reinstall Windows or change devices, this key is the only way to open the vault. It will not be shown again: keep it outside this device."
+              )}
+            </p>
+          )}
+
           <label className="flex items-start gap-2.5 text-xs text-[#44403c] cursor-pointer">
             <input
               type="checkbox"
@@ -343,7 +397,153 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
               disabled={!savedCheck}
               className="px-5 py-2 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] disabled:opacity-40"
             >
-              {t("Continuar para o Cofre", "Continue to Vault")}
+              {passwordless
+                ? t("Continuar", "Continue")
+                : t("Continuar para o Cofre", "Continue to Vault")}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface PasswordlessSetupModalProps {
+  vaultId: string;
+  vaultName: string;
+  isMobile: boolean;
+  onDone: () => void;
+}
+
+/** Second step of a vault created without a password: adding the method used day to day. */
+export const PasswordlessSetupModal: React.FC<PasswordlessSetupModalProps> = ({
+  vaultId,
+  vaultName,
+  isMobile,
+  onDone,
+}) => {
+  const { t } = useI18n();
+  const [caps, setCaps] = useState<AuthCapabilities | null>(null);
+  const [busy, setBusy] = useState<"hello" | "fido2" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [added, setAdded] = useState<string[]>([]);
+
+  useEffect(() => {
+    api.getAuthCapabilities().then(setCaps).catch(() => setCaps(null));
+  }, []);
+
+  const enroll = async (kind: "hello" | "fido2") => {
+    setError(null);
+    setBusy(kind);
+    try {
+      const info =
+        kind === "hello"
+          ? await api.enrollWindowsHelloSlot(vaultId, null)
+          : await api.enrollFido2Slot(vaultId, null, true);
+      setAdded((list) => [...list, info.label]);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const helloName = isMobile
+    ? t("Biometria deste aparelho", "This device's biometrics")
+    : t("Windows Hello deste PC", "Windows Hello on this PC");
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-lg rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
+        <div className="flex items-center gap-2 px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50 text-[#422006] font-bold">
+          <KeyRound className="w-5 h-5" />
+          <span>
+            {t("Como abrir o cofre no dia a dia", "How to open the vault day to day")} — {vaultName}
+          </span>
+        </div>
+
+        <div className="p-5 space-y-3.5">
+          <p className="text-xs text-[#44403c] leading-relaxed">
+            {t(
+              "Cadastre pelo menos um método. Você pode cadastrar mais de um agora e outros depois (inclusive arquivo-chave ou uma senha) em Configurações, na aba de segurança.",
+              "Add at least one method. You can add more than one now and others later (including a keyfile or a password) in Settings, on the security tab."
+            )}
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {!isMobile && (
+              <button
+                type="button"
+                disabled={busy !== null || (caps !== null && !caps.fido2Available)}
+                onClick={() => void enroll("fido2")}
+                className="p-3 rounded-lg bg-white border border-[#d6cfc2] hover:bg-violet-50 text-left disabled:opacity-45"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-bold text-violet-900">
+                  <Usb className="w-4 h-4 text-violet-600" />
+                  {busy === "fido2"
+                    ? t("Siga as janelas do Windows...", "Follow the Windows prompts...")
+                    : t("Chave física (YubiKey / FIDO2)", "Security key (YubiKey / FIDO2)")}
+                </div>
+                <p className="text-[11px] text-[#57534e] mt-1">
+                  {t(
+                    "Funciona em qualquer PC com Windows. O Windows pede a chave duas vezes no cadastro.",
+                    "Works on any Windows PC. Windows asks for the key twice when registering."
+                  )}
+                </p>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy !== null || (caps !== null && !caps.windowsHelloAvailable)}
+              onClick={() => void enroll("hello")}
+              className="p-3 rounded-lg bg-white border border-[#d6cfc2] hover:bg-emerald-50 text-left disabled:opacity-45"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                <Fingerprint className="w-4 h-4 text-emerald-600" />
+                {busy === "hello" ? t("Aguardando...", "Waiting...") : helloName}
+              </div>
+              <p className="text-[11px] text-[#57534e] mt-1">
+                {t(
+                  "Só neste aparelho. Em outro, o primeiro acesso é pela Chave de Recuperação ou pela chave física.",
+                  "This device only. On another one, the first access is by Recovery Key or security key."
+                )}
+              </p>
+            </button>
+          </div>
+
+          {added.length > 0 && (
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+              {t("Cadastrado: ", "Added: ")}
+              {added.join(", ")}
+            </div>
+          )}
+          {error && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+              {error}
+            </div>
+          )}
+          {added.length === 0 && (
+            <p className="text-[11px] text-amber-800">
+              {t(
+                "Sem nenhum método cadastrado, o cofre só abre digitando a Chave de Recuperação.",
+                "With no method added, the vault only opens by typing the Recovery Key."
+              )}
+            </p>
+          )}
+
+          <div className="flex justify-end pt-1">
+            <button
+              onClick={onDone}
+              disabled={busy !== null}
+              className={`px-5 py-2 rounded-lg text-xs font-bold disabled:opacity-40 ${
+                added.length > 0
+                  ? "bg-[#eab308] hover:bg-[#ca8a04] text-[#422006]"
+                  : "text-[#57534e] hover:bg-stone-200/70"
+              }`}
+            >
+              {added.length > 0
+                ? t("Concluir", "Done")
+                : t("Cadastrar depois", "Add later")}
             </button>
           </div>
         </div>
@@ -655,10 +855,12 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                             "Senha-Mestra (opcional se o Arquivo-Chave for independente)",
                             "Master Password (optional if Keyfile is standalone)"
                           )
-                      : t(
+                      : vault.keySlotKinds.includes("password")
+                      ? t(
                           "Senha-Mestra ou Chave de Recuperação (ANOTE-...)",
                           "Master Password or Recovery Key (ANOTE-...)"
-                        )}
+                        )
+                      : t("Chave de Recuperação (ANOTE-...)", "Recovery Key (ANOTE-...)")}
                   </label>
                   <input
                     type="password"

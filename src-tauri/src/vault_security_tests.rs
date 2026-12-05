@@ -250,6 +250,7 @@ fn crossed_revocations_never_leave_a_vault_without_keys() {
         credential_id_b64: None,
         hmac_salt_b64: None,
         device_name: None,
+        fido2_requires_pin: None,
         kdf: None,
     };
     let revoked = [
@@ -1084,4 +1085,135 @@ fn unlocking_a_current_vault_does_not_rewrite_it() {
     let before = v.file();
     assert!(v.opens_with(OLD_PASSWORD));
     assert_eq!(v.file(), before);
+}
+
+// ---------------------------------------------------------------------------
+// 9. Key slots forged by someone able to write to the cloud or the synced folder
+// ---------------------------------------------------------------------------
+
+/// Without any key, all a forged slot can do is waste time: it never opens the vault.
+fn forged_slot(model: &KeySlot, id: usize) -> KeySlot {
+    KeySlot {
+        id: format!("forjado-{}", id),
+        kdf: Some(crate::models::KdfParams {
+            memory_kib: 256 * 1024,
+            iterations: 8,
+            parallelism: 4,
+        }),
+        ..model.clone()
+    }
+}
+
+#[test]
+fn forged_slots_cannot_crowd_the_vault_or_push_real_ones_out() {
+    let a = TestVault::new(Some(OLD_PASSWORD));
+    let mut b = a.clone_to_other_device(Some(OLD_PASSWORD));
+    let real: Vec<String> = a.envelope().key_slots.iter().map(|s| s.id.clone()).collect();
+
+    let mut env = a.envelope();
+    let model = env.key_slots[0].clone();
+    let forged: Vec<KeySlot> = (0..200).map(|i| forged_slot(&model, i)).collect();
+    env.key_slots.splice(0..0, forged);
+    b.merge(&serde_json::to_vec(&env).unwrap()).unwrap();
+
+    let kept = b.envelope().key_slots;
+    assert_eq!(kept.len(), MAX_KEY_SLOTS);
+    assert!(real.iter().all(|id| kept.iter().any(|s| &s.id == id)));
+}
+
+#[test]
+fn right_password_is_tried_before_any_costlier_forged_slot() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    v.mgr.lock_vault(&v.id);
+    // A file as a new device would download it: the forged slots come first
+    let mut env = v.envelope();
+    let model = env.key_slots[0].clone();
+    env.key_slots.splice(0..0, (0..3).map(|i| forged_slot(&model, i)));
+    v.write_file(&env);
+
+    let started = std::time::Instant::now();
+    assert!(v.opens_with(OLD_PASSWORD));
+    let with_forged = started.elapsed();
+
+    // Deriving even one forged slot costs more than ten ordinary ones
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        assert!(try_unwrap_key_slot(&model, OLD_PASSWORD).is_ok());
+    }
+    assert!(with_forged < started.elapsed(), "forged slots were derived first");
+}
+
+#[test]
+fn a_vault_cannot_be_given_more_slots_than_the_limit() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let model = v.envelope().key_slots[0].clone();
+    for i in 2..MAX_KEY_SLOTS {
+        v.mgr.add_key_slot(&v.id, KeySlot { id: format!("extra-{}", i), ..model.clone() }).unwrap();
+    }
+    assert!(v.mgr.add_key_slot(&v.id, KeySlot { id: "demais".into(), ..model }).is_err());
+    assert_eq!(v.envelope().key_slots.len(), MAX_KEY_SLOTS);
+}
+
+// ---------------------------------------------------------------------------
+// 10. Encrypted vaults with no password
+// ---------------------------------------------------------------------------
+
+fn passwordless_vault() -> (TestVault, String) {
+    let dir = std::env::temp_dir().join(format!("anote_sec_test_{}", Uuid::new_v4()));
+    let mut mgr = VaultManager {
+        registry: RegistryFile::default(),
+        unlocked: HashMap::new(),
+    };
+    let created = mgr
+        .create_vault_protected(
+            "Sem senha".into(),
+            Some(dir.to_string_lossy().into()),
+            NewVaultProtection::RecoveryKeyOnly,
+        )
+        .unwrap();
+    let recovery = created.recovery_key.unwrap();
+    (TestVault { id: created.summary.id, mgr, dir }, recovery)
+}
+
+#[test]
+fn passwordless_vault_is_encrypted_and_opens_only_with_its_recovery_key() {
+    let (mut v, recovery) = passwordless_vault();
+    let env = v.envelope();
+    assert!(env.encrypted && env.plaintext_payload.is_none());
+    let kinds: Vec<KeySlotKind> = env.key_slots.iter().map(|s| s.kind.clone()).collect();
+    assert_eq!(kinds, [KeySlotKind::RecoveryKey]);
+
+    assert!(v.opens_with(&recovery));
+    for guess in ["", " ", "senha", "ANOTE-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA"] {
+        assert!(!v.opens_with(guess));
+    }
+}
+
+#[test]
+fn a_password_can_still_be_set_later_on_a_passwordless_vault() {
+    let (mut v, recovery) = passwordless_vault();
+    v.mgr.change_password(&v.id, NEW_PASSWORD.into()).unwrap();
+    assert!(v.opens_with(NEW_PASSWORD));
+    assert!(v.opens_with(&recovery));
+}
+
+#[test]
+fn the_last_method_left_is_never_one_tied_to_this_device() {
+    let (mut v, _recovery) = passwordless_vault();
+    let recovery_id = v.envelope().key_slots[0].id.clone();
+    let model = v.envelope().key_slots[0].clone();
+    let with_kind = |id: &str, kind: KeySlotKind| KeySlot { id: id.into(), kind, ..model.clone() };
+
+    v.mgr.add_key_slot(&v.id, with_kind("hello", KeySlotKind::WindowsHello)).unwrap();
+    // Only Windows Hello would remain
+    assert!(v.mgr.remove_key_slot(&v.id, &recovery_id).is_err());
+    assert_eq!(v.envelope().key_slots.len(), 2);
+
+    // A security key goes anywhere: with it, the recovery key may go
+    v.mgr.add_key_slot(&v.id, with_kind("chave", KeySlotKind::Fido2Hmac)).unwrap();
+    v.mgr.remove_key_slot(&v.id, &recovery_id).unwrap();
+    // ...but then the security key may not
+    assert!(v.mgr.remove_key_slot(&v.id, "chave").is_err());
+    v.mgr.remove_key_slot(&v.id, "hello").unwrap();
+    assert_eq!(v.envelope().key_slots.len(), 1);
 }

@@ -32,6 +32,7 @@ import {
   DeleteVaultModal,
   ImportBackupModal,
   OpenExistingVaultModal,
+  PasswordlessSetupModal,
   RecoveryKeyModal,
   UnlockVaultView,
 } from "./components/VaultModals";
@@ -133,6 +134,12 @@ export default function App() {
   const [pendingRecovery, setPendingRecovery] = useState<{
     vaultName: string;
     recoveryKey: string;
+    /** Set for a vault created without a password: its unlock methods come next. */
+    setupVaultId?: string;
+  } | null>(null);
+  const [pendingSetup, setPendingSetup] = useState<{
+    vaultId: string;
+    vaultName: string;
   } | null>(null);
 
   // Drag-and-drop state & refs (pointer-based for smooth WebView2 compatibility)
@@ -1992,9 +1999,12 @@ export default function App() {
             void refreshVaults(res.summary.id);
             void loadNotes(res.summary.id);
             if (res.recoveryKey) {
+              const passwordless =
+                res.summary.encrypted && !res.summary.keySlotKinds.includes("password");
               setPendingRecovery({
                 vaultName: res.summary.name,
                 recoveryKey: res.recoveryKey,
+                setupVaultId: passwordless ? res.summary.id : undefined,
               });
             }
           }}
@@ -2016,7 +2026,28 @@ export default function App() {
         <RecoveryKeyModal
           vaultName={pendingRecovery.vaultName}
           recoveryKey={pendingRecovery.recoveryKey}
-          onConfirm={() => setPendingRecovery(null)}
+          passwordless={Boolean(pendingRecovery.setupVaultId)}
+          onConfirm={() => {
+            if (pendingRecovery.setupVaultId) {
+              setPendingSetup({
+                vaultId: pendingRecovery.setupVaultId,
+                vaultName: pendingRecovery.vaultName,
+              });
+            }
+            setPendingRecovery(null);
+          }}
+        />
+      )}
+
+      {pendingSetup && (
+        <PasswordlessSetupModal
+          vaultId={pendingSetup.vaultId}
+          vaultName={pendingSetup.vaultName}
+          isMobile={isMobile}
+          onDone={() => {
+            void refreshVaults(pendingSetup.vaultId);
+            setPendingSetup(null);
+          }}
         />
       )}
 
