@@ -186,6 +186,8 @@ impl VaultManager {
             .collect()
     }
 
+    /// Atalho dos testes; o app chama `create_vault_protected` direto.
+    #[cfg(test)]
     pub fn create_vault(
         &mut self,
         name: String,
