@@ -436,7 +436,7 @@ pub fn try_unwrap_with_windows_hello(
         let _ = hwnd_raw;
         if matching_slots.is_empty() {
             return Err(
-                "Nenhuma biometria vinculada neste aparelho para este cofre. Destrave com sua senha-mestra e ative a biometria em Configurações > Segurança."
+                "Nenhuma biometria vinculada neste aparelho para este cofre. Destrave com a senha-mestra ou a Chave de Recuperação e ative a biometria em Configurações > Segurança."
                     .into(),
             );
         }
@@ -447,7 +447,7 @@ pub fn try_unwrap_with_windows_hello(
         } else {
             format!("Vault \"{}\"", vault_name)
         };
-        let cancel = crate::i18n::tr("Usar senha", "Use password");
+        let cancel = crate::i18n::tr("Usar outro método", "Use another method");
 
         let mut last_err =
             "Não foi possível destravar o cofre com a biometria deste aparelho.".to_string();
@@ -469,8 +469,13 @@ pub fn try_unwrap_with_windows_hello(
                         });
                     }
                 }
-                Err(e) => {
-                    last_err = e;
+                Err(failure) => {
+                    // The key behind this link is gone: forget the link, so the app stops
+                    // offering biometrics for a slot this device can no longer open
+                    if failure.key_gone {
+                        cleanup_windows_hello_local_secret(&slot.id);
+                    }
+                    last_err = failure.message;
                     // If user explicitly canceled, stop immediately without prompting again
                     if last_err.contains("cancelada") || last_err.contains("canceled") {
                         break;
@@ -520,6 +525,13 @@ pub fn try_unwrap_with_windows_hello(
 // 3. FIDO2 / YubiKey (hmac-secret 100% offline via webauthn.dll nativo)
 // ============================================================================
 
+/// RP of every FIDO2 credential of A Note, on Windows and Android alike: the hmac-secret of a
+/// credential is tied to it, so it can never change.
+#[cfg_attr(not(any(target_os = "windows", target_os = "android")), allow(dead_code))]
+const FIDO2_RP_ID: &str = "a-note.local";
+#[cfg_attr(not(any(target_os = "windows", target_os = "android")), allow(dead_code))]
+const FIDO2_RP_NAME: &str = "A Note";
+
 #[cfg(target_os = "windows")]
 mod win_webauthn {
     use std::ffi::c_void;
@@ -531,8 +543,8 @@ mod win_webauthn {
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
-    const RP_ID: &str = "a-note.local";
-    const RP_NAME: &str = "A Note";
+    const RP_ID: &str = super::FIDO2_RP_ID;
+    const RP_NAME: &str = super::FIDO2_RP_NAME;
     const WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM: u32 = 2;
     const WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED: u32 = 1;
     const WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED: u32 = 2;
@@ -1142,7 +1154,12 @@ pub fn is_fido2_available() -> bool {
     win_webauthn::is_available()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "android")]
+pub fn is_fido2_available() -> bool {
+    crate::android_fido2::is_available()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 pub fn is_fido2_available() -> bool {
     false
 }
@@ -1154,24 +1171,45 @@ pub fn enroll_fido2_slot(
     label: Option<String>,
     require_pin: bool,
 ) -> Result<KeySlot, String> {
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let _ = (hwnd_raw, dek, vault_name, label, require_pin);
-        return Err("Chave FIDO2 / YubiKey nativa está disponível no Windows (Android na Fase 4).".into());
+        return Err("Chave FIDO2 / YubiKey não está disponível nesta plataforma.".into());
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "android"))]
     {
         let user_id = generate_random_32();
-        let uv = win_webauthn::user_verification(Some(require_pin));
-        let cred_id =
-            win_webauthn::create_credential_with_hmac_secret(hwnd_raw, vault_name, &user_id, uv)?;
-
         // Derive the deterministic 32-byte hmac-secret output offline with a fresh salt
         let hmac_salt = generate_random_32();
-        let (_, mut hmac_secret) =
-            win_webauthn::evaluate_hmac_secret(hwnd_raw, &[(cred_id.clone(), hmac_salt)], uv)
-                .map_err(win_webauthn::AssertionError::message)?;
+
+        #[cfg(target_os = "windows")]
+        let (cred_id, mut hmac_secret) = {
+            let uv = win_webauthn::user_verification(Some(require_pin));
+            let cred_id = win_webauthn::create_credential_with_hmac_secret(
+                hwnd_raw, vault_name, &user_id, uv,
+            )?;
+            let (_, secret) =
+                win_webauthn::evaluate_hmac_secret(hwnd_raw, &[(cred_id.clone(), hmac_salt)], uv)
+                    .map_err(win_webauthn::AssertionError::message)?;
+            (cred_id, secret)
+        };
+
+        // Same RP, user entity and salt handling as Windows: the slot opens on either
+        #[cfg(target_os = "android")]
+        let (cred_id, mut hmac_secret) = {
+            let _ = hwnd_raw;
+            crate::android_fido2::enroll(
+                FIDO2_RP_ID,
+                FIDO2_RP_NAME,
+                &user_id,
+                vault_name,
+                &format!("Cofre: {}", vault_name),
+                require_pin,
+                &hmac_salt,
+                crate::i18n::tr("Cadastrar chave física", "Register security key"),
+            )?
+        };
 
         let final_label = label
             .map(|l| l.trim().to_string())
@@ -1195,13 +1233,13 @@ pub fn try_unwrap_with_fido2(
     envelope: &VaultFileEnvelope,
     slot_id_hint: Option<&str>,
 ) -> Result<UnwrappedKey, String> {
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let _ = (hwnd_raw, envelope, slot_id_hint);
-        return Err("Chave FIDO2 / YubiKey nativa está disponível no Windows.".into());
+        return Err("Chave FIDO2 / YubiKey não está disponível nesta plataforma.".into());
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "android"))]
     {
         let fido_slots: Vec<&KeySlot> = envelope
             .key_slots
@@ -1216,8 +1254,6 @@ pub fn try_unwrap_with_fido2(
         if fido_slots.is_empty() {
             return Err("Este cofre não possui nenhuma chave física FIDO2 / YubiKey cadastrada.".into());
         }
-
-        use win_webauthn::{evaluate_hmac_secret, user_verification, AssertionError};
 
         // Slots whose credential and salt can be read, with what the key needs to answer
         let usable: Vec<(&KeySlot, (Vec<u8>, [u8; 32]))> = fido_slots
@@ -1236,6 +1272,60 @@ pub fn try_unwrap_with_fido2(
             return Err("Falha ao autenticar com a chave FIDO2 / YubiKey.".into());
         }
 
+        // Android: the key held up says which credential it holds before anything is asked,
+        // so each slot is asked its own way at once (Fido2Helper.kt)
+        #[cfg(target_os = "android")]
+        {
+            use crate::android_fido2::{hmac_secret, PinUse};
+            let _ = hwnd_raw;
+            let title = crate::i18n::tr("Desbloquear com chave física", "Unlock with security key");
+            let open = |slot: &KeySlot, mut secret: [u8; 32]| {
+                let res = try_unwrap_key_slot_bytes(slot, &secret);
+                secret.zeroize();
+                res.ok().map(|dek| UnwrappedKey {
+                    dek,
+                    slot_id: slot.id.clone(),
+                })
+            };
+            let wrong_secret = || {
+                "O segredo retornado pela chave FIDO2 não corresponde ao cofre. Se você criou ou removeu o PIN dela depois de cadastrá-la, cadastre-a de novo; até lá, use a Chave de Recuperação."
+                    .to_string()
+            };
+            let request: Vec<(Vec<u8>, [u8; 32], PinUse)> = usable
+                .iter()
+                .map(|(slot, (cred, salt))| {
+                    (cred.clone(), *salt, PinUse::as_windows_asks(slot.fido2_requires_pin))
+                })
+                .collect();
+            let (index, secret) = hmac_secret(FIDO2_RP_ID, &request, title)?;
+            let slot = usable[index].0;
+            if let Some(key) = open(slot, secret) {
+                return Ok(key);
+            }
+            // A slot that does not require the PIN is asked with it when the key has one, as
+            // Windows does. Should that slot have been enrolled without it, ask that way too.
+            if slot.fido2_requires_pin == Some(true) {
+                return Err(wrong_secret());
+            }
+            let (cred, salt) = &usable[index].1;
+            let (_, secret) =
+                hmac_secret(FIDO2_RP_ID, &[(cred.clone(), *salt, PinUse::Never)], title)?;
+            open(slot, secret).ok_or_else(wrong_secret)
+        }
+
+        #[cfg(target_os = "windows")]
+        win_fido2_unwrap(hwnd_raw, usable)
+    }
+}
+
+/// Windows: one prompt for every key of the vault, then each slot its own way if needed.
+#[cfg(target_os = "windows")]
+fn win_fido2_unwrap(
+    hwnd_raw: Option<isize>,
+    usable: Vec<(&KeySlot, (Vec<u8>, [u8; 32]))>,
+) -> Result<UnwrappedKey, String> {
+    use win_webauthn::{evaluate_hmac_secret, user_verification, AssertionError};
+    {
         let open = |slot: &KeySlot, mut secret: [u8; 32]| {
             let res = try_unwrap_key_slot_bytes(slot, &secret);
             secret.zeroize();

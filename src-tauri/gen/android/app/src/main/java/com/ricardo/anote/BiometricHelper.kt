@@ -225,14 +225,14 @@ object BiometricHelper {
 
       val alias = keyAlias(slotId)
       val secretKey = loadBiometricKey(alias)
-        ?: return "ERR:Chave biométrica não encontrada no Android Keystore deste aparelho. Destrave com a senha-mestra e reative a biometria."
+        ?: return "GONE:A chave da biometria não existe mais neste aparelho. Destrave com a senha-mestra ou a Chave de Recuperação e cadastre a biometria de novo."
 
       val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
       try {
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
       } catch (_: KeyPermanentlyInvalidatedException) {
         deleteKey(slotId)
-        return "ERR:A biometria do aparelho foi alterada e a chave foi invalidada por segurança. Destrave com sua senha-mestra e reative a biometria."
+        return "GONE:Uma digital nova foi cadastrada neste aparelho (ou todas foram apagadas), e por segurança a chave da biometria foi invalidada. Destrave com a senha-mestra ou a Chave de Recuperação e cadastre a biometria de novo."
       }
 
       authenticateWithCrypto(activity, cipher, title, subtitle, cancelLabel) { authed ->

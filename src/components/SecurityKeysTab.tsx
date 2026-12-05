@@ -499,7 +499,7 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                           if (e.key === "Escape") setRenaming(null);
                         }}
                         aria-label={t("Nome do método de desbloqueio", "Unlock method name")}
-                        className="px-1.5 py-0.5 rounded border border-[#d6cfc2] text-xs font-semibold min-w-0 w-44"
+                        className="px-1.5 py-0.5 rounded border border-[#d6cfc2] text-xs font-semibold min-w-0 w-full sm:w-44"
                       />
                     ) : (
                       <span className="font-semibold truncate">{slot.label}</span>
@@ -511,7 +511,7 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                         onClick={() => setRenaming({ id: slot.id, value: slot.label })}
                         title={t("Renomear", "Rename")}
                         aria-label={t("Renomear", "Rename")}
-                        className="p-0.5 rounded text-[#a8a29e] hover:text-[#44403c] hover:bg-stone-100 disabled:opacity-40"
+                        className="p-2 -m-1.5 sm:p-0.5 sm:m-0 rounded text-[#a8a29e] hover:text-[#44403c] hover:bg-stone-100 disabled:opacity-40"
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
@@ -705,22 +705,36 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
               </button>
             </div>
 
-            {/* FIDO2 / YubiKey (Desktop Windows WebAuthn) */}
-            {!isMobile && (
+            {/* FIDO2 / YubiKey: webauthn.dll on Windows, CTAP2 over NFC/USB on Android */}
+            {(!isMobile || caps?.fido2Available) && (
               <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] flex flex-col justify-between gap-2.5">
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-violet-900">
                     <Usb className="w-4 h-4 text-violet-600" />
                     {t("Chave Física FIDO2 / YubiKey", "FIDO2 / YubiKey Hardware Key")}
                   </div>
-                  <p className="text-[11px] text-[#57534e]">
-                    {t("Usa extensão ", "Uses native Windows ")}
-                    <code>hmac-secret</code>
-                    {t(
-                      " nativa do Windows (100% offline, sem precisar de administrador).",
-                      " extension (100% offline, no administrator privileges required)."
-                    )}
-                  </p>
+                  {isMobile ? (
+                    <p className="text-[11px] text-[#57534e]">
+                      {t(
+                        "Por NFC (encoste a chave atrás do celular) ou USB. Usa a extensão ",
+                        "Over NFC (hold the key against the back of the phone) or USB. Uses the "
+                      )}
+                      <code>hmac-secret</code>
+                      {t(
+                        ", 100% offline. A mesma chave abre o cofre no Windows.",
+                        " extension, 100% offline. The same key opens the vault on Windows."
+                      )}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-[#57534e]">
+                      {t("Usa extensão ", "Uses native Windows ")}
+                      <code>hmac-secret</code>
+                      {t(
+                        " nativa do Windows (100% offline, sem precisar de administrador).",
+                        " extension (100% offline, no administrator privileges required)."
+                      )}
+                    </p>
+                  )}
                   <input
                     type="text"
                     value={fidoLabel}
@@ -740,9 +754,19 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                   </label>
                   <p className="text-[11px] text-[#78716c]">
                     {fidoRequirePin
+                      ? isMobile
+                        ? t(
+                            "Quem pegar a chave ainda precisa do PIN. A chave precisa já ter um PIN (defina-o no Yubico Authenticator ou no Windows).",
+                            "Whoever takes the key still needs the PIN. The key must already have a PIN (set it in Yubico Authenticator or on Windows)."
+                          )
+                        : t(
+                            "Quem pegar a chave ainda precisa do PIN. Se ela não tiver um, o Windows pede para criar.",
+                            "Whoever takes the key still needs the PIN. If it has none, Windows asks you to create one."
+                          )
+                      : isMobile
                       ? t(
-                          "Quem pegar a chave ainda precisa do PIN. Se ela não tiver um, o Windows pede para criar.",
-                          "Whoever takes the key still needs the PIN. If it has none, Windows asks you to create one."
+                          "Só faz diferença em chave sem PIN: basta encostá-la, e quem tiver a chave e uma cópia do cofre consegue abri-lo. Se a chave tem PIN, ele é pedido de qualquer forma, como no Windows. Se você criar um PIN nela depois, este método pode parar de abrir o cofre: cadastre a chave de novo.",
+                          "Only matters for a key with no PIN: holding it up is enough, and whoever has the key and a copy of the vault can open it. If the key has a PIN, it is asked anyway, as on Windows. If you set a PIN on it later, this method may stop opening the vault: register the key again."
                         )
                       : t(
                           "Só faz diferença em chave sem PIN: basta tocá-la, e quem tiver a chave e uma cópia do cofre consegue abri-lo. Se a chave tem PIN, o Windows pede o PIN de qualquer forma. Se você criar um PIN nela depois, este método pode parar de abrir o cofre: cadastre a chave de novo.",
@@ -750,10 +774,15 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                         )}
                   </p>
                   <p className="text-[11px] text-[#78716c]">
-                    {t(
-                      "O Windows pede a chave duas vezes no cadastro: uma para criar a credencial e outra para obter o segredo que abre o cofre.",
-                      "Windows asks for the key twice when registering: once to create the credential and once to get the secret that opens the vault."
-                    )}
+                    {isMobile
+                      ? t(
+                          "O cadastro tem duas etapas: uma cria a credencial e a outra obtém o segredo que abre o cofre. Por NFC, encoste a chave, afaste e encoste de novo; por USB, toque nela cada vez que piscar.",
+                          "Registering takes two steps: one creates the credential and the other gets the secret that opens the vault. Over NFC, hold the key up, move it away and hold it up again; over USB, touch it each time it blinks."
+                        )
+                      : t(
+                          "O Windows pede a chave duas vezes no cadastro: uma para criar a credencial e outra para obter o segredo que abre o cofre.",
+                          "Windows asks for the key twice when registering: once to create the credential and once to get the secret that opens the vault."
+                        )}
                   </p>
                   {caps && !caps.fido2Available && (
                     <p className="text-[11px] text-amber-700 font-medium">
@@ -771,7 +800,9 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                   className="w-full py-1.5 px-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold disabled:opacity-45"
                 >
                   {slotBusy === "fido2"
-                    ? t("Toque sua chave FIDO2...", "Touch your FIDO2 key...")
+                    ? isMobile
+                      ? t("Siga as instruções na tela...", "Follow the on-screen prompts...")
+                      : t("Toque sua chave FIDO2...", "Touch your FIDO2 key...")
                     : t("Cadastrar YubiKey / FIDO2", "Register YubiKey / FIDO2")}
                 </button>
               </div>

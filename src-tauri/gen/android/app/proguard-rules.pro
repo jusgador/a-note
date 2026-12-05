@@ -19,3 +19,16 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Called only from Rust through JNI (android_biometric.rs, android_keystore.rs,
+# android_fido2.rs): R8 sees no caller and would strip or rename these methods in the
+# release build.
+-keep class com.ricardo.anote.BiometricHelper {
+  public static *;
+}
+-keep class com.ricardo.anote.LocalSecretCipher {
+  public static *;
+}
+-keep class com.ricardo.anote.Fido2Helper {
+  public static *;
+}

@@ -74,7 +74,15 @@ fn load_token_store() -> CloudTokenStore {
     let Ok(raw) = dpapi::unprotect_bytes_b64(&encoded) else {
         return CloudTokenStore::default();
     };
-    serde_json::from_slice(&raw).unwrap_or_default()
+    let Ok(store) = serde_json::from_slice::<CloudTokenStore>(&raw) else {
+        return CloudTokenStore::default();
+    };
+    // Android up to v0.2.5 kept the tokens in plain base64: seal them now. If that fails they
+    // stay as they were and the next read tries again.
+    if dpapi::needs_reprotect(&encoded) {
+        let _ = save_token_store(&store);
+    }
+    store
 }
 
 fn save_token_store(store: &CloudTokenStore) -> Result<(), String> {

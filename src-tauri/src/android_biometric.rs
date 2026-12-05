@@ -8,6 +8,36 @@ mod imp {
     where
         F: FnOnce(&mut JNIEnv<'_>, &JClass<'_>) -> Result<R, String>,
     {
+        with_app_class("com.ricardo.anote.BiometricHelper", f)
+    }
+
+    /// The app's current locale as a BCP 47 tag ("pt-BR"), from `java.util.Locale`. Android sets
+    /// no LANG or LC_* variables, so this is the only way to know the system language.
+    pub(crate) fn default_locale_tag() -> Option<String> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let res = (|| -> jni::errors::Result<String> {
+            let locale = env
+                .call_static_method("java/util/Locale", "getDefault", "()Ljava/util/Locale;", &[])?
+                .l()?;
+            let tag = env
+                .call_method(&locale, "toLanguageTag", "()Ljava/lang/String;", &[])?
+                .l()?;
+            let tag: String = env.get_string(&JString::from(tag))?.into();
+            Ok(tag)
+        })();
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        res.ok()
+    }
+
+    /// Runs `f` with one of the app's own Kotlin classes, on a thread attached to the JVM.
+    pub(crate) fn with_app_class<F, R>(class_name: &str, f: F) -> Result<R, String>
+    where
+        F: FnOnce(&mut JNIEnv<'_>, &JClass<'_>) -> Result<R, String>,
+    {
         let ctx = ndk_context::android_context();
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
             .map_err(|e| format!("Falha ao acessar JavaVM Android: {}", e))?;
@@ -32,7 +62,7 @@ mod imp {
                 format!("JNI Context.getClassLoader falhou: {}", e)
             })?;
         let cls_name = env
-            .new_string("com.ricardo.anote.BiometricHelper")
+            .new_string(class_name)
             .map_err(|e| format!("JNI new_string falhou: {}", e))?;
         let helper_obj = env
             .call_method(
@@ -44,7 +74,7 @@ mod imp {
             .and_then(|v| v.l())
             .map_err(|e| {
                 let _ = env.exception_clear();
-                format!("JNI loadClass(BiometricHelper) falhou: {}", e)
+                format!("JNI loadClass({}) falhou: {}", class_name, e)
             })?;
         let helper_cls = JClass::from(helper_obj);
 
@@ -94,6 +124,14 @@ mod imp {
         });
     }
 
+    /// Why a biometric operation failed.
+    pub struct BiometricFailure {
+        pub message: String,
+        /// The Keystore key of the slot is gone for good (deleted, or invalidated by a new
+        /// fingerprint): this device's link to the slot can no longer open anything.
+        pub key_gone: bool,
+    }
+
     fn call_bio_crypto(
         method: &str,
         slot_id: &str,
@@ -101,7 +139,8 @@ mod imp {
         title: &str,
         subtitle: &str,
         cancel_label: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, BiometricFailure> {
+        let failure = |message: String, key_gone: bool| BiometricFailure { message, key_gone };
         let raw_reply = with_helper_class(|env, cls| {
             let j_slot = env.new_string(slot_id).map_err(|e| e.to_string())?;
             let j_payload = env.new_string(payload_b64).map_err(|e| e.to_string())?;
@@ -131,14 +170,20 @@ mod imp {
                 .map_err(|e| format!("Falha JNI ao ler resposta: {}", e))?
                 .into();
             Ok(reply)
-        })?;
+        })
+        .map_err(|e| failure(e, false))?;
 
         if let Some(ok_val) = raw_reply.strip_prefix("OK:") {
             Ok(ok_val.to_string())
         } else if let Some(err_val) = raw_reply.strip_prefix("ERR:") {
-            Err(err_val.to_string())
+            Err(failure(err_val.to_string(), false))
+        } else if let Some(gone) = raw_reply.strip_prefix("GONE:") {
+            Err(failure(gone.to_string(), true))
         } else {
-            Err(format!("Resposta biométrica inesperada: {}", raw_reply))
+            Err(failure(
+                format!("Resposta biométrica inesperada: {}", raw_reply),
+                false,
+            ))
         }
     }
 
@@ -158,6 +203,7 @@ mod imp {
             subtitle,
             cancel_label,
         )
+        .map_err(|f| f.message)
     }
 
     pub fn decrypt_with_biometric(
@@ -166,7 +212,7 @@ mod imp {
         title: &str,
         subtitle: &str,
         cancel_label: &str,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, BiometricFailure> {
         let b64 = call_bio_crypto(
             "decryptWithBiometric",
             slot_id,
@@ -175,11 +221,15 @@ mod imp {
             subtitle,
             cancel_label,
         )?;
-        B64.decode(b64.trim())
-            .map_err(|e| format!("Segredo biométrico decifrado inválido: {}", e))
+        B64.decode(b64.trim()).map_err(|e| BiometricFailure {
+            message: format!("Segredo biométrico decifrado inválido: {}", e),
+            key_gone: false,
+        })
     }
 }
 
+#[cfg(target_os = "android")]
+pub(crate) use imp::{default_locale_tag, with_app_class};
 #[cfg(target_os = "android")]
 pub use imp::{
     decrypt_with_biometric, delete_key, encrypt_with_biometric, get_device_model, is_available,

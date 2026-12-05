@@ -119,7 +119,9 @@ pub fn take_pending_main_action(state: State<AppState>) -> Option<PendingMainAct
         .and_then(|mut slot| slot.take())
 }
 
-#[tauri::command]
+// `async`: Argon2id runs here, and a plain command would run it on the main thread, freezing
+// the window (on Android, long enough for the system to report the app as not responding).
+#[tauri::command(async)]
 pub fn create_vault(
     app: AppHandle,
     state: State<AppState>,
@@ -483,7 +485,9 @@ pub fn read_blob(
     mgr.read_blob_b64(&vault_id, &hash).map_err(err_str)
 }
 
-#[tauri::command]
+// `async`: Argon2id runs here, and a plain command would run it on the main thread, freezing
+// the window (on Android, long enough for the system to report the app as not responding).
+#[tauri::command(async)]
 pub fn enable_vault_encryption(
     app: AppHandle,
     state: State<AppState>,
@@ -509,7 +513,9 @@ pub fn enable_vault_encryption(
     Ok(recovery_key)
 }
 
-#[tauri::command]
+// `async`: Argon2id runs here, and a plain command would run it on the main thread, freezing
+// the window (on Android, long enough for the system to report the app as not responding).
+#[tauri::command(async)]
 pub fn change_vault_password(
     app: AppHandle,
     state: State<AppState>,

@@ -33,12 +33,14 @@ import type {
 
 interface CreateVaultModalProps {
   defaultDir: string;
+  isMobile?: boolean;
   onClose: () => void;
   onCreated: (res: CreateVaultResponse) => void;
 }
 
 export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
   defaultDir,
+  isMobile = false,
   onClose,
   onCreated,
 }) => {
@@ -104,7 +106,7 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-md rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md max-h-full overflow-x-hidden overflow-y-auto rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50">
           <div className="flex items-center gap-2 font-bold text-[#422006]">
             <ShieldCheck className="w-5 h-5" />
@@ -168,7 +170,7 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => setMode("password")}
@@ -200,10 +202,15 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
                 {t("Chave física ou biometria", "Security key or biometrics")}
               </div>
               <p className="text-[11px] opacity-80 mt-0.5">
-                {t(
-                  "Criptografado; abre com YubiKey / FIDO2 ou Windows Hello, sem senha para digitar",
-                  "Encrypted; opens with YubiKey / FIDO2 or Windows Hello, no password to type"
-                )}
+                {isMobile
+                  ? t(
+                      "Criptografado; abre com YubiKey / FIDO2 (NFC ou USB) ou biometria, sem senha para digitar",
+                      "Encrypted; opens with YubiKey / FIDO2 (NFC or USB) or biometrics, no password to type"
+                    )
+                  : t(
+                      "Criptografado; abre com YubiKey / FIDO2 ou Windows Hello, sem senha para digitar",
+                      "Encrypted; opens with YubiKey / FIDO2 or Windows Hello, no password to type"
+                    )}
               </p>
             </button>
             <button
@@ -231,16 +238,26 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
           {mode === "passwordless" && (
             <div className="p-3 rounded-lg bg-white border border-[#d6cfc2] text-[11px] leading-relaxed text-[#44403c] space-y-1.5">
               <p>
-                {t(
-                  "O cofre é criptografado e recebe uma Chave de Recuperação. No passo seguinte você cadastra o método do dia a dia: chave física (YubiKey / FIDO2), Windows Hello ou biometria.",
-                  "The vault is encrypted and gets a Recovery Key. In the next step you add the everyday method: security key (YubiKey / FIDO2), Windows Hello or biometrics."
-                )}
+                {isMobile
+                  ? t(
+                      "O cofre é criptografado e recebe uma Chave de Recuperação. No passo seguinte você cadastra o método do dia a dia: chave física (YubiKey / FIDO2, por NFC ou USB) ou a biometria deste aparelho.",
+                      "The vault is encrypted and gets a Recovery Key. In the next step you add the everyday method: security key (YubiKey / FIDO2, over NFC or USB) or this device's biometrics."
+                    )
+                  : t(
+                      "O cofre é criptografado e recebe uma Chave de Recuperação. No passo seguinte você cadastra o método do dia a dia: chave física (YubiKey / FIDO2), Windows Hello ou biometria.",
+                      "The vault is encrypted and gets a Recovery Key. In the next step you add the everyday method: security key (YubiKey / FIDO2), Windows Hello or biometrics."
+                    )}
               </p>
               <p>
-                {t(
-                  "Como não existe senha, não há o que adivinhar a partir de uma cópia do arquivo. Em troca, a Chave de Recuperação é a única saída se você perder a chave física ou trocar de aparelho.",
-                  "As there is no password, there is nothing to guess from a copy of the file. In exchange, the Recovery Key is the only way out if you lose the security key or change devices."
-                )}
+                {isMobile
+                  ? t(
+                      "Como não existe senha, não há o que adivinhar a partir de uma cópia do arquivo. Em troca, a Chave de Recuperação é a única saída se você perder a chave física, trocar de aparelho, reinstalar o app ou cadastrar uma digital nova.",
+                      "As there is no password, there is nothing to guess from a copy of the file. In exchange, the Recovery Key is the only way out if you lose the security key, change devices, reinstall the app or enroll a new fingerprint."
+                    )
+                  : t(
+                      "Como não existe senha, não há o que adivinhar a partir de uma cópia do arquivo. Em troca, a Chave de Recuperação é a única saída se você perder a chave física ou trocar de aparelho.",
+                      "As there is no password, there is nothing to guess from a copy of the file. In exchange, the Recovery Key is the only way out if you lose the security key or change devices."
+                    )}
               </p>
             </div>
           )}
@@ -308,6 +325,7 @@ interface RecoveryKeyModalProps {
   recoveryKey: string;
   /** The vault has no password: the key is the only way in besides the methods added next. */
   passwordless?: boolean;
+  isMobile?: boolean;
   onConfirm: () => void;
 }
 
@@ -315,6 +333,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
   vaultName,
   recoveryKey,
   passwordless = false,
+  isMobile = false,
   onConfirm,
 }) => {
   const { t, locale } = useI18n();
@@ -329,7 +348,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-lg rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-full overflow-x-hidden overflow-y-auto rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl">
         <div className="flex items-center gap-2 px-5 py-3.5 bg-amber-200 border-b border-amber-400/50 text-[#422006] font-bold">
           <ShieldAlert className="w-5 h-5" />
           <span>
@@ -355,7 +374,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
           </p>
 
           <div className="p-4 rounded-lg bg-[#fffbeb] border-2 border-dashed border-amber-400 flex items-center justify-between gap-3">
-            <code className="text-sm font-mono font-bold tracking-wider text-[#422006] select-all break-all">
+            <code className="text-sm font-mono font-bold tracking-wider text-[#422006] select-all break-words">
               {recoveryKey}
             </code>
             <button
@@ -369,10 +388,15 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
 
           {passwordless && (
             <p className="text-sm text-[#44403c] leading-relaxed">
-              {t(
-                "Este cofre não tem senha. Se você perder a chave física, reinstalar o Windows ou trocar de aparelho, esta chave é a única forma de abrir o cofre. Ela não será exibida de novo: guarde-a fora deste aparelho.",
-                "This vault has no password. If you lose the security key, reinstall Windows or change devices, this key is the only way to open the vault. It will not be shown again: keep it outside this device."
-              )}
+              {isMobile
+                ? t(
+                    "Este cofre não tem senha. Se você perder a chave física, reinstalar o app, cadastrar uma digital nova ou trocar de aparelho, esta chave é a única forma de abrir o cofre. Ela não será exibida de novo: guarde-a fora deste aparelho.",
+                    "This vault has no password. If you lose the security key, reinstall the app, enroll a new fingerprint or change devices, this key is the only way to open the vault. It will not be shown again: keep it outside this device."
+                  )
+                : t(
+                    "Este cofre não tem senha. Se você perder a chave física, reinstalar o Windows ou trocar de aparelho, esta chave é a única forma de abrir o cofre. Ela não será exibida de novo: guarde-a fora deste aparelho.",
+                    "This vault has no password. If you lose the security key, reinstall Windows or change devices, this key is the only way to open the vault. It will not be shown again: keep it outside this device."
+                  )}
             </p>
           )}
 
@@ -454,7 +478,7 @@ export const PasswordlessSetupModal: React.FC<PasswordlessSetupModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-lg rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-full overflow-x-hidden overflow-y-auto rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl">
         <div className="flex items-center gap-2 px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50 text-[#422006] font-bold">
           <KeyRound className="w-5 h-5" />
           <span>
@@ -471,7 +495,7 @@ export const PasswordlessSetupModal: React.FC<PasswordlessSetupModalProps> = ({
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {!isMobile && (
+            {(!isMobile || caps?.fido2Available) && (
               <button
                 type="button"
                 disabled={busy !== null || (caps !== null && !caps.fido2Available)}
@@ -481,14 +505,21 @@ export const PasswordlessSetupModal: React.FC<PasswordlessSetupModalProps> = ({
                 <div className="flex items-center gap-1.5 text-xs font-bold text-violet-900">
                   <Usb className="w-4 h-4 text-violet-600" />
                   {busy === "fido2"
-                    ? t("Siga as janelas do Windows...", "Follow the Windows prompts...")
+                    ? isMobile
+                      ? t("Siga as instruções na tela...", "Follow the on-screen prompts...")
+                      : t("Siga as janelas do Windows...", "Follow the Windows prompts...")
                     : t("Chave física (YubiKey / FIDO2)", "Security key (YubiKey / FIDO2)")}
                 </div>
                 <p className="text-[11px] text-[#57534e] mt-1">
-                  {t(
-                    "Funciona em qualquer PC com Windows. O Windows pede a chave duas vezes no cadastro.",
-                    "Works on any Windows PC. Windows asks for the key twice when registering."
-                  )}
+                  {isMobile
+                    ? t(
+                        "Por NFC ou USB. A mesma chave abre o cofre no Windows e em outros celulares.",
+                        "Over NFC or USB. The same key opens the vault on Windows and other phones."
+                      )
+                    : t(
+                        "Funciona em qualquer PC com Windows. O Windows pede a chave duas vezes no cadastro.",
+                        "Works on any Windows PC. Windows asks for the key twice when registering."
+                      )}
                 </p>
               </button>
             )}
@@ -605,7 +636,7 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-md rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md max-h-full overflow-x-hidden overflow-y-auto rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50">
           <div className="flex items-center gap-2 font-bold text-[#422006]">
             <FolderOpen className="w-5 h-5" />
@@ -940,7 +971,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                       {isMobile ? t("Biometria", "Biometrics") : "Windows Hello"}
                     </span>
                   )}
-                  {!isMobile && hasFido2 && (
+                  {hasFido2 && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/10">
                       <Usb className="w-3 h-3" /> FIDO2 / YubiKey
                     </span>
@@ -985,7 +1016,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
             </button>
 
             {/* Quick 1-click hardware / biometric unlock buttons */}
-            {vault.encrypted && (hasWindowsHello || (!isMobile && hasFido2)) && (
+            {vault.encrypted && (hasWindowsHello || hasFido2) && (
               <div className="pt-2 border-t border-current/15 grid grid-cols-1 gap-2">
                 {hasWindowsHello && (
                   <button
@@ -1009,12 +1040,12 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                   </button>
                 )}
 
-                {!isMobile && hasFido2 && (
+                {hasFido2 && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleUnlockFido2()}
-                    className={`w-full py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 border transition disabled:opacity-50 ${
+                    className={`w-full py-2.5 sm:py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 border transition disabled:opacity-50 ${
                       isModern
                         ? "bg-violet-500/20 hover:bg-violet-500/30 border-violet-400/40 text-violet-100"
                         : "bg-violet-700 hover:bg-violet-800 border-violet-900/20 text-white"
@@ -1022,7 +1053,9 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                   >
                     <Usb className="w-4 h-4" />
                     {busyMode === "fido2"
-                      ? t("Toque sua chave FIDO2 / YubiKey...", "Touch your FIDO2 / YubiKey...")
+                      ? isMobile
+                        ? t("Encoste ou conecte a chave...", "Hold up or plug in the key...")
+                        : t("Toque sua chave FIDO2 / YubiKey...", "Touch your FIDO2 / YubiKey...")
                       : t("Desbloquear com FIDO2 / YubiKey", "Unlock with FIDO2 / YubiKey")}
                   </button>
                 )}
@@ -1106,7 +1139,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-md rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md max-h-full overflow-x-hidden overflow-y-auto rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50">
           <div className="flex items-center gap-2 font-bold text-[#422006]">
             <Archive className="w-5 h-5" />
@@ -1281,7 +1314,7 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-lg rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-full overflow-x-hidden overflow-y-auto rounded-xl bg-[#faf7f2] text-[#292524] border border-[#d6cfc2] shadow-2xl">
         <div className="flex items-center justify-between px-5 py-3.5 bg-rose-100 border-b border-rose-300/70">
           <div className="flex items-center gap-2 font-bold text-rose-950">
             <Trash2 className="w-5 h-5 text-rose-700" />

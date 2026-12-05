@@ -90,12 +90,53 @@ pub fn unprotect_bytes_b64(encoded: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+/// Marks a value sealed by the Android Keystore. Before it existed (up to v0.2.5) Android kept
+/// these values in plain base64, which never contains ':'.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const ANDROID_KEYSTORE_PREFIX: &str = "aks1:";
+
+/// The sealed part of a value written by the Android Keystore, or None for a legacy value.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn android_sealed_part(encoded: &str) -> Option<&str> {
+    encoded.trim().strip_prefix(ANDROID_KEYSTORE_PREFIX)
+}
+
+/// Whether a stored value predates the current protection and should be written again.
+pub fn needs_reprotect(encoded: &str) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android_sealed_part(encoded).is_none()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = encoded;
+        false
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn protect_bytes_b64(plaintext: &[u8]) -> Result<String, String> {
+    let sealed = crate::android_keystore::protect(plaintext)?;
+    Ok(format!("{}{}", ANDROID_KEYSTORE_PREFIX, sealed))
+}
+
+#[cfg(target_os = "android")]
+pub fn unprotect_bytes_b64(encoded: &str) -> Result<Vec<u8>, String> {
+    match android_sealed_part(encoded) {
+        Some(sealed) => crate::android_keystore::unprotect(sealed),
+        // Written by v0.2.5 or earlier: read it so the caller can seal it again
+        None => B64
+            .decode(encoded.trim())
+            .map_err(|e| format!("Erro ao decodificar segredo: {}", e)),
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 pub fn protect_bytes_b64(plaintext: &[u8]) -> Result<String, String> {
     Ok(B64.encode(plaintext))
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 pub fn unprotect_bytes_b64(encoded: &str) -> Result<Vec<u8>, String> {
     B64.decode(encoded.trim())
         .map_err(|e| format!("Erro ao decodificar segredo: {}", e))
@@ -112,5 +153,15 @@ mod tests {
         assert_ne!(protected.as_bytes(), secret);
         let recovered = unprotect_bytes_b64(&protected).expect("DPAPI unprotect");
         assert_eq!(recovered, secret);
+        assert!(!needs_reprotect(&protected));
+    }
+
+    #[test]
+    fn android_keystore_values_are_told_apart_from_legacy_base64() {
+        assert_eq!(android_sealed_part("aks1:QUJD"), Some("QUJD"));
+        assert_eq!(android_sealed_part(" aks1:QUJD\n"), Some("QUJD"));
+        // What v0.2.5 and earlier wrote on Android: the JSON in plain base64
+        let legacy = B64.encode(br#"{"googleDrive":null,"onedrive":null}"#);
+        assert_eq!(android_sealed_part(&legacy), None);
     }
 }

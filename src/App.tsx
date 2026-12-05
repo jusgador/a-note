@@ -1993,6 +1993,7 @@ export default function App() {
       {showCreateVault && (
         <CreateVaultModal
           defaultDir={defaultDir}
+          isMobile={isMobile}
           onClose={() => setShowCreateVault(false)}
           onCreated={(res) => {
             setShowCreateVault(false);
@@ -2027,6 +2028,7 @@ export default function App() {
           vaultName={pendingRecovery.vaultName}
           recoveryKey={pendingRecovery.recoveryKey}
           passwordless={Boolean(pendingRecovery.setupVaultId)}
+          isMobile={isMobile}
           onConfirm={() => {
             if (pendingRecovery.setupVaultId) {
               setPendingSetup({

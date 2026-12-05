@@ -1,4 +1,6 @@
 mod android_biometric;
+mod android_fido2;
+mod android_keystore;
 mod background;
 mod backup;
 mod cloud;
