@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 pub const VAULT_MAGIC: &str = "ANOTE_VAULT_V2";
 /// Still read; upgraded to `VAULT_MAGIC` the first time the vault is saved.
 pub const VAULT_MAGIC_V1: &str = "ANOTE_VAULT_V1";
-pub const VAULT_SCHEMA_VERSION: u32 = 2;
+/// 3: key slots record their Argon2id cost (`KeySlot::kdf`). Versions that read only 2 would
+/// derive with the old cost, fail, and drop the field when saving, so they must refuse the file.
+pub const VAULT_SCHEMA_VERSION: u32 = 3;
 
 /// Whether this version of the app may read and write a given `vault.snote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +156,18 @@ pub struct KeySlot {
     /// Machine or device identifier (e.g., PC name for `WindowsHello`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
+    /// Argon2id cost that wraps this slot. Absent on slots written before schema 3, which all
+    /// used `crypto::KDF_LEGACY`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kdf: Option<KdfParams>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KdfParams {
+    pub memory_kib: u32,
+    pub iterations: u32,
+    pub parallelism: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

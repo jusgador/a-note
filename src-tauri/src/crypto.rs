@@ -11,12 +11,34 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::models::{KeySlot, KeySlotKind};
+use crate::models::{KdfParams, KeySlot, KeySlotKind};
 
 pub const BLOB_MAGIC: &[u8; 8] = b"ANOBLOB1";
 const NONCE_LEN: usize = 24;
 const KEY_LEN: usize = 32;
 const SALT_LEN: usize = 16;
+
+/// Cost of every slot written before schema 3 (A Note 0.2.4 and earlier).
+pub const KDF_LEGACY: KdfParams = KdfParams {
+    memory_kib: 32 * 1024,
+    iterations: 3,
+    parallelism: 1,
+};
+
+/// Cost of new slots: 64 MiB, 3 passes (RFC 9106, second recommendation, with 1 lane so phones
+/// stay quick). Raising it later only needs a new constant: slots record their own cost.
+pub const KDF_CURRENT: KdfParams = KdfParams {
+    memory_kib: 64 * 1024,
+    iterations: 3,
+    parallelism: 1,
+};
+
+/// Costs accepted from a vault file. The file is not authenticated, so an absurd value could
+/// make unlocking exhaust memory or hang.
+const KDF_MAX_MEMORY_KIB: u32 = 1024 * 1024;
+const KDF_MIN_MEMORY_KIB: u32 = 8 * 1024;
+const KDF_MAX_ITERATIONS: u32 = 16;
+const KDF_MAX_PARALLELISM: u32 = 8;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -54,9 +76,26 @@ impl Dek {
     }
 }
 
-fn derive_kek(secret: &[u8], salt: &[u8]) -> Result<[u8; KEY_LEN], CryptoError> {
-    // 32 MiB, 3 iterations, 1 lane: strong Argon2id while keeping unlock snappy on Windows & Android
-    let params = Params::new(32 * 1024, 3, 1, Some(KEY_LEN))
+fn slot_kdf(slot: &KeySlot) -> KdfParams {
+    slot.kdf.unwrap_or(KDF_LEGACY)
+}
+
+/// Whether the slot was wrapped with a lower cost than this version uses for new slots.
+pub fn slot_kdf_is_outdated(slot: &KeySlot) -> bool {
+    let kdf = slot_kdf(slot);
+    kdf.memory_kib < KDF_CURRENT.memory_kib || kdf.iterations < KDF_CURRENT.iterations
+}
+
+fn derive_kek(secret: &[u8], salt: &[u8], kdf: KdfParams) -> Result<[u8; KEY_LEN], CryptoError> {
+    if !(KDF_MIN_MEMORY_KIB..=KDF_MAX_MEMORY_KIB).contains(&kdf.memory_kib)
+        || !(1..=KDF_MAX_ITERATIONS).contains(&kdf.iterations)
+        || !(1..=KDF_MAX_PARALLELISM).contains(&kdf.parallelism)
+    {
+        return Err(CryptoError::InvalidFormat(
+            "Parâmetros de Argon2id fora dos limites aceitos".into(),
+        ));
+    }
+    let params = Params::new(kdf.memory_kib, kdf.iterations, kdf.parallelism, Some(KEY_LEN))
         .map_err(|e| CryptoError::Kdf(e.to_string()))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut out = [0u8; KEY_LEN];
@@ -67,7 +106,8 @@ fn derive_kek(secret: &[u8], salt: &[u8]) -> Result<[u8; KEY_LEN], CryptoError> 
 }
 
 pub fn generate_recovery_key() -> String {
-    // 160 bits of entropy formatted as ANOTE-XXXX-XXXX-XXXX-XXXX-XXXX
+    // 24 symbols from a 32-symbol alphabet = 120 bits of entropy (256 is a multiple of 32, so
+    // `% 32` adds no bias), formatted as ANOTE-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut raw = [0u8; 24];
     OsRng.fill_bytes(&mut raw);
@@ -106,10 +146,33 @@ pub fn create_key_slot_bytes(
     kind: KeySlotKind,
     label: String,
 ) -> Result<KeySlot, CryptoError> {
+    wrap_key_slot(dek, secret_bytes, kind, label, KDF_CURRENT)
+}
+
+/// A slot as A Note 0.2.4 and earlier wrote it: legacy cost, no `kdf` field.
+#[cfg(test)]
+pub fn create_legacy_key_slot(
+    dek: &Dek,
+    secret: &str,
+    kind: KeySlotKind,
+    label: String,
+) -> Result<KeySlot, CryptoError> {
+    let mut slot = wrap_key_slot(dek, secret.as_bytes(), kind, label, KDF_LEGACY)?;
+    slot.kdf = None;
+    Ok(slot)
+}
+
+fn wrap_key_slot(
+    dek: &Dek,
+    secret_bytes: &[u8],
+    kind: KeySlotKind,
+    label: String,
+    kdf: KdfParams,
+) -> Result<KeySlot, CryptoError> {
     let mut salt = [0u8; SALT_LEN];
     OsRng.fill_bytes(&mut salt);
 
-    let mut kek = derive_kek(secret_bytes, &salt)?;
+    let mut kek = derive_kek(secret_bytes, &salt, kdf)?;
     let cipher = XChaCha20Poly1305::new((&kek).into());
     kek.zeroize();
 
@@ -133,6 +196,24 @@ pub fn create_key_slot_bytes(
         credential_id_b64: None,
         hmac_salt_b64: None,
         device_name: None,
+        kdf: Some(kdf),
+    })
+}
+
+/// The same slot (id, kind, label, device data) wrapped again at `KDF_CURRENT`, with a fresh
+/// salt and nonce. Keeping the id keeps revocations and merges between devices working.
+pub fn rewrap_key_slot_bytes(
+    slot: &KeySlot,
+    dek: &Dek,
+    secret_bytes: &[u8],
+) -> Result<KeySlot, CryptoError> {
+    let fresh = create_key_slot_bytes(dek, secret_bytes, slot.kind.clone(), slot.label.clone())?;
+    Ok(KeySlot {
+        salt_b64: fresh.salt_b64,
+        nonce_b64: fresh.nonce_b64,
+        wrapped_dek_b64: fresh.wrapped_dek_b64,
+        kdf: fresh.kdf,
+        ..slot.clone()
     })
 }
 
@@ -155,7 +236,7 @@ pub fn try_unwrap_key_slot_bytes(slot: &KeySlot, secret_bytes: &[u8]) -> Result<
         return Err(CryptoError::InvalidFormat("Nonce inválido no KeySlot".into()));
     }
 
-    let mut kek = derive_kek(secret_bytes, &salt)?;
+    let mut kek = derive_kek(secret_bytes, &salt, slot_kdf(slot))?;
     let cipher = XChaCha20Poly1305::new((&kek).into());
     kek.zeroize();
 
@@ -337,6 +418,71 @@ mod tests {
         let last = blob.len() - 1;
         blob[last] ^= 0xFF;
         assert!(decrypt_blob(&dek, &blob).is_err());
+    }
+
+    #[test]
+    fn slots_record_their_cost_and_old_slots_still_open() {
+        let dek = Dek::generate();
+        let new_slot =
+            create_key_slot(&dek, "senha", KeySlotKind::Password, "Senha".into()).unwrap();
+        assert_eq!(new_slot.kdf, Some(KDF_CURRENT));
+        assert!(!slot_kdf_is_outdated(&new_slot));
+
+        let old_slot =
+            create_legacy_key_slot(&dek, "senha", KeySlotKind::Password, "Senha".into()).unwrap();
+        assert_eq!(old_slot.kdf, None);
+        assert!(slot_kdf_is_outdated(&old_slot));
+        let from_old = try_unwrap_key_slot(&old_slot, "senha").unwrap();
+        assert_eq!(dek.as_bytes(), from_old.as_bytes());
+
+        // Written without `kdf`, a slot must not be readable at the new cost by mistake
+        let mut stripped = new_slot.clone();
+        stripped.kdf = None;
+        assert!(try_unwrap_key_slot(&stripped, "senha").is_err());
+    }
+
+    #[test]
+    fn rewrap_keeps_identity_and_raises_cost() {
+        let dek = Dek::generate();
+        let mut old_slot =
+            create_legacy_key_slot(&dek, "senha", KeySlotKind::Password, "Minha".into()).unwrap();
+        old_slot.device_name = Some("PC".into());
+
+        let new_slot = rewrap_key_slot_bytes(&old_slot, &dek, b"senha").unwrap();
+        assert_eq!(new_slot.id, old_slot.id);
+        assert_eq!(new_slot.label, old_slot.label);
+        assert_eq!(new_slot.created_at, old_slot.created_at);
+        assert_eq!(new_slot.device_name, old_slot.device_name);
+        assert_ne!(new_slot.salt_b64, old_slot.salt_b64);
+        assert_eq!(new_slot.kdf, Some(KDF_CURRENT));
+        let reopened = try_unwrap_key_slot(&new_slot, "senha").unwrap();
+        assert_eq!(dek.as_bytes(), reopened.as_bytes());
+    }
+
+    #[test]
+    fn absurd_cost_from_a_tampered_file_is_refused_before_deriving() {
+        let dek = Dek::generate();
+        let mut slot = create_key_slot(&dek, "senha", KeySlotKind::Password, "S".into()).unwrap();
+        for kdf in [
+            KdfParams { memory_kib: 64 * 1024 * 1024, ..KDF_CURRENT },
+            KdfParams { iterations: 1_000_000, ..KDF_CURRENT },
+            KdfParams { parallelism: 0, ..KDF_CURRENT },
+            KdfParams { memory_kib: 1, ..KDF_CURRENT },
+        ] {
+            slot.kdf = Some(kdf);
+            assert!(matches!(
+                try_unwrap_key_slot(&slot, "senha"),
+                Err(CryptoError::InvalidFormat(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn recovery_key_has_120_bits_in_six_groups() {
+        let key = generate_recovery_key();
+        let groups: Vec<&str> = key.trim_start_matches("ANOTE-").split('-').collect();
+        assert_eq!(groups.len(), 6);
+        assert!(groups.iter().all(|g| g.len() == 4));
     }
 
     #[test]

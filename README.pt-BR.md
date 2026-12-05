@@ -28,7 +28,7 @@ A maioria dos aplicativos de notas obriga você a depender de nuvens proprietár
 * **Backups portáteis cifrados (`.sbackup`):** exporte e restaure qualquer cofre em um único arquivo `.sbackup` com manifesto SHA-256 (detecta corrupção, não adulteração proposital), `vault.snote` e `blobs/*.sblob`, preservando 100% da criptografia.
 
 ### Arquitetura Criptográfica Zero-Knowledge
-* **Criptografia moderna:** derivação de chave com **Argon2id** (32 MiB de memória, 3 iterações) combinada com criptografia autenticada **XChaCha20-Poly1305**.
+* **Criptografia moderna:** derivação de chave com **Argon2id** (64 MiB de memória, 3 iterações) combinada com criptografia autenticada **XChaCha20-Poly1305**.
 * **Metadados também cifrados:** não apenas o texto das notas — títulos, tags, checklists e nomes de anexos permanecem cifrados dentro de `vault.snote`. Imagens e anexos são cifrados individualmente em `blobs/<sha256>.sblob`.
 * **Separação DEK / KEK com *Key Slots*:** uma chave aleatória de dados (DEK) cifra o cofre, enquanto *Key Slots* independentes protegem essa chave. Assim você pode trocar a senha-mestra ou adicionar/revogar métodos de desbloqueio instantaneamente, sem precisar re-cifrar notas ou anexos. A revogação é sincronizada com os seus outros dispositivos, mas não alcança cópias feitas antes: um backup antigo ou uma versão anterior guardada pelo provedor de nuvem ainda abre com a senha que tinha na época. A chave dos dados em si não é trocada; por isso revogar uma senha não protege contra quem já tinha essa senha e uma cópia do cofre.
 * **Múltiplos métodos de desbloqueio (*Key Slots*):**
@@ -107,6 +107,8 @@ Limites conhecidos da versão atual, para você decidir o que confiar a ela:
 * **Ativar a criptografia não é à prova de queda.** Faça um backup do cofre antes. Cópias feitas enquanto ele ainda era aberto (backups antigos, histórico de versões ou lixeira do provedor) continuam legíveis.
 * **O OneDrive guarda a cópia sem cifra.** Depois de ativar a criptografia num cofre sincronizado com o OneDrive, o `vault.snote` e os anexos anteriores vão para a lixeira do OneDrive, onde continuam legíveis. Esvazie a lixeira em onedrive.com depois. O Google Drive os apaga de vez.
 * **A senha mínima tem 4 caracteres.** Use uma longa: o arquivo do cofre pode ser atacado offline.
+* **Cópias antigas mantêm o custo antigo.** Cofres criados até a v0.2.4 usavam Argon2id com 32 MiB. A senha passa para 64 MiB na primeira vez que você destrava o cofre com ela; a chave de recuperação, na primeira vez que você a usa. Cópias anteriores do `vault.snote` (backups, histórico de versões da nuvem) continuam com o custo antigo. Depois dessa atualização, dispositivos com a v0.2.4 ou anterior não abrem mais o cofre até serem atualizados.
+* **A conexão com o Google Drive e o OneDrive usa TLS clássico** (sem troca de chaves pós-quântica). As notas já viajam cifradas; o que alguém que grave o tráfego hoje poderia ler no futuro são os tokens OAuth e os nomes e tamanhos dos arquivos. Desconectar e reconectar a conta invalida tokens antigos.
 * **Windows Hello** é uma confirmação na tela; o segredo que ele libera é protegido pelo Windows DPAPI (a sua conta do Windows), não por hardware biométrico.
 * **Android:** os tokens OAuth ficam sem cifra no armazenamento privado do app.
 * **A sincronização com a nuvem** foi testada em um dispositivo com contas reais do Google Drive e do OneDrive (v0.2.3). A sincronização entre dois dispositivos foi testada só contra um provedor simulado.

@@ -250,6 +250,7 @@ fn crossed_revocations_never_leave_a_vault_without_keys() {
         credential_id_b64: None,
         hmac_salt_b64: None,
         device_name: None,
+        kdf: None,
     };
     let revoked = [
         RevokedKeySlot {
@@ -992,8 +993,9 @@ fn unknown_files_are_not_taken_for_vaults() {
     assert_eq!(peek_vault_format(b"{\"magic\":\"OUTRO\",\"version\":1}"), VaultFormat::NotAVault);
     assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V1\",\"version\":1}"), VaultFormat::Supported);
     assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":2}"), VaultFormat::Supported);
+    assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":3}"), VaultFormat::Supported);
     assert_eq!(
-        peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":3,\"futuro\":[1,2]}"),
+        peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":4,\"futuro\":[1,2]}"),
         VaultFormat::TooNew
     );
 }
@@ -1029,4 +1031,57 @@ fn complete_cloud_file_that_cannot_be_read_is_never_overwritten() {
     let other = TestVault::new(Some(NEW_PASSWORD));
     assert!(v.merge(&other.file()).is_err());
     assert_eq!(v.file(), ours);
+}
+
+/// A vault saved by A Note 0.2.4: schema 2, both slots at the old Argon2id cost.
+#[test]
+fn old_slots_are_wrapped_again_at_the_new_cost_when_unlocked() {
+    use crate::crypto::{create_legacy_key_slot, slot_kdf_is_outdated, KDF_CURRENT};
+    const RECOVERY: &str = "ANOTE-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF";
+
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let dek = v.mgr.get_vault_dek_clone(&v.id).unwrap();
+    let mut env = v.envelope();
+    for slot in env.key_slots.iter_mut() {
+        let secret = match slot.kind {
+            KeySlotKind::Password => OLD_PASSWORD,
+            _ => RECOVERY,
+        };
+        let legacy = create_legacy_key_slot(&dek, secret, slot.kind.clone(), slot.label.clone())
+            .unwrap();
+        *slot = KeySlot {
+            id: slot.id.clone(),
+            ..legacy
+        };
+    }
+    env.version = 2;
+    v.write_file(&env);
+    let ids: Vec<String> = env.key_slots.iter().map(|s| s.id.clone()).collect();
+
+    assert!(v.opens_with(OLD_PASSWORD));
+    let env = v.envelope();
+    assert_eq!(env.version, VAULT_SCHEMA_VERSION);
+    assert_eq!(env.key_slots.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), ids);
+    let kind_kdf = |env: &VaultFileEnvelope, kind: KeySlotKind| {
+        env.key_slots.iter().find(|s| s.kind == kind).unwrap().kdf
+    };
+    assert_eq!(kind_kdf(&env, KeySlotKind::Password), Some(KDF_CURRENT));
+    // The recovery key was not typed, so it could not be wrapped again
+    assert_eq!(kind_kdf(&env, KeySlotKind::RecoveryKey), None);
+
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert!(v.opens_with(&RECOVERY.to_lowercase()));
+    let env = v.envelope();
+    assert!(env.key_slots.iter().all(|s| !slot_kdf_is_outdated(s)));
+    assert!(v.opens_with(RECOVERY));
+    assert!(!v.opens_with("senha-errada"));
+}
+
+/// Unlocking must not rewrite a vault whose slots are already at the current cost.
+#[test]
+fn unlocking_a_current_vault_does_not_rewrite_it() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let before = v.file();
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert_eq!(v.file(), before);
 }

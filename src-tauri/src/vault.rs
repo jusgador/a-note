@@ -10,7 +10,8 @@ use uuid::Uuid;
 use crate::backup;
 use crate::crypto::{
     create_key_slot, decrypt_blob, decrypt_payload_bytes, encrypt_blob, encrypt_payload_bytes,
-    generate_recovery_key, normalize_recovery_key, sha256_hex, try_unwrap_key_slot, CryptoError,
+    generate_recovery_key, normalize_recovery_key, rewrap_key_slot_bytes, sha256_hex,
+    slot_kdf_is_outdated, try_unwrap_key_slot, try_unwrap_key_slot_bytes, CryptoError,
     Dek, BLOB_MAGIC,
 };
 use crate::keyslots::UnwrappedKey;
@@ -494,7 +495,64 @@ impl VaultManager {
         }
 
         let key = unwrapped.ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
-        self.finish_unlock_vault(vault_id, envelope, Some(key), disk_hash)
+        let slot_id = key.slot_id.clone();
+        let summary = self.finish_unlock_vault(vault_id, envelope, Some(key), disk_hash)?;
+
+        // Only these two slots hold a secret a person chose or has to type; it is here in clear
+        // only now, so this is the one moment their Argon2id cost can be raised.
+        let used_secret = match self.unlocked_slot_kind(vault_id, &slot_id) {
+            Some(KeySlotKind::RecoveryKey) => normalized_rec.as_str(),
+            _ => raw_secret.as_str(),
+        };
+        self.upgrade_slot_kdf(vault_id, &slot_id, used_secret.as_bytes());
+        Ok(summary)
+    }
+
+    fn unlocked_slot_kind(&self, vault_id: &str, slot_id: &str) -> Option<KeySlotKind> {
+        let uv = self.unlocked.get(vault_id)?;
+        uv.envelope
+            .key_slots
+            .iter()
+            .find(|s| s.id == slot_id)
+            .map(|s| s.kind.clone())
+    }
+
+    /// Wraps the slot again at the current Argon2id cost if it is older. Best effort: the vault
+    /// is already open, and a failure here only leaves the old cost for the next unlock.
+    fn upgrade_slot_kdf(&mut self, vault_id: &str, slot_id: &str, secret: &[u8]) {
+        let Ok(vault_path) = self.get_vault_path(vault_id) else {
+            return;
+        };
+        let Some(uv) = self.unlocked.get_mut(vault_id) else {
+            return;
+        };
+        let Some(dek) = uv.dek.as_ref() else {
+            return;
+        };
+        let Some(pos) = uv.envelope.key_slots.iter().position(|s| s.id == slot_id) else {
+            return;
+        };
+        let old = &uv.envelope.key_slots[pos];
+        if !slot_kdf_is_outdated(old) {
+            return;
+        }
+        let Ok(new_slot) = rewrap_key_slot_bytes(old, dek, secret) else {
+            return;
+        };
+        // Never trade a working slot for one that does not open
+        let reopens = try_unwrap_key_slot_bytes(&new_slot, secret)
+            .map(|d| d.as_bytes() == dek.as_bytes())
+            .unwrap_or(false);
+        if !reopens {
+            return;
+        }
+        let previous = std::mem::replace(&mut uv.envelope.key_slots[pos], new_slot);
+        if persist_unlocked_vault(&vault_path, uv).is_err() {
+            // Keep memory equal to the file, so a later save does not depend on this attempt
+            if let Some(pos) = uv.envelope.key_slots.iter().position(|s| s.id == slot_id) {
+                uv.envelope.key_slots[pos] = previous;
+            }
+        }
     }
 
     fn mark_vault_encrypted(&mut self, vault_id: &str) -> Result<(), VaultError> {

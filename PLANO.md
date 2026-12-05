@@ -24,7 +24,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * Suporte a **múltiplos cofres** (criptografados ou abertos sem senha).
   * Nuvem prioritária: **Google Drive** e **OneDrive**.
 * **Segurança (*Zero-Knowledge* + *Key Slots*):**
-  * `Argon2id` (32 MiB, 3 iterações) + `XChaCha20-Poly1305` (DEK separada da KEK).
+  * `Argon2id` (64 MiB, 3 iterações; cada *Key Slot* grava o próprio custo em `kdf`, e slots de 32 MiB das versões até 0.2.4 são reembrulhados ao destravar com a senha ou a chave de recuperação) + `XChaCha20-Poly1305` (DEK separada da KEK). Formato do cofre: schema 3.
   * Estrutura de múltiplos *Key Slots* (`Password`, `RecoveryKey`, `Keyfile`, `WindowsHello`, `Fido2Hmac`).
   * Metadados (títulos, tags, nomes de anexos) permanecem cifrados.
 * **Atalhos Globais:** 100% personalizáveis, desativáveis individualmente e com detecção de conflitos no Windows.
@@ -125,6 +125,16 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 ---
 
 ## 4. Melhorias Futuras & Estudos em Análise
+
+### 🔍 Em reavaliação — TLS pós-quântico na sincronização com a nuvem
+> **Status:** não implementado. Registrado em 05/12/2026, depois do aviso conjunto NSA/CISA/ONCD (02/12/2026) pedindo aceleração da migração para criptografia pós-quântica. Reavaliar quando houver detalhes públicos do que motivou o aviso, ou na próxima atualização de dependências.
+
+* **Situação atual:** o `reqwest` 0.12 usa o rustls 0.23 com o provedor `ring`, que só negocia troca de chaves clássica (X25519/ECDHE). As conexões com o Google Drive e o OneDrive não usam o modo híbrido `X25519MLKEM768`.
+* **O que fica exposto ("harvest now, decrypt later"):** o conteúdo do cofre não, porque já viaja cifrado com XChaCha20-Poly1305 (simétrico, resistente a computador quântico). Ficariam legíveis no futuro, para quem gravar o tráfego hoje: os tokens OAuth (o *refresh token* pode valer por anos se não for revogado) e metadados (nomes, tamanhos e datas dos arquivos).
+* **O resto da criptografia não depende disso:** Argon2id, XChaCha20-Poly1305, SHA-256, DPAPI, Android Keystore e FIDO2 hmac-secret são simétricos ou locais. O A Note não usa ML-KEM/ML-DSA nem criptografia de chave pública para guardar as notas.
+* **Caminho provável:** atualizar para o `reqwest` 0.13 ou trocar o provedor do rustls para o `aws-lc-rs`, que oferece `X25519MLKEM768` e volta sozinho ao clássico quando o servidor não aceita. Não muda nada para o usuário nem exige configuração no Google Cloud ou no cadastro do app na Microsoft.
+* **Riscos a testar antes:** compilação do `aws-lc-sys` (código C) no Windows e, principalmente, no build cruzado do Android; tamanho do executável; mudanças de API no `cloud.rs`; confirmar, numa conexão real, qual grupo de troca de chaves foi negociado com cada provedor.
+* **Enquanto isso:** desconectar e reconectar a conta de nuvem de tempos em tempos invalida *refresh tokens* antigos.
 
 ### ✅ Otimização Aplicada — Desativação de GPU no WebView2 (`--disable-gpu`)
 > **Status:** Ativada em `src-tauri/src/lib.rs` (facilmente reversível).

@@ -28,7 +28,7 @@ Most note-taking apps force you into proprietary clouds, mandatory accounts, sub
 * **Portable encrypted backups (`.sbackup`):** Export and restore any vault as a single `.sbackup` archive containing a SHA-256 manifest (it detects corruption, not deliberate tampering), `vault.snote`, and `blobs/*.sblob` — keeping 100% of your encryption intact.
 
 ### Zero-Knowledge Cryptographic Architecture
-* **Modern cryptography:** Key derivation via **Argon2id** (32 MiB memory, 3 iterations) paired with authenticated encryption using **XChaCha20-Poly1305**.
+* **Modern cryptography:** Key derivation via **Argon2id** (64 MiB memory, 3 iterations) paired with authenticated encryption using **XChaCha20-Poly1305**.
 * **Encrypted metadata:** Not just note bodies — titles, tags, checklists, and attachment filenames are all encrypted inside `vault.snote`. Attachments are individually encrypted as content-addressed `blobs/<sha256>.sblob` files.
 * **DEK / KEK separation with Key Slots:** A random Data Encryption Key (DEK) encrypts your vault, while independent **Key Slots** wrap that DEK. This lets you change your master password or add/revoke unlock methods instantly without re-encrypting your notes or attachments. Revocation syncs to your other devices, but it cannot reach copies made earlier: an old backup or a previous version kept by your cloud provider still opens with the password it had at the time. The data key itself is not replaced, so revoking a password does not protect against someone who already had both that password and a copy of the vault.
 * **Flexible hardware & biometric unlock (Key Slots):**
@@ -107,6 +107,8 @@ Known limits of the current version, so you can decide what to trust it with:
 * **Enabling encryption is not crash-safe.** Back up the vault first. Copies made while it was still open (old backups, the provider's version history or recycle bin) stay readable.
 * **OneDrive keeps the unencrypted copy.** After you enable encryption on a vault synced to OneDrive, the earlier `vault.snote` and attachments go to the OneDrive recycle bin, where they stay readable. Empty the recycle bin at onedrive.com afterwards. Google Drive deletes them permanently.
 * **Minimum password length is 4 characters.** Use a long one: the vault file can be attacked offline.
+* **Old copies keep the old cost.** Vaults created up to v0.2.4 used Argon2id with 32 MiB. The password moves to 64 MiB the first time you unlock the vault with it; the recovery key, the first time you use it. Earlier copies of `vault.snote` (backups, cloud version history) keep the old cost. After this upgrade, devices running v0.2.4 or earlier can no longer open the vault until they are updated.
+* **The connection to Google Drive and OneDrive uses classical TLS** (no post-quantum key exchange). Notes already travel encrypted; what someone recording the traffic today could read in the future are the OAuth tokens and the names and sizes of the files. Disconnecting and reconnecting the account invalidates old tokens.
 * **Windows Hello** is a confirmation prompt; the secret it releases is protected by Windows DPAPI (your Windows account), not by biometric hardware.
 * **Android:** OAuth tokens are stored unencrypted in the app's private storage.
 * **Cloud sync** was tested on one device against real Google Drive and OneDrive accounts (v0.2.3). Syncing two devices was tested only against a simulated provider.
