@@ -56,10 +56,12 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
 
   const handlePickFolder = async () => {
     const picked = await pickFolderDialog(
-      t(
-        "Escolher pasta para o novo cofre (Local, Drive ou OneDrive)",
-        "Choose folder for the new vault (Local, Drive, or OneDrive)"
-      )
+      isMobile
+        ? t("Escolher pasta para o novo cofre", "Choose folder for the new vault")
+        : t(
+            "Escolher pasta para o novo cofre (Local, Drive ou OneDrive)",
+            "Choose folder for the new vault (Local, Drive, or OneDrive)"
+          )
     );
     if (picked) setFolderPath(picked);
   };
@@ -140,17 +142,19 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              {t(
-                "Pasta do Cofre (Local, Google Drive Desktop ou OneDrive)",
-                "Vault Folder (Local, Google Drive Desktop, or OneDrive)"
-              )}
+              {isMobile
+                ? t("Pasta do Cofre (opcional)", "Vault Folder (optional)")
+                : t(
+                    "Pasta do Cofre (Local, Google Drive Desktop ou OneDrive)",
+                    "Vault Folder (Local, Google Drive Desktop, or OneDrive)"
+                  )}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={folderPath}
                 onChange={(e) => setFolderPath(e.target.value)}
-                placeholder={`${defaultDir}\\${name.trim() || t("MeuCofre", "MyVault")}`}
+                placeholder={`${defaultDir}${isMobile ? "/" : "\\"}${name.trim() || t("MeuCofre", "MyVault")}`}
                 className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
               <button
@@ -163,10 +167,15 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-[#78716c] mt-1">
-              {t(
-                "Deixe em branco para salvar automaticamente em Documentos\\A Note.",
-                "Leave blank to save automatically in Documents\\A Note."
-              )}
+              {isMobile
+                ? t(
+                    "Deixe em branco para guardar o cofre no armazenamento interno do app, neste aparelho. Para tê-lo em outros aparelhos, ligue a sincronização em Configurações > Nuvem & Backup.",
+                    "Leave blank to keep the vault in the app's internal storage, on this device. To have it on other devices, turn on sync in Settings > Cloud & Backup."
+                  )
+                : t(
+                    "Deixe em branco para salvar automaticamente em Documentos\\A Note.",
+                    "Leave blank to save automatically in Documents\\A Note."
+                  )}
             </p>
           </div>
 
