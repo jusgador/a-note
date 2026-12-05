@@ -1,11 +1,13 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { unzipSync, strFromU8 } from "fflate";
+import { unzipSync, strFromU8, strToU8 } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import {
   decryptAttachment,
   decryptPayload,
+  keyfileSecret,
+  toHex,
   exportZip,
   openSource,
   unlockWithKeyfile,
@@ -89,6 +91,33 @@ describe("offline recovery page core", () => {
     expect(strFromU8(entries[att])).toBe(cred.attachmentText);
     const txt = names.find((n) => n.endsWith("Nota com anexo.txt"))!;
     expect(strFromU8(entries[txt])).toContain("Etiquetas: exemplo");
+  }, 60_000);
+
+  it("reaches the intermediate values credentials.json lists for people writing their own tool", async () => {
+    const source = folderSource();
+    const exp = cred.expected;
+    const keyfile = readFileSync(join(SAMPLE, cred.keyfile));
+    expect(toHex(await keyfileSecret(keyfile))).toBe(exp.keyfileSecretHex);
+    expect(toHex(await keyfileSecret(keyfile, cred.keyfilePassword))).toBe(exp.keyfilePlusPasswordSecretHex);
+    const opened = await unlockWithTyped(source.envelope, cred.password);
+    expect(opened?.slot.id).toBe(exp.passwordSlotId);
+    expect(toHex(opened!.dek)).toBe(exp.vaultKeyHex);
+    const att = decryptPayload(source.envelope, opened!.dek)
+      .notes.find((n) => n.title === exp.noteTitle)!.attachments[0];
+    expect(att.filename).toBe(exp.attachmentFilename);
+    expect(att.hash).toBe(exp.attachmentSha256);
+  }, 60_000);
+
+  it("takes an attachment left in clear in an encrypted vault only if its SHA-256 matches", async () => {
+    const real = folderSource();
+    const opened = await unlockWithTyped(real.envelope, cred.password);
+    const att = decryptPayload(real.envelope, opened!.dek).notes.find((n) => n.attachments.length)!.attachments[0];
+    const withBlob = (bytes: Uint8Array): Source => ({ envelope: real.envelope, blob: () => bytes });
+
+    const leftover = await decryptAttachment(withBlob(strToU8(cred.attachmentText)), opened!.dek, att);
+    expect(leftover?.intact).toBe(true);
+    expect(strFromU8(leftover!.data)).toBe(cred.attachmentText);
+    expect(await decryptAttachment(withBlob(strToU8("outro conteúdo")), opened!.dek, att)).toBeNull();
   }, 60_000);
 
   it("rejects files that are not a vault", () => {

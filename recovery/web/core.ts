@@ -260,13 +260,16 @@ export async function decryptAttachment(
   const raw = source.blob(att.hash);
   if (!raw) return null;
   let data = raw;
-  if (dek) {
-    if (decoder.decode(raw.subarray(0, 8)) !== BLOB_MAGIC) return null;
+  // An encrypted vault may still hold an attachment in clear (left over from the cloud or from
+  // an interrupted encryption): no header, and its SHA-256 is already its name
+  if (dek && decoder.decode(raw.subarray(0, 8)) === BLOB_MAGIC) {
     try {
       data = xchacha20poly1305(dek, raw.subarray(8, 32)).decrypt(raw.subarray(32));
     } catch {
       return null;
     }
+  } else if (dek && toHex(await sha256(raw)) !== att.hash) {
+    return null;
   }
   return { data, intact: toHex(await sha256(data)) === att.hash };
 }

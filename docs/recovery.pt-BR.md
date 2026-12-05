@@ -122,7 +122,8 @@ python anote_recovery.py sample\exemplo.sbackup -o teste
 A [seção 5](#5-o-formato-em-detalhe) descreve o formato inteiro. Qualquer linguagem com Argon2id
 e XChaCha20-Poly1305 (libsodium, por exemplo, que existe para quase todas) abre o cofre em
 algumas dezenas de linhas. O script Python e [`recovery/web/core.ts`](../recovery/web/core.ts)
-servem de referência.
+servem de referência, e o cofre de exemplo traz os valores esperados em cada passo, para conferir
+a sua ferramenta (veja [Conferindo a sua ferramenta](#conferindo-a-sua-ferramenta)).
 
 ---
 
@@ -163,8 +164,12 @@ Um cofre criado com "chave física ou biometria" não tem senha: lá, a chave de
 | Arquivo | O que é |
 | --- | --- |
 | `vault.snote` | JSON (UTF-8) com os métodos de desbloqueio e as notas cifradas |
-| `blobs/<sha256>.sblob` | um anexo cifrado; o nome é o SHA-256 do conteúdo **decifrado** |
+| `blobs/<sha256>.sblob` | um anexo (cifrado, se o cofre for cifrado); o nome é o SHA-256 do conteúdo **decifrado** |
 | `*.sbackup` | um ZIP comum com `manifest.json`, `vault.snote` e `blobs/<sha256>.sblob` |
+
+O `manifest.json` do `.sbackup` serve para conferir se a cópia está inteira: `magic` é
+`ANOTE_BACKUP_V1`, `vaultSha256` é o SHA-256 do `vault.snote` que está no ZIP e `blobHashes` lista
+os anexos. Ele não é necessário para abrir o cofre.
 
 ### `vault.snote`
 
@@ -180,8 +185,10 @@ Um cofre criado com "chave física ou biometria" não tem senha: lá, a chave de
 }
 ```
 
-Um cofre **aberto** (sem criptografia) tem `"encrypted": false` e as notas em claro no campo
-`plaintextPayload`. `ANOTE_VAULT_V1` é o formato anterior, igual para efeito de leitura.
+Um cofre **aberto** (sem criptografia) tem `"encrypted": false`, `keySlots` vazio e as notas em
+claro no campo `plaintextPayload`, no mesmo formato do passo 5 abaixo. Os anexos dele também estão
+em claro: o `.sblob` é o próprio arquivo, sem cabeçalho. `ANOTE_VAULT_V1` é o formato anterior,
+igual para efeito de leitura.
 
 Todo o base64 é o padrão (RFC 4648, com `+`, `/` e `=`).
 
@@ -243,10 +250,41 @@ Sem o campo `kdf` (cofres da versão 0.2.4 ou anteriores), use `memoryKib` 32768
      ]
    }
    ```
-   `deletedAt` preenchido quer dizer que a nota está na lixeira.
-6. Cada anexo está em `blobs/<hash>.sblob`: os 8 primeiros bytes são `ANOBLOB1`, os 24
-   seguintes são o nonce e o resto é o texto cifrado. Decifre com XChaCha20-Poly1305 e a chave do
-   cofre, sem dados associados. O SHA-256 do resultado tem de ser igual a `hash`.
+   `deletedAt` preenchido quer dizer que a nota está na lixeira; `archived: true`, que está
+   arquivada. `contentHtml` é a nota formatada (HTML do editor) e `plainText`, o mesmo texto sem
+   formatação. As imagens coladas na nota são anexos, não ficam dentro do HTML.
+
+   O JSON tem outros campos, que servem à sincronização entre aparelhos e **podem ser ignorados**
+   numa recuperação: no topo, `version`, `vaultId`, `updatedAt`, `deletedNotes` (notas apagadas
+   de vez, só o id e a data), `revokedKeySlots` (métodos revogados) e `keySlotSeals` (impressões
+   dos slots legítimos); em cada nota, `revision`, `edits`, `sortOrder` e `layoutAt`; em cada
+   anexo, `id`, `isImage` e `createdAt`. Uma versão futura pode acrescentar campos: ignore o que
+   não conhecer.
+6. Cada anexo está em `blobs/<hash>.sblob`. Se o arquivo começa com os 8 bytes `ANOBLOB1`, os 24
+   seguintes são o nonce e o resto é o texto cifrado: decifre com XChaCha20-Poly1305 e a chave do
+   cofre, sem dados associados. Se não começa, é um anexo que ficou em claro, comum numa pasta da
+   nuvem que já tinha o cofre antes de ele ser cifrado, ou depois de uma criptografia
+   interrompida (a sincronização do app cifra esses anexos quando os encontra): use o arquivo
+   como está. Nos dois casos, o SHA-256 do resultado tem de ser igual a `hash`; se não for, o anexo
+   está danificado.
+
+### Conferindo a sua ferramenta
+
+A pasta [`recovery/sample/`](../recovery/sample/) é um cofre gravado pelo próprio app, com dados
+fictícios. O `credentials.json` dela traz os segredos que o abrem e, em `expected`, o resultado
+de cada passo, para você descobrir em qual passo a sua ferramenta erra:
+
+| Campo de `expected` | O que deve dar |
+| --- | --- |
+| `passwordSlotId` | o `id` do slot `password` em `vault/vault.snote` |
+| `passwordKekHex` | o passo 3 nesse slot, com a senha `password` |
+| `keyfileSecretHex` | o segredo do arquivo `exemplo.skey` sozinho |
+| `keyfilePlusPasswordSecretHex` | o segredo do arquivo com a senha `keyfilePassword` |
+| `vaultKeyHex` | a chave do cofre (passo 4), a mesma em todos os slots |
+| `noteTitle`, `attachmentFilename`, `attachmentSha256` | a nota com anexo e o anexo, depois dos passos 5 e 6; o conteúdo do anexo é `attachmentText` |
+
+O mesmo cofre está em `exemplo.sbackup`, para testar a leitura do ZIP. A chave de recuperação
+`recoveryKey` também abre o cofre; experimente digitá-la em minúsculas e com espaços.
 
 Os testes em
 [`src-tauri/src/recovery_recipe_tests.rs`](../src-tauri/src/recovery_recipe_tests.rs) seguem

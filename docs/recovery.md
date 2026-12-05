@@ -120,7 +120,8 @@ python anote_recovery.py sample\exemplo.sbackup -o test
 [Section 5](#5-the-format-in-detail) describes the whole format. Any language with Argon2id and
 XChaCha20-Poly1305 (libsodium, for example, which exists for nearly all of them) opens the vault
 in a few dozen lines. The Python script and [`recovery/web/core.ts`](../recovery/web/core.ts)
-serve as references.
+serve as references, and the sample vault comes with the expected value of every step, to check
+your own tool (see [Checking your tool](#checking-your-tool)).
 
 ---
 
@@ -161,8 +162,12 @@ the only independent way out.
 | File | What it is |
 | --- | --- |
 | `vault.snote` | JSON (UTF-8) with the unlock methods and the encrypted notes |
-| `blobs/<sha256>.sblob` | one encrypted attachment; the name is the SHA-256 of the **decrypted** content |
+| `blobs/<sha256>.sblob` | one attachment (encrypted, if the vault is); the name is the SHA-256 of the **decrypted** content |
 | `*.sbackup` | an ordinary ZIP with `manifest.json`, `vault.snote` and `blobs/<sha256>.sblob` |
+
+The `.sbackup`'s `manifest.json` lets you check that the copy is whole: `magic` is
+`ANOTE_BACKUP_V1`, `vaultSha256` is the SHA-256 of the `vault.snote` inside the ZIP and
+`blobHashes` lists the attachments. It is not needed to open the vault.
 
 ### `vault.snote`
 
@@ -178,8 +183,10 @@ the only independent way out.
 }
 ```
 
-An **open** (unencrypted) vault has `"encrypted": false` and the notes in clear in
-`plaintextPayload`. `ANOTE_VAULT_V1` is the previous format, the same as far as reading goes.
+An **open** (unencrypted) vault has `"encrypted": false`, an empty `keySlots` and the notes in
+clear in `plaintextPayload`, in the same format as step 5 below. Its attachments are in clear
+too: the `.sblob` is the file itself, with no header. `ANOTE_VAULT_V1` is the previous format,
+the same as far as reading goes.
 
 All base64 is standard (RFC 4648, with `+`, `/` and `=`).
 
@@ -241,10 +248,41 @@ Without a `kdf` field (vaults from version 0.2.4 or earlier), use `memoryKib` 32
      ]
    }
    ```
-   A filled `deletedAt` means the note is in the trash.
-6. Each attachment is in `blobs/<hash>.sblob`: the first 8 bytes are `ANOBLOB1`, the next 24 are
-   the nonce and the rest is the ciphertext. Decrypt it with XChaCha20-Poly1305 and the vault
-   key, no associated data. The SHA-256 of the result must equal `hash`.
+   A filled `deletedAt` means the note is in the trash; `archived: true`, that it is archived.
+   `contentHtml` is the formatted note (the editor's HTML) and `plainText` the same text without
+   formatting. Images pasted into a note are attachments; they are not inside the HTML.
+
+   The JSON has other fields, used to sync between devices, that **can be ignored** when
+   recovering: at the top, `version`, `vaultId`, `updatedAt`, `deletedNotes` (permanently
+   deleted notes, only their id and date), `revokedKeySlots` (revoked methods) and
+   `keySlotSeals` (fingerprints of the genuine slots); in each note, `revision`, `edits`,
+   `sortOrder` and `layoutAt`; in each attachment, `id`, `isImage` and `createdAt`. A future
+   version may add fields: ignore what you do not know.
+6. Each attachment is in `blobs/<hash>.sblob`. If the file starts with the 8 bytes `ANOBLOB1`,
+   the next 24 are the nonce and the rest is the ciphertext: decrypt it with XChaCha20-Poly1305
+   and the vault key, no associated data. If it does not, it is an attachment left in clear,
+   common in a cloud folder that held the vault before it was encrypted, or after an interrupted
+   encryption (the app's sync encrypts such attachments when it finds them): use the file as it
+   is. Either way, the SHA-256 of the result must equal `hash`; if it does not, the attachment is
+   damaged.
+
+### Checking your tool
+
+The [`recovery/sample/`](../recovery/sample/) folder is a vault written by the app itself, with
+made-up data. Its `credentials.json` holds the secrets that open it and, under `expected`, the
+result of each step, so you can find which step your tool gets wrong:
+
+| `expected` field | What it should match |
+| --- | --- |
+| `passwordSlotId` | the `id` of the `password` slot in `vault/vault.snote` |
+| `passwordKekHex` | step 3 on that slot, with the password `password` |
+| `keyfileSecretHex` | the secret of the file `exemplo.skey` alone |
+| `keyfilePlusPasswordSecretHex` | the secret of the file with the password `keyfilePassword` |
+| `vaultKeyHex` | the vault key (step 4), the same in every slot |
+| `noteTitle`, `attachmentFilename`, `attachmentSha256` | the note with an attachment and the attachment, after steps 5 and 6; the attachment's content is `attachmentText` |
+
+The same vault is in `exemplo.sbackup`, to test reading the ZIP. The recovery key `recoveryKey`
+opens it too; try typing it in lower case and with spaces.
 
 The tests in
 [`src-tauri/src/recovery_recipe_tests.rs`](../src-tauri/src/recovery_recipe_tests.rs) follow these

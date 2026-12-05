@@ -259,12 +259,43 @@ fn write_recovery_sample() {
     fs::rename(vault_dir.join("exemplo.skey"), out.join("exemplo.skey")).unwrap();
     crate::backup::export_vault_to_sbackup(&vault_dir, "Exemplo", &out.join("exemplo.sbackup"))
         .unwrap();
+    // Intermediate values of the recipe, so someone writing their own tool can see which step
+    // goes wrong (docs/recovery.md, section 5)
+    let env: Value = serde_json::from_slice(&fs::read(vault_dir.join(VAULT_FILENAME)).unwrap()).unwrap();
+    let pass_slot = slots_of_kind(&env, "password")[0];
+    let kdf = &pass_slot["kdf"];
+    let mut kek = [0u8; 32];
+    Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        Params::new(
+            kdf["memoryKib"].as_u64().unwrap() as u32,
+            kdf["iterations"].as_u64().unwrap() as u32,
+            kdf["parallelism"].as_u64().unwrap() as u32,
+            Some(32),
+        )
+        .unwrap(),
+    )
+    .hash_password_into(PASSWORD.as_bytes(), &b64(&pass_slot["saltB64"]), &mut kek)
+    .unwrap();
+    let dek = recipe_unwrap(pass_slot, PASSWORD.as_bytes()).unwrap();
     let credentials = serde_json::json!({
         "password": PASSWORD,
         "recoveryKey": s.recovery_key,
         "keyfile": "exemplo.skey",
         "keyfilePassword": KEYFILE_2FA_PASSWORD,
         "attachmentText": String::from_utf8_lossy(ATTACHMENT),
+        "expected": {
+            "passwordSlotId": pass_slot["id"],
+            "passwordKekHex": hex::encode(kek),
+            "keyfileSecretHex": hex::encode(recipe_keyfile_secret(&s.keyfile, None)),
+            "keyfilePlusPasswordSecretHex":
+                hex::encode(recipe_keyfile_secret(&s.keyfile, Some(KEYFILE_2FA_PASSWORD))),
+            "vaultKeyHex": hex::encode(&dek),
+            "noteTitle": "Nota com anexo",
+            "attachmentFilename": "anexo.txt",
+            "attachmentSha256": hex::encode(Sha256::digest(ATTACHMENT)),
+        },
     });
     fs::write(
         out.join("credentials.json"),

@@ -207,12 +207,18 @@ def export(payload, source, dek, out):
                 missing += 1
                 print(t("Anexo ausente: %s", "Missing attachment: %s") % att.get("filename"))
                 continue
-            if dek is not None:
-                if data[:8] != b"ANOBLOB1":
-                    print(t("Anexo com cabeçalho inválido: %s", "Bad attachment header: %s")
-                          % att.get("filename"))
+            if dek is not None and data[:8] == b"ANOBLOB1":
+                try:
+                    data = xchacha_decrypt(dek, data[8:32], data[32:])
+                except Exception:
+                    print(t("Anexo danificado: %s", "Damaged attachment: %s") % att.get("filename"))
                     continue
-                data = xchacha_decrypt(dek, data[8:32], data[32:])
+            elif dek is not None and hashlib.sha256(data).hexdigest() != att["hash"]:
+                # Without the header it can only be an attachment left in clear (cloud leftover,
+                # interrupted encryption), whose SHA-256 is its name
+                print(t("Anexo com cabeçalho inválido: %s", "Bad attachment header: %s")
+                      % att.get("filename"))
+                continue
             if hashlib.sha256(data).hexdigest() != att["hash"]:
                 print(t("Aviso: o anexo %s não confere com o hash.",
                         "Warning: attachment %s does not match its hash.") % att.get("filename"))
