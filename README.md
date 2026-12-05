@@ -105,10 +105,11 @@ Known limits of the current version, so you can decide what to trust it with:
 * **Revoking is not re-keying.** Changing the password or removing an unlock method does not change the key that encrypts the data. Anyone who had the old password *and* a copy of the vault file can still read later versions they get hold of, and could forge changes to it.
 * **Someone who can write to the vault folder** cannot read an encrypted vault or add notes to it, but can damage it: delete or roll back files, or swap two encrypted attachments with each other.
 * **Enabling encryption is not crash-safe.** Back up the vault first. Copies made while it was still open (old backups, the provider's version history or recycle bin) stay readable.
+* **OneDrive keeps the unencrypted copy.** After you enable encryption on a vault synced to OneDrive, the earlier `vault.snote` and attachments go to the OneDrive recycle bin, where they stay readable. Empty the recycle bin at onedrive.com afterwards. Google Drive deletes them permanently.
 * **Minimum password length is 4 characters.** Use a long one: the vault file can be attacked offline.
 * **Windows Hello** is a confirmation prompt; the secret it releases is protected by Windows DPAPI (your Windows account), not by biometric hardware.
 * **Android:** OAuth tokens are stored unencrypted in the app's private storage.
-* **Cloud sync** was tested against a simulated provider, not yet against real Google Drive and OneDrive accounts.
+* **Cloud sync** was tested on one device against real Google Drive and OneDrive accounts (v0.2.3). Syncing two devices was tested only against a simulated provider.
 * **Compatibility:** vaults saved by v0.2.0 or later use a new file signature. v0.1.0 refuses to open them; update every device.
 
 ---

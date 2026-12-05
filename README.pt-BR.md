@@ -105,10 +105,11 @@ Limites conhecidos da versão atual, para você decidir o que confiar a ela:
 * **Revogar não é trocar a chave.** Mudar a senha ou remover um método de desbloqueio não muda a chave que cifra os dados. Quem tinha a senha antiga *e* uma cópia do arquivo do cofre continua lendo versões posteriores que conseguir obter, e poderia forjar alterações nele.
 * **Quem consegue gravar na pasta do cofre** não lê um cofre criptografado nem acrescenta notas a ele, mas pode danificá-lo: apagar arquivos, voltar a uma versão antiga ou trocar dois anexos cifrados entre si.
 * **Ativar a criptografia não é à prova de queda.** Faça um backup do cofre antes. Cópias feitas enquanto ele ainda era aberto (backups antigos, histórico de versões ou lixeira do provedor) continuam legíveis.
+* **O OneDrive guarda a cópia sem cifra.** Depois de ativar a criptografia num cofre sincronizado com o OneDrive, o `vault.snote` e os anexos anteriores vão para a lixeira do OneDrive, onde continuam legíveis. Esvazie a lixeira em onedrive.com depois. O Google Drive os apaga de vez.
 * **A senha mínima tem 4 caracteres.** Use uma longa: o arquivo do cofre pode ser atacado offline.
 * **Windows Hello** é uma confirmação na tela; o segredo que ele libera é protegido pelo Windows DPAPI (a sua conta do Windows), não por hardware biométrico.
 * **Android:** os tokens OAuth ficam sem cifra no armazenamento privado do app.
-* **A sincronização com a nuvem** foi testada contra um provedor simulado, ainda não contra contas reais do Google Drive e do OneDrive.
+* **A sincronização com a nuvem** foi testada em um dispositivo com contas reais do Google Drive e do OneDrive (v0.2.3). A sincronização entre dois dispositivos foi testada só contra um provedor simulado.
 * **Compatibilidade:** os cofres gravados pela v0.2.0 ou posterior usam uma assinatura de arquivo nova. A v0.1.0 se recusa a abri-los; atualize todos os dispositivos.
 
 ---
