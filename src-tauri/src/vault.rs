@@ -11,13 +11,15 @@ use crate::backup;
 use crate::crypto::{
     create_key_slot, decrypt_blob, decrypt_payload_bytes, encrypt_blob, encrypt_payload_bytes,
     generate_recovery_key, normalize_recovery_key, rewrap_key_slot_bytes, sha256_hex,
-    slot_kdf_is_outdated, try_unwrap_key_slot, try_unwrap_key_slot_bytes, unlock_order,
+    slot_kdf_cost, slot_kdf_is_outdated, try_unwrap_key_slot, try_unwrap_key_slot_bytes,
+    unlock_order,
     CryptoError, Dek, BLOB_MAGIC, MAX_KEY_SLOTS,
 };
 use crate::keyslots::UnwrappedKey;
 use crate::models::{
     AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudProvider,
-    CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, Note, NoteTombstone, RegistryFile,
+    CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, KeySlotSeal, Note,
+    NoteTombstone, RegistryFile,
     RevokedKeySlot, StickyWindowState, SyncMergeReport, VaultFileEnvelope, VaultPayload,
     VaultFormat, VaultRegistryEntry, VaultSummary, LEGACY_EDITS_KEY, VAULT_MAGIC,
     VAULT_SCHEMA_VERSION,
@@ -283,7 +285,7 @@ impl VaultManager {
             }
         };
 
-        let payload = VaultPayload {
+        let mut payload = VaultPayload {
             version: VAULT_SCHEMA_VERSION,
             vault_id: vault_id.clone(),
             updated_at: now.clone(),
@@ -317,6 +319,8 @@ impl VaultManager {
                 "Chave de Recuperação".to_string(),
             )?;
 
+            let key_slots: Vec<KeySlot> = pass_slot.into_iter().chain([rec_slot]).collect();
+            payload.key_slot_seals = seal_key_slots(&key_slots, &[]);
             let payload_bytes = serde_json::to_vec(&payload)?;
             let (nonce_b64, ciphertext_b64) = encrypt_payload_bytes(&dek, &payload_bytes)?;
 
@@ -325,7 +329,7 @@ impl VaultManager {
                 version: VAULT_SCHEMA_VERSION,
                 vault_id: vault_id.clone(),
                 encrypted: true,
-                key_slots: pass_slot.into_iter().chain([rec_slot]).collect(),
+                key_slots,
                 nonce_b64: Some(nonce_b64),
                 ciphertext_b64: Some(ciphertext_b64),
                 plaintext_payload: None,
@@ -637,8 +641,16 @@ impl VaultManager {
             (payload, None)
         } else {
             let key = key.ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
-            let payload = decrypt_envelope_payload(&envelope, &key.dek)?;
+            let mut payload = decrypt_envelope_payload(&envelope, &key.dek)?;
+            // The slot that has just released the vault key is genuine by that alone; the
+            // others only if the payload vouches for them
+            envelope.key_slots = sealed_key_slots(
+                envelope.key_slots,
+                &payload.key_slot_seals,
+                Some(&key.slot_id),
+            );
             envelope.key_slots = live_key_slots(envelope.key_slots, &payload.revoked_key_slots);
+            payload.key_slot_seals = seal_key_slots(&envelope.key_slots, &payload.key_slot_seals);
             if !envelope.key_slots.iter().any(|s| s.id == key.slot_id) {
                 return Err(VaultError::Invalid(
                     crate::i18n::tr(
@@ -723,6 +735,34 @@ impl VaultManager {
         }
         let info = KeySlotInfo::from(&slot);
         uv.envelope.key_slots.push(slot);
+        persist_unlocked_vault(&vault_path, uv)?;
+        Ok(info)
+    }
+
+    /// Changes the name shown for an unlock method. The new name is sealed with the slot, so
+    /// it reaches the other devices like any other change to the vault.
+    pub fn rename_key_slot(
+        &mut self,
+        vault_id: &str,
+        slot_id: &str,
+        label: &str,
+    ) -> Result<KeySlotInfo, VaultError> {
+        let label: String = label.trim().chars().take(60).collect();
+        if label.is_empty() {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr("Informe um nome.", "Please enter a name.").into(),
+            ));
+        }
+        let vault_path = self.get_vault_path(vault_id)?;
+        let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        let slot = uv
+            .envelope
+            .key_slots
+            .iter_mut()
+            .find(|s| s.id == slot_id)
+            .ok_or_else(|| VaultError::NotFound(format!("KeySlot {}", slot_id)))?;
+        slot.label = label;
+        let info = KeySlotInfo::from(&*slot);
         persist_unlocked_vault(&vault_path, uv)?;
         Ok(info)
     }
@@ -1119,6 +1159,7 @@ impl VaultManager {
                 VaultPayload {
                     deleted_notes: Vec::new(),
                     revoked_key_slots: Vec::new(),
+                    key_slot_seals: Vec::new(),
                     ..open
                 }
             }
@@ -1770,6 +1811,68 @@ fn revoke_key_slots<'a>(payload: &mut VaultPayload, ids: impl IntoIterator<Item 
     payload.updated_at = now;
 }
 
+/// What a seal covers: every field of the slot, as this version serializes it.
+pub fn slot_digest(slot: &KeySlot) -> String {
+    sha256_hex(&serde_json::to_vec(slot).unwrap_or_default())
+}
+
+/// The manifest for `slots`, sorted by id. A slot whose content is the one already sealed
+/// keeps its date; changed content is dated now. A slot never sealed before is dated by its
+/// creation: either it has just been created, or it comes from a vault older than the
+/// manifest, and then any version sealed since must win over it.
+fn seal_key_slots(slots: &[KeySlot], previous: &[KeySlotSeal]) -> Vec<KeySlotSeal> {
+    let now = Utc::now().to_rfc3339();
+    let mut seals: Vec<KeySlotSeal> = slots
+        .iter()
+        .map(|slot| {
+            let digest = slot_digest(slot);
+            let sealed_at = match previous.iter().find(|p| p.id == slot.id) {
+                Some(p) if p.digest == digest => p.sealed_at.clone(),
+                Some(_) => now.clone(),
+                None => slot.created_at.clone(),
+            };
+            KeySlotSeal {
+                id: slot.id.clone(),
+                digest,
+                sealed_at,
+            }
+        })
+        .collect();
+    seals.sort_by(|a, b| a.id.cmp(&b.id));
+    seals
+}
+
+/// Brings the manifest in line with the slots in memory, which are the genuine ones: they were
+/// checked when the vault was unlocked or merged, or changed here since.
+fn reseal_key_slots(uv: &mut UnlockedVault) {
+    uv.payload.key_slot_seals = if uv.envelope.encrypted {
+        seal_key_slots(&uv.envelope.key_slots, &uv.payload.key_slot_seals)
+    } else {
+        Vec::new()
+    };
+}
+
+fn is_sealed(slot: &KeySlot, seals: &[KeySlotSeal]) -> bool {
+    let digest = slot_digest(slot);
+    seals.iter().any(|s| s.id == slot.id && s.digest == digest)
+}
+
+/// The slots of a file the payload vouches for, plus `trusted` (the one that opened it). A
+/// payload with no manifest predates it: there is nothing to check its slots against.
+fn sealed_key_slots(
+    slots: Vec<KeySlot>,
+    seals: &[KeySlotSeal],
+    trusted: Option<&str>,
+) -> Vec<KeySlot> {
+    if seals.is_empty() {
+        return slots;
+    }
+    slots
+        .into_iter()
+        .filter(|s| trusted == Some(s.id.as_str()) || is_sealed(s, seals))
+        .collect()
+}
+
 /// Drops revoked slots. If two devices each revoked what the other one kept, nothing would be
 /// left and the vault could never be opened again; the slot revoked last is then preserved.
 fn live_key_slots(slots: Vec<KeySlot>, revoked: &[RevokedKeySlot]) -> Vec<KeySlot> {
@@ -2137,6 +2240,8 @@ pub fn merge_payloads_detailed(
         notes,
         deleted_notes,
         revoked_key_slots,
+        // Settled together with the slots themselves, in `merge_foreign_copy`
+        key_slot_seals: local.key_slot_seals.clone(),
     };
     (payload, stats)
 }
@@ -2147,41 +2252,92 @@ fn merge_foreign_copy(
     other_env: &VaultFileEnvelope,
     other_payload: &VaultPayload,
 ) -> MergeStats {
-    let (merged, mut stats) = merge_payloads_detailed(&uv.payload, other_payload);
-    let slots = merge_key_slots(
-        &uv.envelope.key_slots,
-        &other_env.key_slots,
+    // Changes made here since the last save get their date before being compared
+    reseal_key_slots(uv);
+    let local_seals = uv.payload.key_slot_seals.clone();
+    let (mut merged, mut stats) = merge_payloads_detailed(&uv.payload, other_payload);
+    let (slots, seals) = merge_key_slots(
+        (&uv.envelope.key_slots, &local_seals),
+        (&other_env.key_slots, &other_payload.key_slot_seals),
         &merged.revoked_key_slots,
     );
-    stats.local_had_newer |= !same_slot_ids(&slots, &other_env.key_slots);
-    stats.local_changed |= !same_slot_ids(&slots, &uv.envelope.key_slots);
+    // Also true when the other copy has no manifest yet: ours has to reach it
+    stats.local_had_newer |= seals != other_payload.key_slot_seals;
+    stats.local_changed |= seals != local_seals;
+    merged.key_slot_seals = seals;
     uv.payload = merged;
     uv.envelope.key_slots = slots;
     stats
 }
 
-fn merge_key_slots(
-    local_slots: &[KeySlot],
-    remote_slots: &[KeySlot],
-    revoked: &[RevokedKeySlot],
-) -> Vec<KeySlot> {
-    let mut merged: Vec<KeySlot> = local_slots.to_vec();
-    for r in remote_slots {
-        // The other copy's slots are not authenticated: they may add to ours up to the limit,
-        // never push ours out
-        if merged.len() >= MAX_KEY_SLOTS {
-            break;
-        }
-        if !merged.iter().any(|l| l.id == r.id) {
-            merged.push(r.clone());
-        }
+/// Which of two genuine versions of the same slot to keep. Both open with the same secret, so
+/// no choice can lock anyone out: the costlier derivation wins (a slot wrapped again must not
+/// be undone by a device that still holds the old one), then the one sealed later (a rename).
+fn newer_slot_version(a: (&KeySlot, &KeySlotSeal), b: (&KeySlot, &KeySlotSeal)) -> bool {
+    let key = |(slot, seal): (&KeySlot, &KeySlotSeal)| (slot_kdf_cost(slot), seal.digest.clone());
+    let (cost_a, digest_a) = key(a);
+    let (cost_b, digest_b) = key(b);
+    if cost_a != cost_b {
+        return cost_a > cost_b;
     }
-    live_key_slots(merged, revoked)
+    if a.1.sealed_at != b.1.sealed_at {
+        return is_later(&a.1.sealed_at, &b.1.sealed_at);
+    }
+    digest_a > digest_b
 }
 
-fn same_slot_ids(a: &[KeySlot], b: &[KeySlot]) -> bool {
-    let ids = |s: &[KeySlot]| s.iter().map(|k| k.id.clone()).collect::<HashSet<_>>();
-    ids(a) == ids(b)
+/// Merges the key slots of two copies of an encrypted vault, each given with its manifest.
+///
+/// Ours are genuine. The other copy's count only where its own payload, which we could
+/// decrypt, vouches for them: a slot added or altered by someone without the vault key is
+/// ignored, and so are all the slots of a copy that has no manifest.
+fn merge_key_slots(
+    (local_slots, local_seals): (&[KeySlot], &[KeySlotSeal]),
+    (remote_slots, remote_seals): (&[KeySlot], &[KeySlotSeal]),
+    revoked: &[RevokedKeySlot],
+) -> (Vec<KeySlot>, Vec<KeySlotSeal>) {
+    let seal_of = |slot: &KeySlot, seals: &[KeySlotSeal]| {
+        let digest = slot_digest(slot);
+        seals
+            .iter()
+            .find(|s| s.id == slot.id && s.digest == digest)
+            .cloned()
+    };
+    let mut merged: Vec<(KeySlot, KeySlotSeal)> = local_slots
+        .iter()
+        .filter_map(|slot| Some((slot.clone(), seal_of(slot, local_seals)?)))
+        .collect();
+
+    for remote in remote_slots {
+        let Some(remote_seal) = seal_of(remote, remote_seals) else {
+            continue;
+        };
+        let Some(pos) = merged.iter().position(|(l, _)| l.id == remote.id) else {
+            if merged.len() < MAX_KEY_SLOTS {
+                merged.push((remote.clone(), remote_seal));
+            }
+            continue;
+        };
+        let (local, local_seal) = &mut merged[pos];
+        if local_seal.digest == remote_seal.digest {
+            // Same content sealed at different moments: both devices settle on one date
+            if is_later(&local_seal.sealed_at, &remote_seal.sealed_at) {
+                local_seal.sealed_at = remote_seal.sealed_at;
+            }
+        } else if newer_slot_version((remote, &remote_seal), (local, local_seal)) {
+            *local = remote.clone();
+            *local_seal = remote_seal;
+        }
+    }
+
+    let live = live_key_slots(merged.iter().map(|(s, _)| s.clone()).collect(), revoked);
+    let mut seals: Vec<KeySlotSeal> = merged
+        .into_iter()
+        .filter(|(slot, _)| live.iter().any(|l| l.id == slot.id))
+        .map(|(_, seal)| seal)
+        .collect();
+    seals.sort_by(|a, b| a.id.cmp(&b.id));
+    (live, seals)
 }
 
 fn parse_envelope(bytes: &[u8]) -> Option<VaultFileEnvelope> {
@@ -2367,6 +2523,7 @@ fn persist_unlocked_vault_raw(vault_dir: &Path, uv: &mut UnlockedVault) -> Resul
     uv.envelope.magic = VAULT_MAGIC.to_string();
     uv.envelope.version = VAULT_SCHEMA_VERSION;
     uv.payload.version = VAULT_SCHEMA_VERSION;
+    reseal_key_slots(uv);
     if uv.envelope.encrypted {
         let dek = uv.dek.as_ref().ok_or(VaultError::Locked)?;
         let bytes = serde_json::to_vec(&uv.payload)?;
@@ -2416,21 +2573,26 @@ fn write_envelope(path: &Path, env: &VaultFileEnvelope) -> Result<String, VaultE
     Ok(hash)
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
     use std::io::Write;
 
     let tmp_path = path.with_extension("tmp");
-    {
+    let written = (|| {
         let mut tmp = fs::File::create(&tmp_path)?;
         tmp.write_all(bytes)?;
         // On disk before it takes the old file's place, so a crash leaves either the old
         // content or the new one, never a cut file.
         tmp.sync_all()?;
+        drop(tmp);
+        // `rename` replaces an existing destination in one step, on Windows too. The old file
+        // is never deleted first: that left a moment with no vault file at all.
+        fs::rename(&tmp_path, path)
+    })();
+    if written.is_err() {
+        // Read-only or locked destination: do not leave a copy of the content lying around
+        let _ = fs::remove_file(&tmp_path);
     }
-    // `rename` replaces an existing destination in one step, on Windows too. The old file is
-    // never deleted first: that left a moment with no vault file at all.
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+    Ok(written?)
 }
 
 fn load_registry_file() -> Option<RegistryFile> {

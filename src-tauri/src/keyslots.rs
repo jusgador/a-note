@@ -203,7 +203,8 @@ fn save_hello_store(store: &HashMap<String, String>) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
+    // A cut file would lose every Windows Hello / biometrics link of this device
+    crate::vault::atomic_write(&path, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub fn has_local_biometric_slot_for(slots: &[crate::models::KeySlotInfo]) -> bool {

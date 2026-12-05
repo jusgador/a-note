@@ -132,6 +132,20 @@ impl Drop for TestVault {
     }
 }
 
+/// The same file as a version older than the key slot manifest would have written it.
+fn without_manifest(v: &TestVault, env: &VaultFileEnvelope) -> VaultFileEnvelope {
+    let dek = v.mgr.get_vault_dek_clone(&v.id).unwrap();
+    let mut payload = decrypt_envelope_payload(env, &dek).unwrap();
+    payload.key_slot_seals.clear();
+    let (nonce, ciphertext) =
+        encrypt_payload_bytes(&dek, &serde_json::to_vec(&payload).unwrap()).unwrap();
+    VaultFileEnvelope {
+        nonce_b64: Some(nonce),
+        ciphertext_b64: Some(ciphertext),
+        ..env.clone()
+    }
+}
+
 /// What someone able to write to the synced folder, but without any key, can produce.
 fn forge_open_copy(env: &VaultFileEnvelope, notes: Vec<Note>) -> VaultFileEnvelope {
     VaultFileEnvelope {
@@ -264,11 +278,15 @@ fn crossed_revocations_never_leave_a_vault_without_keys() {
         },
     ];
     let ids = |s: Vec<KeySlot>| s.into_iter().map(|k| k.id).collect::<Vec<_>>();
+    let (x, y) = ([slot("x")], [slot("y")]);
+    let (seal_x, seal_y) = (seal_key_slots(&x, &[]), seal_key_slots(&y, &[]));
     // Each device kept a different slot: both must settle on the same one
-    let from_a = merge_key_slots(&[slot("x")], &[slot("y")], &revoked);
-    let from_b = merge_key_slots(&[slot("y")], &[slot("x")], &revoked);
+    let (from_a, seals_a) = merge_key_slots((&x, &seal_x), (&y, &seal_y), &revoked);
+    let (from_b, seals_b) = merge_key_slots((&y, &seal_y), (&x, &seal_x), &revoked);
     assert_eq!(ids(from_a), vec!["y"]);
     assert_eq!(ids(from_b), vec!["y"]);
+    assert_eq!(seals_a, seals_b);
+    assert_eq!(seals_a, seal_y);
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,6 +1074,7 @@ fn old_slots_are_wrapped_again_at_the_new_cost_when_unlocked() {
         };
     }
     env.version = 2;
+    let env = without_manifest(&v, &env);
     v.write_file(&env);
     let ids: Vec<String> = env.key_slots.iter().map(|s| s.id.clone()).collect();
 
@@ -1116,9 +1135,123 @@ fn forged_slots_cannot_crowd_the_vault_or_push_real_ones_out() {
     env.key_slots.splice(0..0, forged);
     b.merge(&serde_json::to_vec(&env).unwrap()).unwrap();
 
-    let kept = b.envelope().key_slots;
-    assert_eq!(kept.len(), MAX_KEY_SLOTS);
-    assert!(real.iter().all(|id| kept.iter().any(|s| &s.id == id)));
+    // The copy's own payload does not vouch for them: none gets in
+    let kept: Vec<String> = b.envelope().key_slots.into_iter().map(|s| s.id).collect();
+    assert_eq!(kept, real);
+
+    // Nor from a copy with no manifest at all, where nothing can be checked
+    b.merge(&serde_json::to_vec(&without_manifest(&a, &env)).unwrap()).unwrap();
+    let kept: Vec<String> = b.envelope().key_slots.into_iter().map(|s| s.id).collect();
+    assert_eq!(kept, real);
+}
+
+#[test]
+fn a_file_cannot_bring_forged_or_altered_slots_into_the_vault_it_opens() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    v.mgr.lock_vault(&v.id);
+    let mut env = v.envelope();
+    let recovery_id = env.key_slots[1].id.clone();
+    // A forged slot, and a real one whose visible data was changed
+    let forged = forged_slot(&env.key_slots[0], 0);
+    env.key_slots.push(forged);
+    env.key_slots[1].label = "Clique aqui".into();
+    v.write_file(&env);
+
+    assert!(v.opens_with(OLD_PASSWORD));
+    let slots = v.mgr.list_key_slots(&v.id).unwrap();
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].kind, KeySlotKind::Password);
+
+    // Neither is written back: the next save holds only what was checked
+    let n = v.first_note();
+    v.mgr.save_note(&v.id, n).unwrap();
+    assert!(!v.envelope().key_slots.iter().any(|s| s.id == recovery_id));
+}
+
+#[test]
+fn a_slot_wrapped_again_reaches_devices_that_never_type_the_password() {
+    use crate::crypto::{create_legacy_key_slot, KDF_CURRENT};
+    const RECOVERY: &str = "ANOTE-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF";
+
+    // A vault as 0.2.4 left it: schema 2, 32 MiB slots, no manifest
+    let mut a = TestVault::new(Some(OLD_PASSWORD));
+    let dek = a.mgr.get_vault_dek_clone(&a.id).unwrap();
+    let mut env = a.envelope();
+    for slot in env.key_slots.iter_mut() {
+        let secret = if slot.kind == KeySlotKind::Password { OLD_PASSWORD } else { RECOVERY };
+        let legacy =
+            create_legacy_key_slot(&dek, secret, slot.kind.clone(), slot.label.clone()).unwrap();
+        *slot = KeySlot { id: slot.id.clone(), created_at: slot.created_at.clone(), ..legacy };
+    }
+    env.version = 2;
+    let env = without_manifest(&a, &env);
+    a.write_file(&env);
+    a.mgr.lock_vault(&a.id);
+    let password_id = env.key_slots[0].id.clone();
+    let recovery_id = env.key_slots[1].id.clone();
+    let password_kdf = |v: &TestVault| {
+        v.envelope().key_slots.iter().find(|s| s.id == password_id).unwrap().kdf
+    };
+
+    // B opens it the way Windows Hello or biometrics would: the password is never typed there
+    let mut b = a.clone_to_other_device(None);
+    let (b_env, hash) = b.mgr.read_vault_envelope_with_hash(&b.id).unwrap();
+    let key = UnwrappedKey { dek: dek.clone(), slot_id: recovery_id };
+    b.mgr.finish_unlock_vault(&b.id, b_env, Some(key), hash).unwrap();
+
+    // A unlocks with the password: the slot is wrapped again at the current cost
+    assert!(a.opens_with(OLD_PASSWORD));
+    assert_eq!(password_kdf(&a), Some(KDF_CURRENT));
+
+    // B takes the new version instead of keeping its 32 MiB one...
+    b.merge(&a.file()).unwrap();
+    assert_eq!(password_kdf(&b), Some(KDF_CURRENT));
+    // ...so what B uploads later does not undo it, for A or for a new device
+    let n = b.first_note();
+    b.mgr.save_note(&b.id, n).unwrap();
+    assert_eq!(password_kdf(&b), Some(KDF_CURRENT));
+    assert!(!a.merge(&b.file()).unwrap().should_upload);
+    assert_eq!(password_kdf(&a), Some(KDF_CURRENT));
+    assert!(b.opens_with(OLD_PASSWORD));
+}
+
+#[test]
+fn renaming_an_unlock_method_reaches_the_other_device() {
+    let mut a = TestVault::new(Some(OLD_PASSWORD));
+    let mut b = a.clone_to_other_device(Some(OLD_PASSWORD));
+    let id = a.envelope().key_slots[0].id.clone();
+    pause();
+    a.mgr.rename_key_slot(&a.id, &id, "  Senha de casa  ").unwrap();
+    assert!(a.mgr.rename_key_slot(&a.id, &id, "   ").is_err());
+
+    assert!(!b.merge(&a.file()).unwrap().should_upload);
+    let label = |v: &TestVault| v.envelope().key_slots.into_iter().find(|s| s.id == id).unwrap().label;
+    assert_eq!(label(&b), "Senha de casa");
+    // And the device that renamed is not asked to take the old name back
+    let n = b.first_note();
+    b.mgr.save_note(&b.id, n).unwrap();
+    a.merge(&b.file()).unwrap();
+    assert_eq!(label(&a), "Senha de casa");
+    assert!(a.opens_with(OLD_PASSWORD) && b.opens_with(OLD_PASSWORD));
+}
+
+#[test]
+fn two_devices_end_up_with_the_same_manifest() {
+    let mut a = TestVault::new(Some(OLD_PASSWORD));
+    let mut b = a.clone_to_other_device(Some(OLD_PASSWORD));
+    let model = a.envelope().key_slots[0].clone();
+    a.mgr.add_key_slot(&a.id, KeySlot { id: "de-a".into(), ..model.clone() }).unwrap();
+    b.mgr.add_key_slot(&b.id, KeySlot { id: "de-b".into(), ..model }).unwrap();
+
+    assert!(b.merge(&a.file()).unwrap().should_upload);
+    assert!(!a.merge(&b.file()).unwrap().should_upload);
+    assert!(!b.merge(&a.file()).unwrap().should_upload);
+    let seals = |v: &TestVault| {
+        let dek = v.mgr.get_vault_dek_clone(&v.id).unwrap();
+        decrypt_envelope_payload(&v.envelope(), &dek).unwrap().key_slot_seals
+    };
+    assert_eq!(seals(&a), seals(&b));
+    assert_eq!(seals(&a).len(), 4);
 }
 
 #[test]

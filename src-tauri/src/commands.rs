@@ -1153,6 +1153,23 @@ pub async fn unlock_vault_with_fido2(
 }
 
 #[tauri::command]
+pub fn rename_vault_key_slot(
+    app: AppHandle,
+    state: State<AppState>,
+    vault_id: String,
+    slot_id: String,
+    label: String,
+) -> Result<KeySlotInfo, String> {
+    let info = {
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        mgr.rename_key_slot(&vault_id, &slot_id, &label)
+            .map_err(err_str)?
+    };
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
+    Ok(info)
+}
+
+#[tauri::command]
 pub fn remove_vault_key_slot(
     app: AppHandle,
     state: State<AppState>,

@@ -93,15 +93,18 @@ pub fn slot_kdf_is_outdated(slot: &KeySlot) -> bool {
     kdf.memory_kib < KDF_CURRENT.memory_kib || kdf.iterations < KDF_CURRENT.iterations
 }
 
+/// Work one derivation of this slot costs: memory times passes.
+pub fn slot_kdf_cost(slot: &KeySlot) -> u64 {
+    let kdf = slot_kdf(slot);
+    u64::from(kdf.memory_kib) * u64::from(kdf.iterations)
+}
+
 /// The slots an unlock attempt will try, cheapest first and at most `MAX_KEY_SLOTS`. A slot
 /// forged with the highest accepted cost is then derived only after every ordinary one failed,
 /// so it cannot delay the right password.
 pub fn unlock_order<'a>(slots: impl IntoIterator<Item = &'a KeySlot>) -> Vec<&'a KeySlot> {
     let mut ordered: Vec<&KeySlot> = slots.into_iter().collect();
-    ordered.sort_by_key(|slot| {
-        let kdf = slot_kdf(slot);
-        u64::from(kdf.memory_kib) * u64::from(kdf.iterations)
-    });
+    ordered.sort_by_key(|slot| slot_kdf_cost(slot));
     ordered.truncate(MAX_KEY_SLOTS);
     ordered
 }
@@ -126,10 +129,12 @@ fn derive_kek(secret: &[u8], salt: &[u8], kdf: KdfParams) -> Result<[u8; KEY_LEN
 }
 
 pub fn generate_recovery_key() -> String {
-    // 24 symbols from a 32-symbol alphabet = 120 bits of entropy (256 is a multiple of 32, so
-    // `% 32` adds no bias), formatted as ANOTE-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
+    // 32 symbols from a 32-symbol alphabet = 160 bits of entropy (256 is a multiple of 32, so
+    // `% 32` adds no bias), formatted as ANOTE- followed by eight groups of four. Keys made
+    // up to 0.2.4 have six groups (120 bits) and keep working: any length is accepted.
+    // 160 bits leave 80 against a quantum search, where 120 left 60.
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let mut raw = [0u8; 24];
+    let mut raw = [0u8; 32];
     OsRng.fill_bytes(&mut raw);
     let chars: Vec<char> = raw
         .iter()
@@ -528,11 +533,18 @@ mod tests {
     }
 
     #[test]
-    fn recovery_key_has_120_bits_in_six_groups() {
+    fn recovery_key_has_160_bits_in_eight_groups_and_older_ones_still_open() {
         let key = generate_recovery_key();
         let groups: Vec<&str> = key.trim_start_matches("ANOTE-").split('-').collect();
-        assert_eq!(groups.len(), 6);
+        assert_eq!(groups.len(), 8);
         assert!(groups.iter().all(|g| g.len() == 4));
+
+        // A key as generated up to 0.2.4
+        let dek = Dek::generate();
+        let old_key = "ANOTE-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF";
+        let slot = create_key_slot(&dek, old_key, KeySlotKind::RecoveryKey, "R".into()).unwrap();
+        let typed = normalize_recovery_key(" anote-aaaa-bbbb-cccc-dddd-eeee-ffff ");
+        assert!(try_unwrap_key_slot(&slot, &typed).is_ok());
     }
 
     #[test]

@@ -225,6 +225,8 @@ export const api = {
       vaultId,
       slotIdHint: slotIdHint ?? null,
     }),
+  renameVaultKeySlot: (vaultId: string, slotId: string, label: string) =>
+    invoke<KeySlotInfo>("rename_vault_key_slot", { vaultId, slotId, label }),
   removeVaultKeySlot: (vaultId: string, slotId: string) =>
     invoke<void>("remove_vault_key_slot", { vaultId, slotId }),
 

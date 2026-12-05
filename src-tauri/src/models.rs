@@ -110,6 +110,20 @@ pub struct RevokedKeySlot {
     pub revoked_at: String,
 }
 
+/// What the holder of the vault key last saw of one key slot. The slots themselves sit in the
+/// envelope, outside the encryption, so anyone able to write the file can add, change or
+/// replace them; this list, inside the encrypted payload, says which ones are genuine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySlotSeal {
+    pub id: String,
+    /// SHA-256 of the slot as serialized by `vault::slot_digest`.
+    pub digest: String,
+    /// When this content of the slot was sealed. Between two genuine versions of the same
+    /// slot (wrapped again at a higher cost, renamed), the later one is kept.
+    pub sealed_at: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultPayload {
@@ -122,6 +136,10 @@ pub struct VaultPayload {
     /// Kept inside the encrypted payload (not in the envelope) so it is authenticated.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revoked_key_slots: Vec<RevokedKeySlot>,
+    /// One entry per key slot of an encrypted vault, sorted by id. Empty in vaults last saved
+    /// before it existed: their slots are taken as found and sealed on the next save.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_slot_seals: Vec<KeySlotSeal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

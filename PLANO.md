@@ -26,6 +26,11 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Segurança (*Zero-Knowledge* + *Key Slots*):**
   * `Argon2id` (64 MiB, 3 iterações; cada *Key Slot* grava o próprio custo em `kdf`, e slots de 32 MiB das versões até 0.2.4 são reembrulhados ao destravar com a senha ou a chave de recuperação) + `XChaCha20-Poly1305` (DEK separada da KEK). Formato do cofre: schema 3.
   * Estrutura de múltiplos *Key Slots* (`Password`, `RecoveryKey`, `Keyfile`, `WindowsHello`, `Fido2Hmac`).
+  * **Manifesto de slots (0.2.5):** os slots ficam no envelope, fora da cifra; o payload cifrado guarda um selo por slot (`keySlotSeals`: id, SHA-256 do slot, data). Ao destravar e ao mesclar, só valem os slots que o payload confirma: slot forjado ou alterado por quem escreve na pasta é ignorado. Entre duas versões genuínas do mesmo slot vence a de derivação mais cara e, no empate, a selada por último; é assim que o reembrulho de 64 MiB e a troca de nome chegam aos outros aparelhos. Cofres gravados antes não têm manifesto e são selados no primeiro salvamento.
+  * **Limites para o que vem do arquivo (0.2.5):** Argon2id até 256 MiB, 8 iterações e 4 lanes; no máximo 32 slots; o desbloqueio tenta primeiro os slots de derivação mais barata.
+  * **Cofre criptografado sem senha (0.2.5):** modo "Chave física ou biometria" na criação. Nasce só com a Chave de Recuperação (160 bits desde a 0.2.5; as de 120 bits continuam valendo) e recebe em seguida FIDO2 ou Windows Hello. O último método que funciona fora do aparelho não pode ser removido.
+  * **FIDO2 (0.2.5):** cada slot grava se o PIN da chave é exigido (`fido2RequiresPin`) e é sempre consultado do mesmo jeito; um cofre com várias chaves é destravado com um único pedido ao Windows.
+  * **Tokens OAuth:** desconectar o Google Drive revoga o *refresh token* no Google (0.2.5).
   * Metadados (títulos, tags, nomes de anexos) permanecem cifrados.
 * **Atalhos Globais:** 100% personalizáveis, desativáveis individualmente e com detecção de conflitos no Windows.
 
@@ -125,6 +130,14 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 ---
 
 ## 4. Melhorias Futuras & Estudos em Análise
+
+### 🚧 Pendências de segurança no Android
+> **Status:** não implementado. Levantado na revisão de criptografia de 05/12/2026; a 0.2.5 não foi compilada nem testada no Android.
+
+* **Tokens OAuth sem cifra:** no Android `dpapi.rs` só codifica em base64. Cifrar `cloud_tokens.dat` com uma chave AES-GCM do Android Keystore (sem exigir biometria, para a sincronização em segundo plano continuar funcionando).
+* **Chave física (FIDO2) não existe no Android:** `is_fido2_available` é falso fora do Windows. Para o slot cadastrado no PC abrir no celular, o app precisa falar CTAP2 direto com a chave por NFC/USB e mandar o mesmo *salt* bruto do `hmac-secret` (o Windows usa `WEBAUTHN_AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG`, RP `a-note.local`). A API de passkeys do Android exige domínio verificável e transforma o *salt* (PRF), o que daria outro segredo.
+* **Biometria:** conferir o fluxo do cofre "Chave física ou biometria" no celular (primeiro acesso pela Chave de Recuperação, depois biometria) e a regra que impede ficar só com método preso ao aparelho.
+* **Custo do Argon2id:** medir 64 MiB / 3 iterações em aparelho real, e o pior caso aceito de um arquivo (256 MiB / 8 iterações).
 
 ### 🔍 Em reavaliação — TLS pós-quântico na sincronização com a nuvem
 > **Status:** não implementado. Registrado em 05/12/2026, depois do aviso conjunto NSA/CISA/ONCD (02/12/2026) pedindo aceleração da migração para criptografia pós-quântica. Reavaliar quando houver detalhes públicos do que motivou o aviso, ou na próxima atualização de dependências.

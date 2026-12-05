@@ -357,6 +357,7 @@ pub fn run() {
             commands::enroll_fido2_slot,
             commands::unlock_vault_with_fido2,
             commands::remove_vault_key_slot,
+            commands::rename_vault_key_slot,
             commands::cloud_get_account_statuses,
             commands::cloud_connect_account,
             commands::cloud_disconnect_account,

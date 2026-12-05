@@ -84,7 +84,8 @@ fn save_token_store(store: &CloudTokenStore) -> Result<(), String> {
     }
     let json = serde_json::to_vec(store).map_err(|e| e.to_string())?;
     let protected = dpapi::protect_bytes_b64(&json)?;
-    fs::write(path, protected).map_err(|e| e.to_string())
+    // A cut file would read as "no account connected"
+    crate::vault::atomic_write(&path, protected.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn effective_google_client(oauth: &OAuthClientSettings) -> (String, String) {

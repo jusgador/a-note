@@ -4,6 +4,7 @@ import {
   Fingerprint,
   KeyRound,
   Lock,
+  Pencil,
   Plus,
   ShieldCheck,
   Trash2,
@@ -91,6 +92,8 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
   // Hardware labels
   const [fidoLabel, setFidoLabel] = useState("");
   const [helloLabel, setHelloLabel] = useState("");
+  /** The unlock method whose name is being edited in the list. */
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
 
   const reloadSlots = async () => {
     if (!activeVault || !activeVault.encrypted) {
@@ -300,6 +303,22 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     }
   };
 
+  const handleRenameSlot = async () => {
+    if (!activeVault || !renaming) return;
+    const { id, value } = renaming;
+    setRenaming(null);
+    if (!value.trim() || slots.find((s) => s.id === id)?.label === value.trim()) return;
+    setSlotErr(null);
+    setSlotMsg(null);
+    try {
+      await api.renameVaultKeySlot(activeVault.id, id, value);
+      await reloadSlots();
+      onVaultsChanged();
+    } catch (err) {
+      setSlotErr(String(err));
+    }
+  };
+
   const handleRemoveSlot = async (slot: KeySlotInfo) => {
     if (!activeVault) return;
     setSlotErr(null);
@@ -467,7 +486,36 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                     >
                       {t(badge.pt, badge.en)}
                     </span>
-                    <span className="font-semibold truncate">{slot.label}</span>
+                    {renaming?.id === slot.id ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        maxLength={60}
+                        value={renaming.value}
+                        onChange={(e) => setRenaming({ id: slot.id, value: e.target.value })}
+                        onBlur={() => void handleRenameSlot()}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleRenameSlot();
+                          if (e.key === "Escape") setRenaming(null);
+                        }}
+                        aria-label={t("Nome do método de desbloqueio", "Unlock method name")}
+                        className="px-1.5 py-0.5 rounded border border-[#d6cfc2] text-xs font-semibold min-w-0 w-44"
+                      />
+                    ) : (
+                      <span className="font-semibold truncate">{slot.label}</span>
+                    )}
+                    {renaming?.id !== slot.id && (
+                      <button
+                        type="button"
+                        disabled={slotBusy !== null}
+                        onClick={() => setRenaming({ id: slot.id, value: slot.label })}
+                        title={t("Renomear", "Rename")}
+                        aria-label={t("Renomear", "Rename")}
+                        className="p-0.5 rounded text-[#a8a29e] hover:text-[#44403c] hover:bg-stone-100 disabled:opacity-40"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    )}
                     {slot.requiresPassword && (
                       <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
                         {t("+ Senha (2FA)", "+ Password (2FA)")}
