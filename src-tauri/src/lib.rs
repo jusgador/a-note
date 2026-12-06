@@ -375,6 +375,14 @@ pub fn run() {
         .expect("Failed to build A Note");
 
     app.run(|#[allow(unused_variables)] app_handle, event| {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let RunEvent::WindowEvent {
+            event: tauri::WindowEvent::Resumed,
+            ..
+        } = &event
+        {
+            background::on_app_resumed(app_handle);
+        }
         if let RunEvent::ExitRequested { code, api, .. } = event {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if code.is_none() {

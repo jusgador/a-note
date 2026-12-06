@@ -45,11 +45,22 @@ pub struct MainWindowGeometry {
     pub maximized: bool,
 }
 
+/// First retry after a failed sync; each further failure doubles the wait, up to `RETRY_MAX`.
+const RETRY_FIRST: Duration = Duration::from_secs(15);
+const RETRY_MAX: Duration = Duration::from_secs(300);
+/// Coming back to the app syncs a vault whose last attempt is at least this old.
+const RESUME_MIN_GAP: Duration = Duration::from_secs(60);
+/// Delay before the sync started by coming back to the app, so the network is up again.
+const RESUME_DELAY: Duration = Duration::from_secs(1);
+
 pub struct BackgroundServices {
     last_activity: Mutex<Instant>,
     cloud_sync_in_flight: Mutex<HashSet<String>>,
     last_cloud_sync_attempt: Mutex<HashMap<String, Instant>>,
+    /// Syncs waiting to start: after a save (debounced), a failure (retry) or a return to the app.
     sync_on_save_deadlines: Mutex<HashMap<String, Instant>>,
+    /// Failed syncs in a row, per vault, for the retry backoff.
+    sync_failures: Mutex<HashMap<String, u32>>,
 }
 
 impl Default for BackgroundServices {
@@ -59,8 +70,15 @@ impl Default for BackgroundServices {
             cloud_sync_in_flight: Mutex::new(HashSet::new()),
             last_cloud_sync_attempt: Mutex::new(HashMap::new()),
             sync_on_save_deadlines: Mutex::new(HashMap::new()),
+            sync_failures: Mutex::new(HashMap::new()),
         }
     }
+}
+
+/// Wait before the retry that follows `failures` failed syncs in a row (1 = the first failure).
+fn retry_delay(failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(16);
+    RETRY_FIRST.saturating_mul(1u32 << doublings).min(RETRY_MAX)
 }
 
 impl BackgroundServices {
@@ -83,22 +101,75 @@ impl BackgroundServices {
         }
     }
 
-    pub fn clear_vault_timers(&self, vault_id: &str) {
-        if let Ok(mut map) = self.last_cloud_sync_attempt.lock() {
-            map.remove(vault_id);
-        }
+    /// Starts a sync for the vault at `deadline`, unless one is already due sooner.
+    fn schedule_sync_by(&self, vault_id: &str, deadline: Instant) {
         if let Ok(mut map) = self.sync_on_save_deadlines.lock() {
+            let entry = map.entry(vault_id.to_string()).or_insert(deadline);
+            if deadline < *entry {
+                *entry = deadline;
+            }
+        }
+    }
+
+    /// Records a failed sync and schedules the retry. Without it, a sync that failed (no network
+    /// with the app in the background, for example) would wait for the next periodic sync, and an
+    /// edit made just before leaving the app would stay on this device.
+    pub fn schedule_retry_after_failure(&self, vault_id: &str, now: Instant) -> Duration {
+        let failures = self
+            .sync_failures
+            .lock()
+            .map(|mut map| {
+                let count = map.entry(vault_id.to_string()).or_insert(0);
+                *count = count.saturating_add(1);
+                *count
+            })
+            .unwrap_or(1);
+        let delay = retry_delay(failures);
+        self.schedule_sync_by(vault_id, now + delay);
+        delay
+    }
+
+    pub fn clear_sync_failures(&self, vault_id: &str) {
+        if let Ok(mut map) = self.sync_failures.lock() {
             map.remove(vault_id);
         }
     }
 
-    pub fn clear_vaults_timers(&self, vault_ids: &[String]) {
-        if let Ok(mut map) = self.last_cloud_sync_attempt.lock() {
-            for vid in vault_ids {
-                map.remove(vid);
+    /// Back in the app (Android `onResume`): sync each vault whose last sync failed or whose
+    /// last attempt is old enough to have missed changes. `vaults` holds the unlocked vaults with
+    /// automatic sync and whether their last sync failed.
+    pub fn schedule_syncs_on_resume(&self, vaults: &[(String, bool)], now: Instant) -> Vec<String> {
+        let last_attempts = self
+            .last_cloud_sync_attempt
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+        let mut scheduled = Vec::new();
+        for (vid, last_failed) in vaults {
+            let stale = last_attempts
+                .get(vid)
+                .is_none_or(|last| now.saturating_duration_since(*last) >= RESUME_MIN_GAP);
+            if *last_failed || stale {
+                self.schedule_sync_by(vid, now + RESUME_DELAY);
+                scheduled.push(vid.clone());
             }
         }
-        if let Ok(mut map) = self.sync_on_save_deadlines.lock() {
+        scheduled
+    }
+
+    pub fn clear_vault_timers(&self, vault_id: &str) {
+        self.clear_vaults_timers(&[vault_id.to_string()]);
+    }
+
+    pub fn clear_vaults_timers(&self, vault_ids: &[String]) {
+        for map in [&self.last_cloud_sync_attempt, &self.sync_on_save_deadlines] {
+            if let Ok(mut map) = map.lock() {
+                for vid in vault_ids {
+                    map.remove(vid);
+                }
+            }
+        }
+        if let Ok(mut map) = self.sync_failures.lock() {
             for vid in vault_ids {
                 map.remove(vid);
             }
@@ -295,14 +366,20 @@ pub async fn run_cloud_sync_for_vault(
     }
 
     let result = sync_linked_vault(app, &state, vault_id, &cfg, &oauth).await;
-    if let Err(e) = &result {
-        // Often nobody is waiting for this result (background sync): leave the reason visible in
-        // the cloud settings, otherwise a blocked sync would go unnoticed.
-        if let Ok(mut mgr) = state.manager.lock() {
-            let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
-                c.last_sync_status = Some(e.clone());
-                c.last_sync_failed = true;
-            });
+    match &result {
+        Ok(_) => state.background.clear_sync_failures(vault_id),
+        Err(e) => {
+            // Often nobody is waiting for this result (background sync): leave the reason visible
+            // in the cloud settings, otherwise a blocked sync would go unnoticed.
+            if let Ok(mut mgr) = state.manager.lock() {
+                let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
+                    c.last_sync_status = Some(e.clone());
+                    c.last_sync_failed = true;
+                });
+            }
+            state
+                .background
+                .schedule_retry_after_failure(vault_id, Instant::now());
         }
     }
     result
@@ -427,6 +504,34 @@ fn spawn_silent_cloud_sync(app: AppHandle, vault_id: String) {
     tauri::async_runtime::spawn(async move {
         let _ = run_cloud_sync_for_vault(&app, &vault_id).await;
     });
+}
+
+/// The app came back to the foreground (Android `onResume`). In the background Android cuts the
+/// app's network, so syncs that ran there failed; this one sends what is still only on the device
+/// and brings in what changed elsewhere meanwhile.
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+pub fn on_app_resumed(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let vaults: Vec<(String, bool)> = {
+        let Ok(mgr) = state.manager.lock() else {
+            return;
+        };
+        mgr.registry
+            .vaults
+            .iter()
+            .filter(|v| mgr.unlocked.contains_key(&v.id))
+            .filter_map(|v| {
+                let cfg = v.cloud_sync.as_ref()?;
+                let automatic = (cfg.auto_sync && cfg.sync_interval_seconds > 0) || cfg.sync_on_save;
+                automatic.then(|| (v.id.clone(), cfg.last_sync_failed))
+            })
+            .collect()
+    };
+    state
+        .background
+        .schedule_syncs_on_resume(&vaults, Instant::now());
 }
 
 /// Closes everything that still shows notes permanently deleted on another device.
@@ -598,6 +703,58 @@ mod tests {
         assert!(!bg.is_sync_in_flight("v2"));
         bg.release_sync_lock("v1");
         assert!(!bg.is_sync_in_flight("v1"));
+    }
+
+    #[test]
+    fn retry_waits_double_after_each_failure_up_to_five_minutes() {
+        let secs: Vec<u64> = (1..=7).map(|n| retry_delay(n).as_secs()).collect();
+        assert_eq!(secs, vec![15, 30, 60, 120, 240, 300, 300]);
+        assert_eq!(retry_delay(u32::MAX), RETRY_MAX);
+    }
+
+    #[test]
+    fn failed_sync_is_retried_and_success_resets_the_backoff() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        assert_eq!(bg.schedule_retry_after_failure("v1", t0), Duration::from_secs(15));
+        assert!(bg.take_due_sync_on_save(t0 + Duration::from_secs(14)).is_empty());
+        assert_eq!(bg.take_due_sync_on_save(t0 + Duration::from_secs(15)), vec!["v1".to_string()]);
+
+        assert_eq!(bg.schedule_retry_after_failure("v1", t0), Duration::from_secs(30));
+        bg.clear_sync_failures("v1");
+        assert_eq!(bg.schedule_retry_after_failure("v1", t0), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn retry_does_not_postpone_a_sooner_sync() {
+        let bg = BackgroundServices::default();
+        bg.schedule_sync_on_save("v1");
+        bg.schedule_retry_after_failure("v1", Instant::now());
+        let due = bg.take_due_sync_on_save(Instant::now() + Duration::from_secs(4));
+        assert_eq!(due, vec!["v1".to_string()]);
+    }
+
+    #[test]
+    fn resume_syncs_failed_and_stale_vaults_only() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        bg.mark_cloud_sync_attempt("recent");
+        bg.mark_cloud_sync_attempt("failed");
+        let vaults = vec![
+            ("recent".to_string(), false),
+            ("failed".to_string(), true),
+            ("never".to_string(), false),
+        ];
+        let mut now_due = bg.schedule_syncs_on_resume(&vaults, t0);
+        now_due.sort();
+        assert_eq!(now_due, vec!["failed".to_string(), "never".to_string()]);
+
+        let mut fired = bg.take_due_sync_on_save(t0 + RESUME_DELAY);
+        fired.sort();
+        assert_eq!(fired, vec!["failed".to_string(), "never".to_string()]);
+
+        let later = bg.schedule_syncs_on_resume(&vaults, t0 + RESUME_MIN_GAP + Duration::from_secs(1));
+        assert!(later.contains(&"recent".to_string()));
     }
 
     #[test]
