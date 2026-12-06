@@ -136,6 +136,9 @@ export const api = {
     invoke<AttachmentMeta>("save_blob", { vaultId, filename, mimeType, dataB64 }),
   readBlob: (vaultId: string, hash: string) =>
     invoke<string>("read_blob", { vaultId, hash }),
+  /** Android only: saves the decrypted attachment in Download and returns where it went. */
+  saveAttachmentToDownloads: (vaultId: string, hash: string, filename: string, mimeType: string) =>
+    invoke<string>("save_attachment_to_downloads", { vaultId, hash, filename, mimeType }),
 
   enableVaultEncryption: (vaultId: string, password: string) =>
     invoke<string>("enable_vault_encryption", { vaultId, password }),

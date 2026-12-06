@@ -1,4 +1,5 @@
 mod android_biometric;
+mod android_export;
 mod android_fido2;
 mod android_keystore;
 mod background;
@@ -329,6 +330,7 @@ pub fn run() {
             commands::empty_trash,
             commands::save_blob,
             commands::read_blob,
+            commands::save_attachment_to_downloads,
             commands::enable_vault_encryption,
             commands::change_vault_password,
             commands::get_settings,

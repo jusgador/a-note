@@ -485,6 +485,32 @@ pub fn read_blob(
     mgr.read_blob_b64(&vault_id, &hash).map_err(err_str)
 }
 
+/// Saves a decrypted attachment in the phone's Download folder and returns where it went. Only
+/// on Android: there the WebView ignores a link with `download`. `async` keeps a large
+/// attachment off the main thread.
+#[tauri::command(async)]
+pub fn save_attachment_to_downloads(
+    state: State<AppState>,
+    vault_id: String,
+    hash: String,
+    filename: String,
+    mime_type: String,
+) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let data = {
+            let mgr = state.manager.lock().map_err(err_str)?;
+            mgr.read_blob_bytes(&vault_id, &hash).map_err(err_str)?
+        };
+        crate::android_export::save_to_downloads(&filename, &mime_type, &data)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (state, vault_id, hash, filename, mime_type);
+        Err("Disponível só no Android.".into())
+    }
+}
+
 // `async`: Argon2id runs here, and a plain command would run it on the main thread, freezing
 // the window (on Android, long enough for the system to report the app as not responding).
 #[tauri::command(async)]

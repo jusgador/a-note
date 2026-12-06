@@ -6,6 +6,7 @@ import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import Link from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
+import { message } from "@tauri-apps/plugin-dialog";
 import {
   Archive,
   Bold,
@@ -383,6 +384,26 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   };
 
   const handleDownloadAttachment = async (att: AttachmentMeta) => {
+    if (isMobile) {
+      // The Android WebView ignores a link with `download`: the app saves the file itself.
+      try {
+        const where = await api.saveAttachmentToDownloads(
+          vaultId,
+          att.hash,
+          att.filename,
+          att.mimeType
+        );
+        await message(t(`Anexo salvo em ${where}.`, `Attachment saved to ${where}.`), {
+          title: "A Note",
+        });
+      } catch (err) {
+        await message(
+          t(`Não foi possível salvar o anexo: ${err}`, `Could not save the attachment: ${err}`),
+          { title: "A Note", kind: "error" }
+        );
+      }
+      return;
+    }
     const url = await getBlobDataUrl(vaultId, att.hash, att.mimeType);
     const a = document.createElement("a");
     a.href = url;

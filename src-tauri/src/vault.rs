@@ -1485,6 +1485,10 @@ impl VaultManager {
     }
 
     pub fn read_blob_b64(&self, vault_id: &str, hash: &str) -> Result<String, VaultError> {
+        Ok(B64.encode(self.read_blob_bytes(vault_id, hash)?))
+    }
+
+    pub fn read_blob_bytes(&self, vault_id: &str, hash: &str) -> Result<Vec<u8>, VaultError> {
         // Basic path-traversal guard: hash must be hex only
         if !hash.chars().all(|c| c.is_ascii_hexdigit()) || hash.len() < 16 {
             return Err(VaultError::Invalid("Hash de anexo inválido.".into()));
@@ -1498,7 +1502,7 @@ impl VaultManager {
             Some(dek) => decrypt_blob(dek, &raw)?,
             None => raw,
         };
-        Ok(B64.encode(plain))
+        Ok(plain)
     }
 
     pub fn enable_encryption(
