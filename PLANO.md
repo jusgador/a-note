@@ -112,8 +112,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * **Chave física FIDO2 / YubiKey** (`hmac-secret` 100% offline via API nativa `webauthn.dll` do Windows, sem privilégios de administrador).
 - [x] **Validação & Notas técnicas Windows:** `pnpm build` (0 erros) e `cargo test` (14/14 testes passando, 0 warnings). Windows Hello, FIDO2/YubiKey e OAuth Google Drive testados e aprovados em hardware real no Windows. No Windows desktop Win32, `UserConsentVerifier` exige `IUserConsentVerifierInterop` com `HWND` + `RoInitialize(RO_INIT_MULTITHREADED)` (em `spawn_blocking`), e a abertura do navegador para URLs OAuth longas deve usar `ShellExecuteW` (não `explorer.exe`).
 
-### 🚧 Fase 4 — Versão Mobile (**Android**) (EM ANDAMENTO — MVP COMPILADO)
-> **Status:** Ambiente Android leve instalado (JDK 17 + SDK 35/36 + NDK 28 + cache Gradle no `D:`), projeto Tauri v2 Android inicializado e **primeiro APK `aarch64` compilado e pronto para teste em aparelho real**.
+### 🚧 Fase 4 — Versão Mobile (**Android**) (EM ANDAMENTO — 0.2.5 TESTADA NO APARELHO)
+> **Status:** Ambiente Android leve instalado (JDK 17 + SDK 35/36 + NDK 28 + cache Gradle no `D:`), projeto Tauri v2 Android inicializado e **primeiro APK `aarch64` compilado e pronto para teste em aparelho real**. Em 06/12/2026, a 0.2.5 foi testada num Galaxy S23 (Android 16) e corrigida no que a rodada apontou; o APK de release ainda não foi instalado.
 
 - [x] **Empacotamento com Tauri v2 Android** (`src-tauri/gen/android` gerado com `pnpm tauri android init`):
   * Backend Rust adaptado com `src-tauri/src/paths.rs` (`app.path().app_data_dir()` no Android mantendo `%APPDATA%\ANote` e `Documentos\A Note` inalterados no Windows).
@@ -125,19 +125,24 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * Opções exclusivas de PC (Post-it flutuante, borda lateral, atalhos globais, abrir pasta local) ocultadas automaticamente via `is_mobile_platform()`.
 - [x] **Conector OAuth Google Drive / OneDrive validado em aparelho real (Android 16):** retorno automático ao app via intent `anote://oauth-done` + retry na troca de token para contornar bloqueio de rede em segundo plano do Android 15/16.
 - [x] **Biometria nativa Android validada em aparelho real:** `BiometricHelper.kt` (**BiometricPrompt + Android Keystore AES-256-GCM** vinculado a `AUTH_BIOMETRIC_STRONG` + `CryptoObject` + `setInvalidatedByBiometricEnrollment(true)`) integrada aos *Key Slots* via JNI (`android_biometric.rs`), 100% compatível com cofres sincronizados do Windows.
-- [ ] **Pendente na Fase 4:** build `release` leve assinado com keystore própria (~10–15 MB), refinamentos de seleção/importação `.sbackup`/`.skey` via SAF `content://` e suporte futuro a **YubiKey (NFC/USB)** / Passkey PRF.
+- [x] **Rodada de testes da 0.2.5 no aparelho (06/12/2026, pelo adb):** criar cofre nos três modos sem travar a tela, destravar por senha, Chave de Recuperação e biometria, regra do último método fora do aparelho, links e CSP, anexos, rotação, login do OneDrive com volta ao app, tokens cifrados e sincronização. Correções que saíram dela:
+  * A sincronização repete depois de uma falha (15 s, dobrando até 5 min) e roda ao voltar ao app (`WindowEvent::Resumed`): em segundo plano o Android corta a rede do app, e uma edição feita logo antes de sair ficava só no celular.
+  * "Baixar" anexo grava em Download pela MediaStore (`AttachmentExport.kt` + `android_export.rs`); no WebView o link com `download` não fazia nada.
+  * O campo de pasta sai do Novo Cofre e do Restaurar Backup no celular: o plugin de diálogo não tem seletor de pastas no Android.
+  * Ícone do post-it no Android, com ícone adaptável (origem em `src-tauri/icons/icon-source.svg`); antes era o logotipo genérico do Tauri.
+- [ ] **Pendente na Fase 4:** YubiKey por USB e cofre com duas chaves; sincronizar com o app fechado (WorkManager); orçamento do Argon2id por tentativa (32 slots forjados no pior caso prendem o app por ~35 s no aparelho); seleção de `.sbackup`/`.skey` via SAF `content://`; build `release` assinado com keystore própria e testado no aparelho; suporte futuro a Passkey PRF.
 
 ---
 
 ## 4. Melhorias Futuras & Estudos em Análise
 
 ### 🚧 Pendências de segurança no Android
-> **Status:** não implementado. Levantado na revisão de criptografia de 05/12/2026; a 0.2.5 não foi compilada nem testada no Android.
+> **Status:** levantado na revisão de criptografia de 05/12/2026. Tokens e chave física implementados; a 0.2.5 foi testada no aparelho em 06/12/2026 (ver Fase 4), faltando a chave física por USB.
 
 * **Tokens OAuth (implementado, falta testar no aparelho):** `cloud_tokens.dat` é cifrado com uma chave AES-256-GCM do Android Keystore (`LocalSecretCipher.kt`, alias `anote_local_secrets_v1`, sem exigir biometria). O valor gravado começa com `aks1:`; o base64 puro das versões anteriores é lido e regravado cifrado na primeira leitura.
 * **Chave física (FIDO2) no Android (implementado; testado em 05/12/2026 com YubiKey com PIN por NFC: chave cadastrada no Windows abre o cofre no celular, chave cadastrada no celular abre no celular e, depois da sincronização, no Windows. Falta: USB, cofre com várias chaves e slot sem "exigir PIN" em chave com PIN):** `Fido2Helper.kt` fala CTAP2 direto com a chave por NFC e USB (yubikit-android 3.3.0, API de baixo nível `Ctap2Session`/`ClientPin`), com RP `a-note.local` e o *salt* bruto do `hmac-secret`, como o Windows faz com `WEBAUTHN_AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG`. A API de passkeys do Android não serve: exige domínio verificável e transforma o *salt* (PRF), o que daria outro segredo. O PIN é pedido numa janela nativa (não passa pelo WebView). Regra de verificação, igual à do Windows: slot com `fido2RequiresPin` verdadeiro sempre pede o PIN; os outros pedem se a chave tiver PIN (o Windows pede mesmo com "discouraged"); se o segredo não abrir, tenta-se sem PIN. Com várias chaves no cofre, uma consulta sem toque (`up=false`) descobre qual credencial a chave tem antes de pedir o segredo. O cadastro usa dois contatos com a chave, como o Windows: com um só, por NFC, o segundo pedido de token do PIN (logo após o `makeCredential`) era recusado com `PIN_AUTH_BLOCKED`. O timeout do NFC subiu de 1 s (padrão da yubikit) para 10 s, porque o `makeCredential` passa de 1 s. Cada etapa fica no logcat (`adb logcat -s ANoteFido2`).
-* **Biometria:** conferir o fluxo do cofre "Chave física ou biometria" no celular (primeiro acesso pela Chave de Recuperação, depois biometria) e a regra que impede ficar só com método preso ao aparelho.
-* **Custo do Argon2id:** medir 64 MiB / 3 iterações em aparelho real, e o pior caso aceito de um arquivo (256 MiB / 8 iterações).
+* **Biometria (testado em 06/12/2026):** o cofre "Chave física ou biometria" abre pela Chave de Recuperação e depois pela digital, e o app recusa remover o último método que funciona fora do aparelho. Falta o teste de digital nova cadastrada (invalida a chave).
+* **Custo do Argon2id (medido em 06/12/2026, Galaxy S23):** 64 MiB / 3 iterações ≈ 0,1 s; pior caso aceito de um slot (256 MiB / 8 / 4 lanes) ≈ 1,1 s; 32 slots forjados ≈ 35 s, com o app sem responder a outros comandos. Falta decidir o orçamento total por tentativa.
 
 ### 🔍 Em reavaliação — TLS pós-quântico na sincronização com a nuvem
 > **Status:** não implementado. Registrado em 05/12/2026, depois do aviso conjunto NSA/CISA/ONCD (02/12/2026) pedindo aceleração da migração para criptografia pós-quântica. Reavaliar quando houver detalhes públicos do que motivou o aviso, ou na próxima atualização de dependências.
