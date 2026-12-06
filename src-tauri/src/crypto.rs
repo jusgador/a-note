@@ -44,8 +44,17 @@ const KDF_MAX_ITERATIONS: u32 = 8;
 const KDF_MAX_PARALLELISM: u32 = 4;
 
 /// Most key slots a vault may hold, and most derivations one unlock attempt may run. Far above
-/// what a person registers, and it bounds what a forged file can cost.
+/// what a person registers.
 pub const MAX_KEY_SLOTS: usize = 32;
+
+/// Most Argon2id work (memory times passes, as `slot_kdf_cost`) one unlock attempt may spend:
+/// twice the dearest slot a file may hold, about 21 derivations at `KDF_CURRENT`. Anyone able
+/// to write to the vault's folder can add slots that never open; without this, a mistyped
+/// password would derive all of them (32 at the ceiling: about 35 s on a phone, minutes on a
+/// slow PC, with the app waiting). Twice, not once, so a slot at the ceiling written by a later
+/// version still opens after a cheaper slot was tried first. The right secret never comes near
+/// it: its slot is among the cheapest and is tried first.
+pub const UNLOCK_BUDGET: u64 = 2 * KDF_MAX_MEMORY_KIB as u64 * KDF_MAX_ITERATIONS as u64;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -99,21 +108,36 @@ pub fn slot_kdf_cost(slot: &KeySlot) -> u64 {
     u64::from(kdf.memory_kib) * u64::from(kdf.iterations)
 }
 
-/// The slots an unlock attempt will try, cheapest first and at most `MAX_KEY_SLOTS`. A slot
-/// forged with the highest accepted cost is then derived only after every ordinary one failed,
-/// so it cannot delay the right password.
+/// The slots an unlock attempt will try: cheapest first, at most `MAX_KEY_SLOTS`, and only
+/// while their summed cost fits `UNLOCK_BUDGET`. A slot forged with the highest accepted cost
+/// is then derived only after every ordinary one failed, so it cannot delay the right password,
+/// and a file full of them cannot hold up a wrong one. Slots whose cost is outside the accepted
+/// limits are left out: they could never open, and leaving them in would spend the budget.
 pub fn unlock_order<'a>(slots: impl IntoIterator<Item = &'a KeySlot>) -> Vec<&'a KeySlot> {
-    let mut ordered: Vec<&KeySlot> = slots.into_iter().collect();
+    let mut ordered: Vec<&KeySlot> = slots
+        .into_iter()
+        .filter(|slot| kdf_within_limits(slot_kdf(slot)))
+        .collect();
     ordered.sort_by_key(|slot| slot_kdf_cost(slot));
     ordered.truncate(MAX_KEY_SLOTS);
+    let mut spent = 0u64;
     ordered
+        .into_iter()
+        .take_while(|slot| {
+            spent += slot_kdf_cost(slot);
+            spent <= UNLOCK_BUDGET
+        })
+        .collect()
+}
+
+fn kdf_within_limits(kdf: KdfParams) -> bool {
+    (KDF_MIN_MEMORY_KIB..=KDF_MAX_MEMORY_KIB).contains(&kdf.memory_kib)
+        && (1..=KDF_MAX_ITERATIONS).contains(&kdf.iterations)
+        && (1..=KDF_MAX_PARALLELISM).contains(&kdf.parallelism)
 }
 
 fn derive_kek(secret: &[u8], salt: &[u8], kdf: KdfParams) -> Result<[u8; KEY_LEN], CryptoError> {
-    if !(KDF_MIN_MEMORY_KIB..=KDF_MAX_MEMORY_KIB).contains(&kdf.memory_kib)
-        || !(1..=KDF_MAX_ITERATIONS).contains(&kdf.iterations)
-        || !(1..=KDF_MAX_PARALLELISM).contains(&kdf.parallelism)
-    {
+    if !kdf_within_limits(kdf) {
         return Err(CryptoError::InvalidFormat(
             "Parâmetros de Argon2id fora dos limites aceitos".into(),
         ));
@@ -530,6 +554,74 @@ mod tests {
 
         let many: Vec<KeySlot> = (0..MAX_KEY_SLOTS + 5).map(|i| with(&i.to_string(), None)).collect();
         assert_eq!(unlock_order(&many).len(), MAX_KEY_SLOTS);
+    }
+
+    fn slot_with_kdf(id: &str, kdf: KdfParams) -> KeySlot {
+        // Only the cost matters to the order: no derivation, no real key material
+        KeySlot {
+            id: id.into(),
+            kind: KeySlotKind::Password,
+            label: id.into(),
+            salt_b64: String::new(),
+            nonce_b64: String::new(),
+            wrapped_dek_b64: String::new(),
+            created_at: String::new(),
+            requires_password: false,
+            credential_id_b64: None,
+            hmac_salt_b64: None,
+            device_name: None,
+            fido2_requires_pin: None,
+            kdf: Some(kdf),
+        }
+    }
+
+    const CEILING: KdfParams = KdfParams {
+        memory_kib: KDF_MAX_MEMORY_KIB,
+        iterations: KDF_MAX_ITERATIONS,
+        parallelism: KDF_MAX_PARALLELISM,
+    };
+
+    #[test]
+    fn a_file_full_of_costly_forged_slots_spends_at_most_the_budget() {
+        let mut slots = vec![slot_with_kdf("senha", KDF_CURRENT)];
+        slots.extend((0..MAX_KEY_SLOTS - 1).map(|i| slot_with_kdf(&format!("forjado{i}"), CEILING)));
+
+        let order = unlock_order(&slots);
+        assert_eq!(order[0].id, "senha", "the real slot is still tried first");
+        let spent: u64 = order.iter().map(|s| slot_kdf_cost(s)).sum();
+        assert!(spent <= UNLOCK_BUDGET);
+        // The real slot and one forged slot fit; without the budget all 32 would be derived
+        assert_eq!(order.len(), 2);
+        // About 21 derivations at today's cost: a wrong password costs a bounded time
+        assert_eq!(UNLOCK_BUDGET / slot_kdf_cost(&slots[0]), 21);
+    }
+
+    #[test]
+    fn a_slot_at_the_ceiling_still_opens_after_a_cheaper_one() {
+        // A later version may write slots at the ceiling; one tried after the recovery key's slot
+        // must still be derived
+        let slots = vec![
+            slot_with_kdf("teto", CEILING),
+            slot_with_kdf("recuperacao", KDF_CURRENT),
+            slot_with_kdf("antigo", KDF_LEGACY),
+        ];
+        let ids: Vec<&str> = unlock_order(&slots).iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["antigo", "recuperacao", "teto"]);
+    }
+
+    #[test]
+    fn slots_outside_the_limits_are_not_tried_and_spend_nothing() {
+        let too_big = KdfParams { memory_kib: KDF_MAX_MEMORY_KIB + 1, ..KDF_CURRENT };
+        let too_small = KdfParams { memory_kib: 1, ..KDF_CURRENT };
+        let no_passes = KdfParams { iterations: 0, ..KDF_CURRENT };
+        let slots = vec![
+            slot_with_kdf("grande", too_big),
+            slot_with_kdf("pequeno", too_small),
+            slot_with_kdf("zero", no_passes),
+            slot_with_kdf("senha", KDF_CURRENT),
+        ];
+        let ids: Vec<&str> = unlock_order(&slots).iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["senha"]);
     }
 
     #[test]
