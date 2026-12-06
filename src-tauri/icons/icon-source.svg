@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Source of the app icon: the same drawing as icons/128x128@2x.png (256 px), at 4x.
+       Android icons: pnpm tauri icon src-tauri/icons/icon-source.svg -o <temp dir>, then copy
+       its android/ folder over src-tauri/gen/android/app/src/main/res. -->
+  <!-- Paper, with the lower-right corner cut where it folds -->
+  <path d="M84 84H940V688L688 940H84Z" fill="#fef08a"/>
+  <!-- Adhesive band -->
+  <rect x="84" y="84" width="856" height="168" fill="#facc15"/>
+  <!-- Written lines -->
+  <g fill="#a16207" fill-opacity="0.667">
+    <rect x="252" y="412" width="484" height="36"/>
+    <rect x="252" y="556" width="484" height="36"/>
+    <rect x="252" y="700" width="384" height="36"/>
+  </g>
+  <!-- Folded corner -->
+  <path d="M688 688H940L688 940Z" fill="#eab308"/>
+</svg>
