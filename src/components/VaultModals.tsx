@@ -56,12 +56,10 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
 
   const handlePickFolder = async () => {
     const picked = await pickFolderDialog(
-      isMobile
-        ? t("Escolher pasta para o novo cofre", "Choose folder for the new vault")
-        : t(
-            "Escolher pasta para o novo cofre (Local, Drive ou OneDrive)",
-            "Choose folder for the new vault (Local, Drive, or OneDrive)"
-          )
+      t(
+        "Escolher pasta para o novo cofre (Local, Drive ou OneDrive)",
+        "Choose folder for the new vault (Local, Drive, or OneDrive)"
+      )
     );
     if (picked) setFolderPath(picked);
   };
@@ -140,44 +138,49 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              {isMobile
-                ? t("Pasta do Cofre (opcional)", "Vault Folder (optional)")
-                : t(
-                    "Pasta do Cofre (Local, Google Drive Desktop ou OneDrive)",
-                    "Vault Folder (Local, Google Drive Desktop, or OneDrive)"
-                  )}
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={folderPath}
-                onChange={(e) => setFolderPath(e.target.value)}
-                placeholder={`${defaultDir}${isMobile ? "/" : "\\"}${name.trim() || t("MeuCofre", "MyVault")}`}
-                className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400"
-              />
-              <button
-                type="button"
-                onClick={handlePickFolder}
-                className="px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 text-xs font-medium flex items-center gap-1.5 shrink-0"
-              >
-                <FolderOpen className="w-4 h-4 text-amber-700" />
-                {t("Pasta", "Folder")}
-              </button>
-            </div>
-            <p className="text-[11px] text-[#78716c] mt-1">
-              {isMobile
-                ? t(
-                    "Deixe em branco para guardar o cofre no armazenamento interno do app, neste aparelho. Para tê-lo em outros aparelhos, ligue a sincronização em Configurações > Nuvem & Backup.",
-                    "Leave blank to keep the vault in the app's internal storage, on this device. To have it on other devices, turn on sync in Settings > Cloud & Backup."
-                  )
-                : t(
-                    "Deixe em branco para salvar automaticamente em Documentos\\A Note.",
-                    "Leave blank to save automatically in Documents\\A Note."
-                  )}
+          {isMobile ? (
+            // Android has no folder picker for the app (Tauri's dialog does not offer one, and a
+            // folder chosen through the system would come as a content:// address, which the vault
+            // code cannot open). The vault stays in the app's internal storage.
+            <p className="text-[11px] text-[#78716c]">
+              {t(
+                "O cofre fica no armazenamento interno do app, neste aparelho. Para tê-lo em outros aparelhos, ligue a sincronização em Configurações > Nuvem & Backup.",
+                "The vault is kept in the app's internal storage, on this device. To have it on other devices, turn on sync in Settings > Cloud & Backup."
+              )}
             </p>
-          </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
+                {t(
+                  "Pasta do Cofre (Local, Google Drive Desktop ou OneDrive)",
+                  "Vault Folder (Local, Google Drive Desktop, or OneDrive)"
+                )}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={folderPath}
+                  onChange={(e) => setFolderPath(e.target.value)}
+                  placeholder={`${defaultDir}\\${name.trim() || t("MeuCofre", "MyVault")}`}
+                  className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400"
+                />
+                <button
+                  type="button"
+                  onClick={handlePickFolder}
+                  className="px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 text-xs font-medium flex items-center gap-1.5 shrink-0"
+                >
+                  <FolderOpen className="w-4 h-4 text-amber-700" />
+                  {t("Pasta", "Folder")}
+                </button>
+              </div>
+              <p className="text-[11px] text-[#78716c] mt-1">
+                {t(
+                  "Deixe em branco para salvar automaticamente em Documentos\\A Note.",
+                  "Leave blank to save automatically in Documents\\A Note."
+                )}
+              </p>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <button
@@ -1079,12 +1082,14 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
 
 interface ImportBackupModalProps {
   defaultDir: string;
+  isMobile?: boolean;
   onClose: () => void;
   onRestored: (report: BackupImportReport) => void;
 }
 
 export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
   defaultDir,
+  isMobile = false,
   onClose,
   onRestored,
 }) => {
@@ -1227,28 +1232,32 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
-              {t("Pasta de Destino (opcional)", "Destination Folder (optional)")}
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={targetFolder}
-                onChange={(e) => setTargetFolder(e.target.value)}
-                placeholder={`${defaultDir}\\${customName.trim() || t("Restaurado", "Restored")}`}
-                className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono"
-              />
-              <button
-                type="button"
-                onClick={() => void handlePickFolder()}
-                className="px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 text-xs font-medium flex items-center gap-1.5 shrink-0"
-              >
-                <FolderOpen className="w-4 h-4 text-amber-700" />
-                {t("Pasta", "Folder")}
-              </button>
+          {/* No folder picker on Android (see CreateVaultModal): the restored vault goes to the
+              app's internal storage. */}
+          {!isMobile && (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-[#57534e] mb-1">
+                {t("Pasta de Destino (opcional)", "Destination Folder (optional)")}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={targetFolder}
+                  onChange={(e) => setTargetFolder(e.target.value)}
+                  placeholder={`${defaultDir}\\${customName.trim() || t("Restaurado", "Restored")}`}
+                  className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handlePickFolder()}
+                  className="px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 text-xs font-medium flex items-center gap-1.5 shrink-0"
+                >
+                  <FolderOpen className="w-4 h-4 text-amber-700" />
+                  {t("Pasta", "Folder")}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {error && (
             <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">

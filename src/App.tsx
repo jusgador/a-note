@@ -2056,6 +2056,7 @@ export default function App() {
       {showImportBackup && (
         <ImportBackupModal
           defaultDir={defaultDir}
+          isMobile={isMobile}
           onClose={() => setShowImportBackup(false)}
           onRestored={(rep) => {
             setShowImportBackup(false);
