@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,8 @@ const RETRY_MAX: Duration = Duration::from_secs(300);
 const RESUME_MIN_GAP: Duration = Duration::from_secs(60);
 /// Delay before the sync started by coming back to the app, so the network is up again.
 const RESUME_DELAY: Duration = Duration::from_secs(1);
+/// Wait after a save before the sync it starts, so a burst of edits goes in one sync.
+const SAVE_DEBOUNCE: Duration = Duration::from_secs(3);
 
 pub struct BackgroundServices {
     last_activity: Mutex<Instant>,
@@ -61,6 +64,11 @@ pub struct BackgroundServices {
     sync_on_save_deadlines: Mutex<HashMap<String, Instant>>,
     /// Failed syncs in a row, per vault, for the retry backoff.
     sync_failures: Mutex<HashMap<String, u32>>,
+    /// Local changes counted per vault, so a sync knows whether one came in while it ran.
+    change_counts: Mutex<HashMap<String, u64>>,
+    /// The app is out of sight (Android `onPause`). Android soon cuts the network of an app in
+    /// the background, so a save made now syncs at once instead of after `SAVE_DEBOUNCE`.
+    in_background: AtomicBool,
 }
 
 impl Default for BackgroundServices {
@@ -71,6 +79,8 @@ impl Default for BackgroundServices {
             last_cloud_sync_attempt: Mutex::new(HashMap::new()),
             sync_on_save_deadlines: Mutex::new(HashMap::new()),
             sync_failures: Mutex::new(HashMap::new()),
+            change_counts: Mutex::new(HashMap::new()),
+            in_background: AtomicBool::new(false),
         }
     }
 }
@@ -96,8 +106,49 @@ impl BackgroundServices {
     }
 
     pub fn schedule_sync_on_save(&self, vault_id: &str) {
+        let now = Instant::now();
+        let deadline = if self.is_in_background() {
+            now
+        } else {
+            now + SAVE_DEBOUNCE
+        };
         if let Ok(mut map) = self.sync_on_save_deadlines.lock() {
-            map.insert(vault_id.to_string(), Instant::now() + Duration::from_secs(3));
+            map.insert(vault_id.to_string(), deadline);
+        }
+    }
+
+    pub fn set_in_background(&self, value: bool) {
+        self.in_background.store(value, Ordering::SeqCst);
+    }
+
+    pub fn is_in_background(&self) -> bool {
+        self.in_background.load(Ordering::SeqCst)
+    }
+
+    /// Counts a local change to the vault and returns the new count.
+    pub fn count_change(&self, vault_id: &str) -> u64 {
+        self.change_counts
+            .lock()
+            .map(|mut map| {
+                let count = map.entry(vault_id.to_string()).or_insert(0);
+                *count = count.wrapping_add(1);
+                *count
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn change_count(&self, vault_id: &str) -> u64 {
+        self.change_counts
+            .lock()
+            .map(|map| map.get(vault_id).copied().unwrap_or(0))
+            .unwrap_or(0)
+    }
+
+    /// Leaving the app (Android `onPause`): sync now each vault in `vaults` that has changes not
+    /// sent yet, while Android still lets the app use the network.
+    pub fn schedule_syncs_on_suspend(&self, vaults: &[String], now: Instant) {
+        for vid in vaults {
+            self.schedule_sync_by(vid, now);
         }
     }
 
@@ -292,29 +343,69 @@ pub fn hold_cloud_sync(app: &AppHandle, vault_id: &str) -> Result<SyncFlightGuar
     })
 }
 
+/// Called after every local change to a vault: marks a cloud-linked vault as having unsent
+/// changes and, when it syncs on save, schedules that sync.
 pub fn schedule_cloud_sync_on_save_if_enabled(app: &AppHandle, vault_id: &str) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let should_schedule = state
-        .manager
-        .lock()
-        .ok()
-        .map(|mgr| {
-            mgr.unlocked.contains_key(vault_id)
-                && mgr
-                    .registry
-                    .vaults
-                    .iter()
-                    .find(|v| v.id == vault_id)
-                    .and_then(|v| v.cloud_sync.as_ref())
-                    .map(|cfg| cfg.sync_on_save)
-                    .unwrap_or(false)
-        })
-        .unwrap_or(false);
+    let (sync_on_save, newly_unsent) = {
+        let Ok(mut mgr) = state.manager.lock() else {
+            return;
+        };
+        if !mgr.unlocked.contains_key(vault_id) {
+            return;
+        }
+        let Some(cfg) = mgr
+            .registry
+            .vaults
+            .iter()
+            .find(|v| v.id == vault_id)
+            .and_then(|v| v.cloud_sync.clone())
+        else {
+            return;
+        };
+        state.background.count_change(vault_id);
+        let newly_unsent = !cfg.has_unsent_changes;
+        if newly_unsent {
+            let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
+                c.has_unsent_changes = true;
+            });
+        }
+        (cfg.sync_on_save, newly_unsent)
+    };
 
-    if should_schedule {
+    if sync_on_save {
         state.background.schedule_sync_on_save(vault_id);
+    }
+    if newly_unsent {
+        let _ = app.emit("cloud:unsent-changes", vault_id.to_string());
+    }
+}
+
+/// Whether the vault syncs without being asked: on a timer or after each save.
+fn syncs_automatically(cfg: &CloudSyncConfig) -> bool {
+    (cfg.auto_sync && cfg.sync_interval_seconds > 0) || cfg.sync_on_save
+}
+
+/// A vault was just unlocked (or created, opened, imported). If it still has changes that no
+/// sync sent, the app was closed before sending them: send them now.
+pub fn sync_unsent_changes_after_unlock(app: &AppHandle, vault_id: &str) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let pending = state.manager.lock().ok().is_some_and(|mgr| {
+        mgr.unlocked.contains_key(vault_id)
+            && mgr
+                .registry
+                .vaults
+                .iter()
+                .find(|v| v.id == vault_id)
+                .and_then(|v| v.cloud_sync.as_ref())
+                .is_some_and(|cfg| cfg.has_unsent_changes && syncs_automatically(cfg))
+    });
+    if pending {
+        state.background.schedule_sync_by(vault_id, Instant::now());
     }
 }
 
@@ -365,7 +456,8 @@ pub async fn run_cloud_sync_for_vault(
         .into());
     }
 
-    let result = sync_linked_vault(app, &state, vault_id, &cfg, &oauth).await;
+    let changes_at_start = state.background.change_count(vault_id);
+    let result = sync_linked_vault(app, &state, vault_id, &cfg, &oauth, changes_at_start).await;
     match &result {
         Ok(_) => state.background.clear_sync_failures(vault_id),
         Err(e) => {
@@ -391,6 +483,7 @@ async fn sync_linked_vault(
     vault_id: &str,
     cfg: &CloudSyncConfig,
     oauth: &OAuthClientSettings,
+    changes_at_start: u64,
 ) -> Result<CloudSyncReport, String> {
     let source_label = match cfg.provider {
         CloudProvider::GoogleDrive => "google-drive",
@@ -451,13 +544,18 @@ async fn sync_linked_vault(
         )
     };
 
-    // 3. Persist sync timestamp & status in registry
+    // 3. Persist sync timestamp & status in registry. A change saved after this sync started
+    //    may have missed it, so it keeps the vault marked as having unsent changes.
     {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
+        let all_sent = state.background.change_count(vault_id) == changes_at_start;
         let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
             c.last_synced_at = Some(synced_at.clone());
             c.last_sync_status = Some(msg.clone());
             c.last_sync_failed = false;
+            if all_sent {
+                c.has_unsent_changes = false;
+            }
         });
     }
 
@@ -524,14 +622,46 @@ pub fn on_app_resumed(app: &AppHandle) {
             .filter(|v| mgr.unlocked.contains_key(&v.id))
             .filter_map(|v| {
                 let cfg = v.cloud_sync.as_ref()?;
-                let automatic = (cfg.auto_sync && cfg.sync_interval_seconds > 0) || cfg.sync_on_save;
-                automatic.then(|| (v.id.clone(), cfg.last_sync_failed))
+                syncs_automatically(cfg)
+                    .then(|| (v.id.clone(), cfg.last_sync_failed || cfg.has_unsent_changes))
             })
+            .collect()
+    };
+    state.background.set_in_background(false);
+    state
+        .background
+        .schedule_syncs_on_resume(&vaults, Instant::now());
+}
+
+/// The app left the screen (Android `onPause`). Android cuts the network of an app in the
+/// background within seconds, and an edit saved just before would wait on this device for the
+/// next time the app is opened. Sync now the vaults with unsent changes, and from here on sync
+/// right after each save instead of waiting.
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+pub fn on_app_suspended(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    state.background.set_in_background(true);
+    let vaults: Vec<String> = {
+        let Ok(mgr) = state.manager.lock() else {
+            return;
+        };
+        mgr.registry
+            .vaults
+            .iter()
+            .filter(|v| mgr.unlocked.contains_key(&v.id))
+            .filter(|v| {
+                v.cloud_sync
+                    .as_ref()
+                    .is_some_and(|cfg| cfg.has_unsent_changes && syncs_automatically(cfg))
+            })
+            .map(|v| v.id.clone())
             .collect()
     };
     state
         .background
-        .schedule_syncs_on_resume(&vaults, Instant::now());
+        .schedule_syncs_on_suspend(&vaults, Instant::now());
 }
 
 /// Closes everything that still shows notes permanently deleted on another device.
@@ -765,5 +895,42 @@ mod tests {
         bg.clear_vault_timers("v1");
         let due = bg.take_due_sync_on_save(Instant::now() + Duration::from_secs(10));
         assert!(due.is_empty());
+    }
+
+    #[test]
+    fn save_in_background_syncs_at_once() {
+        let bg = BackgroundServices::default();
+        bg.set_in_background(true);
+        bg.schedule_sync_on_save("v1");
+        assert_eq!(
+            bg.take_due_sync_on_save(Instant::now()),
+            vec!["v1".to_string()]
+        );
+
+        bg.set_in_background(false);
+        bg.schedule_sync_on_save("v1");
+        assert!(bg.take_due_sync_on_save(Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn suspend_brings_a_waiting_sync_forward() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        bg.schedule_sync_on_save("v1");
+        bg.schedule_retry_after_failure("v2", t0);
+        bg.schedule_syncs_on_suspend(&["v1".to_string(), "v2".to_string()], t0);
+        let mut due = bg.take_due_sync_on_save(t0);
+        due.sort();
+        assert_eq!(due, vec!["v1".to_string(), "v2".to_string()]);
+    }
+
+    #[test]
+    fn change_count_tells_a_sync_about_changes_made_while_it_ran() {
+        let bg = BackgroundServices::default();
+        assert_eq!(bg.change_count("v1"), 0);
+        let at_start = bg.change_count("v1");
+        bg.count_change("v1");
+        assert_ne!(bg.change_count("v1"), at_start);
+        assert_eq!(bg.change_count("v2"), 0);
     }
 }

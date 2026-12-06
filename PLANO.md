@@ -132,7 +132,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * O campo de pasta sai do Novo Cofre e do Restaurar Backup no celular: o plugin de diálogo não tem seletor de pastas no Android.
   * Ícone do post-it no Android, com ícone adaptável (origem em `src-tauri/icons/icon-source.svg`); antes era o logotipo genérico do Tauri.
 - [x] **YubiKey por USB no celular** testada e aprovada em 06/12/2026.
-- [ ] **Pendente na Fase 4:** cofre com duas chaves físicas e slot sem "exigir PIN" em chave com PIN; sincronizar com o app fechado (WorkManager); seleção de `.sbackup`/`.skey` via SAF `content://`; build `release` assinado com keystore própria e testado no aparelho; suporte futuro a Passkey PRF.
+- [x] **Sincronizar ao sair do app (06/12/2026):** em vez de sincronizar com o app fechado (WorkManager), que exigiria a chave do cofre fora da memória do app, a sincronização roda na hora em que o Android pausa o app (`WindowEvent::Suspended`), enquanto ele ainda tem rede; o editor salva o que estava esperando o atraso de 0,55 s quando a tela some (`visibilitychange`), e um salvamento feito com o app no fundo sincroniza sem esperar. Cada cofre na nuvem grava `hasUnsentChanges` no registro: a lista de cofres e a aba Nuvem & Backup avisam quando há alterações só no aparelho, e um cofre que ficou com alterações pendentes sincroniza assim que é destravado (ou na abertura do app, se não tiver criptografia). Testado no Galaxy S23: editar e sair na hora sobe a edição em 5–6 s, com o app já no fundo; sem rede, o aviso aparece e a edição sobe 5 s depois de voltar ao app; com o app fechado à força e alteração pendente, sobe 7 s depois de abrir o app.
+- [ ] **Pendente na Fase 4:** cofre com duas chaves físicas e slot sem "exigir PIN" em chave com PIN; seleção de `.sbackup`/`.skey` via SAF `content://`; build `release` assinado com keystore própria e testado no aparelho; suporte futuro a Passkey PRF.
 
 ---
 

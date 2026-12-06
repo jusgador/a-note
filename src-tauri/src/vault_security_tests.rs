@@ -120,6 +120,7 @@ impl TestVault {
             last_synced_at: None,
             last_sync_status: None,
             last_sync_failed: false,
+            has_unsent_changes: false,
             remote_vault_file_id: None,
         };
         self.mgr.set_cloud_sync(&self.id, Some(cfg)).unwrap();

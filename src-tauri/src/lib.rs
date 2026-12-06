@@ -153,6 +153,9 @@ pub fn run() {
         let initial_minimize_to_tray = manager.registry.settings.minimize_to_tray;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let initial_hibernate_in_tray = manager.registry.settings.hibernate_in_tray;
+        // Vaults open from the start (without encryption) that an earlier session left with
+        // changes not sent to the cloud.
+        let initial_unlocked_ids: Vec<String> = manager.unlocked.keys().cloned().collect();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let initial_unlocked_dirs: Vec<(String, std::path::PathBuf)> = manager
             .unlocked
@@ -260,6 +263,10 @@ pub fn run() {
                     .on_navigation(is_app_url)
                     .build()?;
             }
+        }
+
+        for vid in &initial_unlocked_ids {
+            background::sync_unsent_changes_after_unlock(app.handle(), vid);
         }
 
         Ok(())
@@ -379,11 +386,15 @@ pub fn run() {
     app.run(|#[allow(unused_variables)] app_handle, event| {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         if let RunEvent::WindowEvent {
-            event: tauri::WindowEvent::Resumed,
+            event: window_event,
             ..
         } = &event
         {
-            background::on_app_resumed(app_handle);
+            match window_event {
+                tauri::WindowEvent::Resumed => background::on_app_resumed(app_handle),
+                tauri::WindowEvent::Suspended => background::on_app_suspended(app_handle),
+                _ => {}
+            }
         }
         if let RunEvent::ExitRequested { code, api, .. } = event {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]

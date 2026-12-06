@@ -279,6 +279,21 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     };
   }, []);
 
+  // Leaving the app (Android sends it to the background): save what is still waiting for the
+  // debounce now. Then the sync that runs on leaving takes this edit too, while the app still
+  // has network.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "hidden") return;
+      const hasPending =
+        saveTimerRef.current !== null ||
+        localEditSeqRef.current !== lastSavedSeqRef.current;
+      if (hasPending) void persistNow();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [persistNow]);
+
   // Live sync if the same note is edited in a floating Post-it window
   useEffect(() => {
     let unlisten: (() => void) | undefined;

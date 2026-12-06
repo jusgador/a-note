@@ -82,6 +82,8 @@ export interface CloudSyncConfig {
   lastSyncStatus: string | null;
   /** Whether `lastSyncStatus` describes a sync that failed. */
   lastSyncFailed?: boolean;
+  /** Whether this device has changes that no sync has sent yet. */
+  hasUnsentChanges?: boolean;
   remoteVaultFileId: string | null;
 }
 

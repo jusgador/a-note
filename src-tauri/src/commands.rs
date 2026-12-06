@@ -54,7 +54,9 @@ fn main_window_hwnd(app: &AppHandle) -> Option<isize> {
     None
 }
 
-fn start_watching_vault(app: &AppHandle, state: &AppState, vault_id: &str) {
+/// Starts what runs for a vault while it is unlocked: the folder watcher, and the sync of changes
+/// that an earlier session left unsent.
+fn start_vault_services(app: &AppHandle, state: &AppState, vault_id: &str) {
     let dir_opt = state
         .manager
         .lock()
@@ -65,6 +67,7 @@ fn start_watching_vault(app: &AppHandle, state: &AppState, vault_id: &str) {
             .watcher
             .watch_vault(app.clone(), vault_id.to_string(), dir);
     }
+    background::sync_unsent_changes_after_unlock(app, vault_id);
 }
 
 #[tauri::command]
@@ -142,7 +145,7 @@ pub fn create_vault(
         mgr.create_vault_protected(name, folder_path, protection)
             .map_err(err_str)?
     };
-    start_watching_vault(&app, &state, &res.summary.id);
+    start_vault_services(&app, &state, &res.summary.id);
     Ok(res)
 }
 
@@ -159,7 +162,7 @@ pub async fn open_existing_vault(
             .map_err(err_str)?
     };
     if summary.unlocked {
-        start_watching_vault(&app, &state, &summary.id);
+        start_vault_services(&app, &state, &summary.id);
         sticky::restore_stickies_for_vault_async(app, summary.id.clone(), true);
     }
     Ok(summary)
@@ -249,7 +252,7 @@ pub async fn unlock_vault(
         let mut mgr = state.manager.lock().map_err(err_str)?;
         mgr.unlock_vault(&vault_id, secret).map_err(err_str)?
     };
-    start_watching_vault(&app, &state, &vault_id);
+    start_vault_services(&app, &state, &vault_id);
     // Restore any floating post-its that were open before this vault was locked
     sticky::restore_stickies_for_vault_async(app, vault_id, true);
     Ok(summary)
@@ -894,7 +897,7 @@ pub async fn import_vault_backup(
             .map_err(err_str)?
     };
     if report.summary.unlocked {
-        start_watching_vault(&app, &state, &report.summary.id);
+        start_vault_services(&app, &state, &report.summary.id);
         sticky::restore_stickies_for_vault_async(app, report.summary.id.clone(), true);
     }
     Ok(report)
@@ -1041,7 +1044,7 @@ pub async fn unlock_vault_with_keyfile(
             .map_err(err_str)?
     };
     state.background.touch_activity();
-    start_watching_vault(&app, &state, &vault_id);
+    start_vault_services(&app, &state, &vault_id);
     sticky::restore_stickies_for_vault_async(app, vault_id, true);
     Ok(summary)
 }
@@ -1112,7 +1115,7 @@ pub async fn unlock_vault_with_windows_hello(
             .map_err(err_str)?
     };
     state.background.touch_activity();
-    start_watching_vault(&app, &state, &vault_id);
+    start_vault_services(&app, &state, &vault_id);
     sticky::restore_stickies_for_vault_async(app, vault_id, true);
     Ok(summary)
 }
@@ -1179,7 +1182,7 @@ pub async fn unlock_vault_with_fido2(
             .map_err(err_str)?
     };
     state.background.touch_activity();
-    start_watching_vault(&app, &state, &vault_id);
+    start_vault_services(&app, &state, &vault_id);
     sticky::restore_stickies_for_vault_async(app, vault_id, true);
     Ok(summary)
 }
@@ -1454,7 +1457,7 @@ pub async fn cloud_import_vault(
     };
 
     if summary.unlocked {
-        start_watching_vault(&app, &state, &summary.id);
+        start_vault_services(&app, &state, &summary.id);
         sticky::restore_stickies_for_vault_async(app, summary.id.clone(), true);
     }
 

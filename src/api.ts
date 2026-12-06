@@ -339,6 +339,12 @@ export const api = {
     if (!isTauriRuntime()) return () => {};
     return listen<CloudSyncStatusEvent>("cloud:sync-status", (e) => handler(e.payload));
   },
+
+  /** A cloud-linked vault now has changes that no sync has sent yet (payload: vault id). */
+  onCloudUnsentChanges: async (handler: (vaultId: string) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<string>("cloud:unsent-changes", (e) => handler(e.payload));
+  },
 };
 
 // Simple in-memory blob data URL cache keyed by `${vaultId}:${hash}`

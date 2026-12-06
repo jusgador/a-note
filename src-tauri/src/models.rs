@@ -253,6 +253,10 @@ pub struct CloudSyncConfig {
     /// time of the last one that did.
     #[serde(default)]
     pub last_sync_failed: bool,
+    /// Whether this device has changes that no sync has sent yet. Kept on disk so that, after the
+    /// app was closed with changes still here, they are sent as soon as the vault is unlocked.
+    #[serde(default)]
+    pub has_unsent_changes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_vault_file_id: Option<String>,
 }
@@ -270,6 +274,7 @@ impl CloudSyncConfig {
             last_synced_at: None,
             last_sync_status: None,
             last_sync_failed: false,
+            has_unsent_changes: false,
             remote_vault_file_id: None,
         }
     }

@@ -510,6 +510,14 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
             {formatDate(link.lastSyncedAt)}
           </p>
         )}
+        {link.hasUnsentChanges && (
+          <p data-unsent-changes className="font-bold text-amber-800">
+            {t(
+              `Há alterações só neste aparelho, ainda não enviadas ao ${linkLabel}.`,
+              `Some changes are only on this device, not yet sent to ${linkLabel}.`
+            )}
+          </p>
+        )}
 
         <div className="flex flex-wrap gap-2">
           {linkDisconnected ? (

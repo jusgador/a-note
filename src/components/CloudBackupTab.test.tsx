@@ -235,6 +235,18 @@ describe("state of the vault's cloud", () => {
     expect(panel().getAttribute("data-sync-state")).toBe("ok");
   });
 
+  it("says when changes are only on this device", async () => {
+    const unsent = () => el.querySelector("[data-unsent-changes]");
+    await render(vaultWith(linkTo(GOOGLE_FOLDER, { lastSyncedAt: "2026-12-04T12:44:13Z" })));
+    expect(unsent()).toBeNull();
+    await render(
+      vaultWith(
+        linkTo(GOOGLE_FOLDER, { lastSyncedAt: "2026-12-04T12:44:13Z", hasUnsentChanges: true })
+      )
+    );
+    expect(unsent()!.textContent).toContain("ainda não enviadas ao Google Drive");
+  });
+
   it("says when the account of the vault is disconnected", async () => {
     await render(vaultWith(linkTo(GOOGLE_FOLDER, { lastSyncedAt: "2026-12-04T12:44:13Z" })), ["oneDrive"]);
     expect(panel().getAttribute("data-sync-state")).toBe("failed");

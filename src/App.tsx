@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Archive,
   Cloud,
+  CloudUpload,
   Copy,
   ExternalLink,
   FolderOpen,
@@ -294,6 +295,7 @@ export default function App() {
     let unlistenMainOpen: (() => void) | undefined;
     let unlistenReloaded: (() => void) | undefined;
     let unlistenCloudStatus: (() => void) | undefined;
+    let unlistenUnsent: (() => void) | undefined;
 
     api
       .onTrayEvent("tray:new-note", () => {
@@ -436,6 +438,12 @@ export default function App() {
       })
       .then((fn) => (unlistenCloudStatus = fn));
 
+    api
+      .onCloudUnsentChanges(() => {
+        void refreshVaults();
+      })
+      .then((fn) => (unlistenUnsent = fn));
+
     return () => {
       unlistenNew?.();
       unlistenLock?.();
@@ -448,6 +456,7 @@ export default function App() {
       unlistenMainOpen?.();
       unlistenReloaded?.();
       unlistenCloudStatus?.();
+      unlistenUnsent?.();
     };
   }, [createNewNote, refreshVaults, loadNotes, activeVaultId]);
 
@@ -1453,6 +1462,17 @@ export default function App() {
                               ? t(
                                   `A última sincronização com o ${PROVIDER_LABELS[v.cloudSync.provider]} falhou`,
                                   `The last sync with ${PROVIDER_LABELS[v.cloudSync.provider]} failed`
+                                ) +
+                                (v.cloudSync.hasUnsentChanges
+                                  ? t(
+                                      ". Há alterações só neste aparelho.",
+                                      ". Some changes are only on this device."
+                                    )
+                                  : "")
+                              : v.cloudSync.hasUnsentChanges
+                              ? t(
+                                  `Alterações ainda não enviadas ao ${PROVIDER_LABELS[v.cloudSync.provider]}`,
+                                  `Changes not yet sent to ${PROVIDER_LABELS[v.cloudSync.provider]}`
                                 )
                               : t(
                                   `Guardado no ${PROVIDER_LABELS[v.cloudSync.provider]}`,
@@ -1460,11 +1480,15 @@ export default function App() {
                                 )
                           }
                         >
-                          <Cloud
-                            className={`w-3 h-3 ${
-                              v.cloudSync.lastSyncFailed ? "text-rose-600" : "text-sky-600"
-                            }`}
-                          />
+                          {v.cloudSync.hasUnsentChanges && !v.cloudSync.lastSyncFailed ? (
+                            <CloudUpload className="w-3 h-3 text-amber-600" />
+                          ) : (
+                            <Cloud
+                              className={`w-3 h-3 ${
+                                v.cloudSync.lastSyncFailed ? "text-rose-600" : "text-sky-600"
+                              }`}
+                            />
+                          )}
                         </span>
                       )}
                       {v.noteCount !== null && (
