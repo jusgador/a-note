@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api, pickOpenFileDialog, pickSaveFileDialog } from "../api";
 import { useI18n } from "../i18n";
+import { isContentUri, pickedFileLabel, usePickedFileLabel } from "../pickedFile";
 import { PasswordStrengthMeter } from "./PasswordStrengthMeter";
 import type {
   AppSettings,
@@ -84,6 +85,7 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
 
   // Keyfile enrollment form
   const [keyfilePath, setKeyfilePath] = useState("");
+  const keyfilePathLabel = usePickedFileLabel(keyfilePath);
   const [keyfileLabel, setKeyfileLabel] = useState("");
   const [keyfile2fa, setKeyfile2fa] = useState(false);
   const [fidoRequirePin, setFidoRequirePin] = useState(true);
@@ -171,14 +173,15 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
     if (!dest) return;
     try {
       const savedPath = await api.generateKeyfile(dest);
+      const savedLabel = await pickedFileLabel(savedPath);
       setKeyfilePath(savedPath);
       if (!keyfileLabel.trim()) {
         setKeyfileLabel(t("Chave .skey gerada", "Generated .skey key"));
       }
       setSlotMsg(
         t(
-          `Arquivo-chave gerado em: ${savedPath}. Agora clique em "Vincular Arquivo-Chave" abaixo.`,
-          `Keyfile generated at: ${savedPath}. Now click "Link Keyfile" below.`
+          `Arquivo-chave gerado em: ${savedLabel}. Agora clique em "Vincular Arquivo-Chave" abaixo.`,
+          `Keyfile generated at: ${savedLabel}. Now click "Link Keyfile" below.`
         )
       );
     } catch (err) {
@@ -585,7 +588,8 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
-                value={keyfilePath}
+                value={isContentUri(keyfilePath) ? keyfilePathLabel : keyfilePath}
+                readOnly={isContentUri(keyfilePath)}
                 onChange={(e) => setKeyfilePath(e.target.value)}
                 placeholder={t(
                   "Caminho do arquivo-chave (.skey ou qualquer arquivo)",

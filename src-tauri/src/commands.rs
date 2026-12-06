@@ -8,6 +8,7 @@ use crate::background::{self, BackgroundServices, MainWindowGeometry, PendingMai
 use crate::backup;
 use crate::cloud;
 use crate::keyslots;
+use crate::picked_file;
 use crate::models::{
     AppSettings, AttachmentMeta, AuthCapabilities, BackupExportReport, BackupImportReport,
     BackupManifest, CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig,
@@ -867,20 +868,30 @@ pub async fn focus_main_note(
 // PHASE 3: BACKUP (.sbackup)
 // ============================================================================
 
-#[tauri::command]
+// The paths below come from the system file dialog: on Android, `content://` addresses, which
+// `picked_file` turns into files the app can read or write. `async` keeps those copies (a backup
+// can be large) off the main thread.
+
+#[tauri::command(async)]
 pub fn export_vault_backup(
     state: State<AppState>,
     vault_id: String,
     dest_path: String,
 ) -> Result<BackupExportReport, String> {
     let mgr = state.manager.lock().map_err(err_str)?;
-    mgr.export_backup(&vault_id, &PathBuf::from(dest_path))
-        .map_err(err_str)
+    let mut report = picked_file::write_output(&dest_path, |path| {
+        mgr.export_backup(&vault_id, path).map_err(err_str)
+    })?;
+    if picked_file::is_content_uri(&dest_path) {
+        report.backup_path = picked_file::display_name(&dest_path);
+    }
+    Ok(report)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn inspect_vault_backup(backup_path: String) -> Result<BackupManifest, String> {
-    backup::inspect_sbackup(&PathBuf::from(backup_path)).map_err(err_str)
+    let input = picked_file::open_input(&backup_path)?;
+    backup::inspect_sbackup(input.path()).map_err(err_str)
 }
 
 #[tauri::command]
@@ -891,11 +902,13 @@ pub async fn import_vault_backup(
     target_folder: Option<String>,
     custom_name: Option<String>,
 ) -> Result<BackupImportReport, String> {
+    let input = picked_file::open_input(&backup_path)?;
     let report = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
-        mgr.import_backup(&PathBuf::from(backup_path), target_folder, custom_name)
+        mgr.import_backup(input.path(), target_folder, custom_name)
             .map_err(err_str)?
     };
+    drop(input);
     if report.summary.unlocked {
         start_vault_services(&app, &state, &report.summary.id);
         sticky::restore_stickies_for_vault_async(app, report.summary.id.clone(), true);
@@ -982,9 +995,18 @@ pub fn list_vault_key_slots(
     mgr.list_key_slots(&vault_id).map_err(err_str)
 }
 
-#[tauri::command]
+/// Returns what the interface keeps as the keyfile's location: the path, or on Android the
+/// `content://` address it was saved to.
+#[tauri::command(async)]
 pub fn generate_keyfile(dest_path: String) -> Result<String, String> {
-    keyslots::generate_keyfile_to_path(&PathBuf::from(dest_path))
+    picked_file::write_output(&dest_path, keyslots::generate_keyfile_to_path)?;
+    Ok(dest_path)
+}
+
+/// The name to show for a picked file: on Android the dialog gives an address, not a path.
+#[tauri::command(async)]
+pub fn picked_file_name(path: String) -> String {
+    picked_file::display_name(&path)
 }
 
 #[tauri::command]
@@ -1000,12 +1022,8 @@ pub async fn add_keyfile_slot(
         mgr.get_vault_dek_clone(&vault_id).map_err(err_str)?
     };
     let slot = tokio::task::spawn_blocking(move || {
-        keyslots::create_keyfile_slot(
-            &dek,
-            &PathBuf::from(keyfile_path),
-            label,
-            password_for_2fa.as_deref(),
-        )
+        let keyfile = picked_file::open_input(&keyfile_path)?;
+        keyslots::create_keyfile_slot(&dek, keyfile.path(), label, password_for_2fa.as_deref())
     })
     .await
     .map_err(err_str)??;
@@ -1029,11 +1047,8 @@ pub async fn unlock_vault_with_keyfile(
     };
     let env_clone = envelope.clone();
     let key = tokio::task::spawn_blocking(move || {
-        keyslots::try_unwrap_with_keyfile(
-            &env_clone,
-            &PathBuf::from(keyfile_path),
-            password.as_deref(),
-        )
+        let keyfile = picked_file::open_input(&keyfile_path)?;
+        keyslots::try_unwrap_with_keyfile(&env_clone, keyfile.path(), password.as_deref())
     })
     .await
     .map_err(err_str)??;

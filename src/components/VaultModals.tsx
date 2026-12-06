@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { api, pickFolderDialog, pickOpenFileDialog } from "../api";
+import { isContentUri, usePickedFileLabel } from "../pickedFile";
 import { useI18n } from "../i18n";
 import { PasswordStrengthMeter } from "./PasswordStrengthMeter";
 import type {
@@ -835,8 +836,11 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
   };
 
   const busy = busyMode !== null;
+  const pickedKeyfileLabel = usePickedFileLabel(keyfilePath ?? "");
   const keyfileBasename = keyfilePath
-    ? keyfilePath.split(/[/\\]/).filter(Boolean).pop() ?? keyfilePath
+    ? isContentUri(keyfilePath)
+      ? pickedKeyfileLabel
+      : keyfilePath.split(/[/\\]/).filter(Boolean).pop() ?? keyfilePath
     : null;
 
   return (
@@ -1095,6 +1099,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
 }) => {
   const { t, locale } = useI18n();
   const [backupPath, setBackupPath] = useState("");
+  const backupLabel = usePickedFileLabel(backupPath);
   const [manifest, setManifest] = useState<BackupManifest | null>(null);
   const [customName, setCustomName] = useState("");
   const [targetFolder, setTargetFolder] = useState("");
@@ -1186,7 +1191,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
             <div className="flex gap-2">
               <input
                 type="text"
-                value={backupPath}
+                value={backupLabel}
                 readOnly
                 placeholder={t("Selecione um arquivo .sbackup...", "Select a .sbackup file...")}
                 className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono"

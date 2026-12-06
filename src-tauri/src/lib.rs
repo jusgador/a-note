@@ -13,6 +13,7 @@ mod i18n;
 mod keyslots;
 mod models;
 mod paths;
+mod picked_file;
 mod shortcuts;
 mod sticky;
 mod sync;
@@ -143,6 +144,7 @@ pub fn run() {
             let _ = std::fs::create_dir_all(&data_dir);
             paths::init_app_data_dir(data_dir);
         }
+        picked_file::remove_leftover_copies();
 
         let manager = VaultManager::load();
         i18n::set_current_lang(&manager.registry.settings.language);
@@ -361,6 +363,7 @@ pub fn run() {
             commands::get_auth_capabilities,
             commands::list_vault_key_slots,
             commands::generate_keyfile,
+            commands::picked_file_name,
             commands::add_keyfile_slot,
             commands::unlock_vault_with_keyfile,
             commands::enroll_windows_hello_slot,
