@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api, pickOpenFileDialog, pickSaveFileDialog } from "../api";
 import { useI18n } from "../i18n";
+import { confirmDialog } from "../dialogs";
 import { isContentUri, pickedFileLabel, usePickedFileLabel } from "../pickedFile";
 import { PasswordStrengthMeter } from "./PasswordStrengthMeter";
 import type {
@@ -324,6 +325,15 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
 
   const handleRemoveSlot = async (slot: KeySlotInfo) => {
     if (!activeVault) return;
+    const confirmed = await confirmDialog(
+      t,
+      t(
+        `Remover "${slot.label}" do cofre "${activeVault.name}"? Esse método deixa de abrir o cofre.`,
+        `Remove "${slot.label}" from the vault "${activeVault.name}"? This method will no longer open the vault.`
+      ),
+      t("Remover", "Remove")
+    );
+    if (!confirmed) return;
     setSlotErr(null);
     setSlotMsg(null);
     setSlotBusy(slot.id);
@@ -477,7 +487,12 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
           <div className="space-y-1.5">
             {slots.map((slot) => {
               const badge = SLOT_BADGE[slot.kind];
-              const canRemove = slots.length > 1;
+              // Same rule as `remove_key_slot`: the vault must keep a method that works outside
+              // this device (Windows Hello and Android biometrics are tied to it)
+              const leavesPortable = slots.some(
+                (s) => s.id !== slot.id && s.kind !== "windowsHello"
+              );
+              const canRemove = slots.length > 1 && leavesPortable;
               return (
                 <div
                   key={slot.id}
@@ -542,9 +557,14 @@ export const SecurityKeysTab: React.FC<SecurityKeysTabProps> = ({
                     title={
                       canRemove
                         ? t("Revogar esta chave de desbloqueio", "Revoke this unlock key")
-                        : t(
+                        : slots.length <= 1
+                        ? t(
                             "Não é possível remover o último método de desbloqueio",
                             "Cannot remove the last unlock method"
+                          )
+                        : t(
+                            "É o último método que funciona fora deste aparelho: cadastre outro antes",
+                            "It is the last method that works outside this device: add another first"
                           )
                     }
                     className="p-1.5 rounded hover:bg-rose-50 text-rose-600 disabled:opacity-30 shrink-0"

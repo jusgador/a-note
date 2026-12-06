@@ -50,6 +50,12 @@ describe("openExternalLink", () => {
     expect(invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url: "https://evil.example/login" });
   });
 
+  it("names the buttons in the app's language (Android shows No/Yes otherwise)", async () => {
+    ask.mockResolvedValue(false);
+    await openExternalLink("https://example.com/", t);
+    expect(ask.mock.calls[0][1]).toMatchObject({ okLabel: "Abrir", cancelLabel: "Cancelar" });
+  });
+
   it("opens nothing when the user declines", async () => {
     ask.mockResolvedValue(false);
     await openExternalLink("https://evil.example/login", t);

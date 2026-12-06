@@ -70,6 +70,9 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [colorId, setColorId] = useState(initialNote.color || "yellow");
   const [tags, setTags] = useState<string[]>(initialNote.tags || []);
   const [tagInput, setTagInput] = useState("");
+  // Address being typed for a link (`null`: the link field is closed). An inline field instead of
+  // `window.prompt`, whose buttons the Android WebView always shows in English.
+  const [linkDraft, setLinkDraft] = useState<string | null>(null);
   const [pinned, setPinned] = useState(initialNote.pinned);
   const [archived, setArchived] = useState(initialNote.archived);
   const [attachments, setAttachments] = useState<AttachmentMeta[]>(initialNote.attachments || []);
@@ -455,9 +458,12 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
   const handleInsertLink = () => {
     if (!editor) return;
-    const prev = editor.getAttributes("link").href || "";
-    const url = window.prompt(t("URL do link:", "Link URL:"), prev);
-    if (url === null) return;
+    setLinkDraft(linkDraft === null ? editor.getAttributes("link").href || "" : null);
+  };
+
+  const applyLink = (url: string) => {
+    setLinkDraft(null);
+    if (!editor) return;
     if (url.trim() === "") {
       editor.chain().focus().extendMarkRange("link").unsetLink().run();
     } else {
@@ -698,6 +704,40 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               onChange={(e) => e.target.files && void handleFilesAdded(e.target.files)}
             />
           </div>
+        )}
+
+        {editor && linkDraft !== null && (
+          <form
+            data-link-field
+            onSubmit={(e) => {
+              e.preventDefault();
+              applyLink(linkDraft);
+            }}
+            className="flex flex-wrap items-center gap-2 px-5 py-2 border-b border-black/10 text-xs"
+          >
+            <input
+              type="url"
+              autoFocus
+              value={linkDraft}
+              onChange={(e) => setLinkDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setLinkDraft(null);
+              }}
+              placeholder="https://..."
+              aria-label={t("Endereço do link", "Link address")}
+              className="flex-1 min-w-[12rem] px-2 py-1.5 rounded border border-black/20 bg-white/80 text-[#292524]"
+            />
+            <button type="submit" className="px-2.5 py-1.5 rounded bg-black/10 hover:bg-black/20 font-semibold">
+              {linkDraft.trim() === "" ? t("Tirar link", "Remove link") : t("Aplicar", "Apply")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLinkDraft(null)}
+              className="px-2.5 py-1.5 rounded hover:bg-black/10"
+            >
+              {t("Cancelar", "Cancel")}
+            </button>
+          </form>
         )}
 
         {/* Scrollable editor body + encrypted attachments gallery */}

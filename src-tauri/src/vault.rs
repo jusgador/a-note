@@ -800,10 +800,17 @@ impl VaultManager {
             .any(|(i, s)| i != pos && s.kind != KeySlotKind::WindowsHello);
         if !leaves_portable {
             return Err(VaultError::Invalid(
-                crate::i18n::tr(
-                    "Este é o último método que funciona fora deste aparelho. O Windows Hello e a biometria ficam presos ao aparelho: se ele for trocado ou reinstalado, o cofre não abriria mais. Cadastre antes outro método (chave física, arquivo-chave ou senha).",
-                    "This is the last method that works outside this device. Windows Hello and biometrics are tied to the device: if it is replaced or reinstalled, the vault could no longer be opened. Add another method first (security key, keyfile or password).",
-                )
+                if cfg!(target_os = "android") {
+                    crate::i18n::tr(
+                        "Este é o último método que funciona fora deste aparelho. A biometria fica presa ao aparelho: se ele for trocado, o app reinstalado ou uma digital nova cadastrada, o cofre não abriria mais. Cadastre antes outro método (chave física, arquivo-chave ou senha).",
+                        "This is the last method that works outside this device. Biometrics are tied to the device: if it is replaced, the app reinstalled or a new fingerprint added, the vault could no longer be opened. Add another method first (security key, keyfile or password).",
+                    )
+                } else {
+                    crate::i18n::tr(
+                        "Este é o último método que funciona fora deste aparelho. O Windows Hello fica preso ao aparelho: se ele for trocado ou o Windows reinstalado, o cofre não abriria mais. Cadastre antes outro método (chave física, arquivo-chave ou senha).",
+                        "This is the last method that works outside this device. Windows Hello is tied to the device: if it is replaced or Windows reinstalled, the vault could no longer be opened. Add another method first (security key, keyfile or password).",
+                    )
+                }
                 .into(),
             ));
         }

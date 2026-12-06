@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { confirmDialog } from "./dialogs";
 
 type Translate = (pt: string, en: string) => string;
 
@@ -27,9 +27,10 @@ export function externalLinkTarget(href: string | null | undefined): string | nu
 export async function openExternalLink(href: string | null | undefined, t: Translate): Promise<void> {
   const url = externalLinkTarget(href);
   if (!url) return;
-  const confirmed = await ask(
+  const confirmed = await confirmDialog(
+    t,
     `${t("Abrir este link no navegador?", "Open this link in your browser?")}\n\n${url}`,
-    { title: "A Note", kind: "warning" }
+    t("Abrir", "Open")
   );
   if (confirmed) await invoke("plugin:opener|open_url", { url });
 }

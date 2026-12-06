@@ -919,10 +919,12 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                             "Digite a senha combinada (ou deixe vazio se for chave única)...",
                             "Enter the combined password (or leave blank if standalone key)..."
                           )
-                        : t(
-                            "Digite sua senha para destravar...",
-                            "Enter your password to unlock..."
+                        : vault.keySlotKinds.includes("password")
+                        ? t(
+                            "Digite a senha ou a Chave de Recuperação...",
+                            "Enter the password or the Recovery Key..."
                           )
+                        : t("Digite a Chave de Recuperação...", "Enter the Recovery Key...")
                     }
                     className={`w-full px-3 py-2.5 rounded-lg text-sm focus:outline-none focus:ring-2 ${
                       isModern
@@ -974,11 +976,13 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                 <div className="flex flex-wrap gap-1.5 text-[11px] opacity-85">
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/10">
                     <KeyRound className="w-3 h-3" />{" "}
-                    {t("Senha + Recovery Key", "Password + Recovery Key")}
+                    {vault.keySlotKinds.includes("password")
+                      ? t("Senha + Chave de Recuperação", "Password + Recovery Key")
+                      : t("Chave de Recuperação", "Recovery Key")}
                   </span>
                   {hasKeyfile && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/10">
-                      <FileKey2 className="w-3 h-3" /> Keyfile
+                      <FileKey2 className="w-3 h-3" /> {t("Arquivo-Chave", "Keyfile")}
                     </span>
                   )}
                   {hasWindowsHello && (
