@@ -641,6 +641,7 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
 
       {/* Sync with a paired computer on the local network, with or without a cloud */}
       <LanSyncSection
+        isMobile={isMobile}
         activeVault={activeVault}
         vaults={vaults}
         onVaultsChanged={onVaultsChanged}

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
+import * as qrScanner from "../qrScanner";
 import type { LanPeerInfo, LanStatus, LanSyncConfig, VaultSummary } from "../types";
 import { LanPairPrompt, LanSyncSection, QrImage } from "./LanSyncSection";
 
@@ -35,11 +36,16 @@ let root: Root;
 let el: HTMLDivElement;
 let changed: ReturnType<typeof vi.fn>;
 
-const render = async (status: LanStatus, vault: VaultSummary | null = vaultWith(null)) => {
+const render = async (
+  status: LanStatus,
+  vault: VaultSummary | null = vaultWith(null),
+  isMobile = false
+) => {
   vi.spyOn(api, "lanGetStatus").mockResolvedValue(status);
   await act(async () =>
     root.render(
       <LanSyncSection
+        isMobile={isMobile}
         activeVault={vault}
         vaults={vault ? [vault] : []}
         onVaultsChanged={changed as never}
@@ -188,6 +194,67 @@ describe("LanSyncSection", () => {
     await click("Forget computer");
     expect(forget).toHaveBeenCalledWith("pc-1");
     expect(el.querySelector("[data-lan-peer]")).toBeNull();
+  });
+});
+
+describe("reading the QR code on a phone", () => {
+  it("is offered only on a phone", async () => {
+    await render(statusOf());
+    expect(button("Read the computer's QR code")).toBeUndefined();
+    await render(statusOf(), vaultWith(null), true);
+    expect(button("Read the computer's QR code")).toBeTruthy();
+  });
+
+  it("pairs with the code read, showing the camera overlay meanwhile", async () => {
+    let finish: (r: qrScanner.QrScanResult) => void = () => {};
+    vi.spyOn(qrScanner, "scanQrCode").mockReturnValue(new Promise((ok) => (finish = ok)));
+    const pair = vi
+      .spyOn(api, "lanPair")
+      .mockResolvedValue({ peer: PC, linkedVaults: [], otherVaults: 0 });
+    await render(statusOf(), vaultWith(null), true);
+    await click("Read the computer's QR code");
+    expect(document.querySelector("[data-qr-scanning]")).not.toBeNull();
+
+    await act(async () => finish({ kind: "read", text: " anote://pair?d=abc " }));
+    expect(document.querySelector("[data-qr-scanning]")).toBeNull();
+    expect(pair).toHaveBeenCalledWith("anote://pair?d=abc");
+    expect(el.querySelector('[role="status"]')!.textContent).toContain("PC da sala");
+  });
+
+  it("cancels from the overlay", async () => {
+    let finish: (r: qrScanner.QrScanResult) => void = () => {};
+    vi.spyOn(qrScanner, "scanQrCode").mockReturnValue(new Promise((ok) => (finish = ok)));
+    const cancel = vi.spyOn(qrScanner, "cancelQrScan").mockImplementation(async () => {
+      finish({ kind: "cancelled" });
+    });
+    const pair = vi.spyOn(api, "lanPair");
+    await render(statusOf(), vaultWith(null), true);
+    await click("Read the computer's QR code");
+    const cancelButton = [...document.querySelectorAll("[data-qr-scanning] button")][0] as HTMLButtonElement;
+    await act(async () => cancelButton.click());
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(document.querySelector("[data-qr-scanning]")).toBeNull();
+    expect(pair).not.toHaveBeenCalled();
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("refuses a QR code that is not a pairing code", async () => {
+    vi.spyOn(qrScanner, "scanQrCode").mockResolvedValue({ kind: "read", text: "https://example.com" });
+    const pair = vi.spyOn(api, "lanPair");
+    await render(statusOf(), vaultWith(null), true);
+    await click("Read the computer's QR code");
+    expect(pair).not.toHaveBeenCalled();
+    expect(el.querySelector('[role="alert"]')!.textContent).toContain("not an A Note pairing code");
+  });
+
+  it("explains a refused camera and offers the app settings", async () => {
+    vi.spyOn(qrScanner, "scanQrCode").mockResolvedValue({ kind: "denied" });
+    const settings = vi.spyOn(qrScanner, "openCameraSettings").mockResolvedValue();
+    await render(statusOf(), vaultWith(null), true);
+    await click("Read the computer's QR code");
+    expect(el.querySelector('[role="alert"]')!.textContent).toContain("not allowed to use the camera");
+    await click("Open app settings");
+    expect(settings).toHaveBeenCalledOnce();
   });
 });
 

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  Camera,
   AlertTriangle,
   CheckCircle2,
   Copy,
@@ -13,6 +15,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { api } from "../api";
+import { cancelQrScan, openCameraSettings, scanQrCode } from "../qrScanner";
 import { useI18n } from "../i18n";
 import type {
   LanPairingOffer,
@@ -63,7 +66,47 @@ export const QrImage: React.FC<{ rows: string[]; label: string }> = ({ rows, lab
   );
 };
 
+/** Drawn over the camera while a QR code is read: a frame to aim with and a way out. */
+const QrScanOverlay: React.FC<{ onCancel: () => void }> = ({ onCancel }) => {
+  const { t } = useI18n();
+  // Leaving the app stops the camera
+  useEffect(() => {
+    const leave = () => {
+      if (document.visibilityState === "hidden") onCancel();
+    };
+    document.addEventListener("visibilitychange", leave);
+    return () => document.removeEventListener("visibilitychange", leave);
+  }, [onCancel]);
+  return createPortal(
+    <div
+      data-qr-scanning
+      className="fixed inset-0 z-[90] flex flex-col items-center justify-between py-16 px-6 text-white select-none"
+    >
+      <p className="px-4 py-2 rounded-lg bg-black/60 text-sm font-semibold text-center">
+        {t(
+          "Aponte para o QR code na tela do computador",
+          "Point at the QR code on the computer's screen"
+        )}
+      </p>
+      <div
+        aria-hidden
+        className="w-64 h-64 max-w-[75vw] max-h-[75vw] rounded-2xl border-4 border-white/90 shadow-[0_0_0_100vmax_rgba(0,0,0,0.45)]"
+      />
+      <button
+        type="button"
+        onClick={onCancel}
+        className="px-6 py-2.5 rounded-full bg-white text-[#292524] text-sm font-bold shadow-lg"
+      >
+        {t("Cancelar", "Cancel")}
+      </button>
+    </div>,
+    document.body
+  );
+};
+
 interface LanSyncSectionProps {
+  /** On a phone the pairing code is read with the camera. */
+  isMobile?: boolean;
   activeVault: VaultSummary | null;
   vaults: VaultSummary[];
   onVaultsChanged: (preferredVaultId?: string) => void;
@@ -74,6 +117,7 @@ type PendingConfirm =
   | { kind: "remove-device"; id: string; name: string };
 
 export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
+  isMobile = false,
   activeVault,
   vaults,
   onVaultsChanged,
@@ -87,6 +131,8 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
     null
   );
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [cameraDenied, setCameraDenied] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
@@ -210,9 +256,9 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
     });
 
   // ---- The computers this device syncs with ----
-  const handlePair = () =>
+  const handlePair = (code: string = codeText) =>
     run("pair", async () => {
-      const result = await api.lanPair(codeText);
+      const result = await api.lanPair(code);
       setCodeText("");
       await refresh();
       onVaultsChanged(activeVault?.id);
@@ -237,6 +283,39 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
         others
       );
     });
+
+  const handleScan = async () => {
+    setFeedback(null);
+    setCameraDenied(false);
+    setScanning(true);
+    let result;
+    try {
+      result = await scanQrCode();
+    } catch (err) {
+      setFeedback({ kind: "err", text: String(err) });
+      return;
+    } finally {
+      setScanning(false);
+    }
+    if (result.kind === "denied") {
+      setCameraDenied(true);
+      return;
+    }
+    if (result.kind !== "read") return;
+    const text = result.text.trim();
+    if (!text.startsWith("anote://pair")) {
+      setFeedback({
+        kind: "err",
+        text: t(
+          "Este QR code não é um código de pareamento do A Note. Aponte para o QR mostrado em Rede local, no computador.",
+          "This QR code is not an A Note pairing code. Point at the QR shown under Local network, on the computer."
+        ),
+      });
+      return;
+    }
+    setCodeText(text);
+    void handlePair(text);
+  };
 
   const forgetPeer = (peer: LanPeerInfo) =>
     run("forget-peer", async () => {
@@ -594,14 +673,14 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
                       </li>
                       <li>
                         {t(
-                          "Aponte a câmera do celular para o QR code e abra o link no A Note.",
-                          "Point the phone's camera at the QR code and open the link in A Note."
+                          'No A Note do celular, em Nuvem & Backup > Rede local, toque em "Ler QR code do computador" e aponte para este QR.',
+                          'In A Note on the phone, under Cloud & Backup > Local network, tap "Read the computer\'s QR code" and point at this QR.'
                         )}
                       </li>
                       <li>
                         {t(
-                          "Se a câmera não abrir o A Note, copie o código abaixo, leve-o até o aparelho e cole em Nuvem & Backup > Rede local.",
-                          "If the camera does not open A Note, copy the code below, take it to the device and paste it under Cloud & Backup > Local network."
+                          "Sem câmera, copie o código abaixo, leve-o até o aparelho e cole no mesmo lugar.",
+                          "Without a camera, copy the code below, take it to the device and paste it in the same place."
                         )}
                       </li>
                     </ol>
@@ -708,10 +787,42 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
           </div>
           <p className="text-[#57534e]">
             {t(
-              'No computador, abra Configurações > Nuvem & Backup > Rede local e clique em "Parear um aparelho". Depois aponte a câmera para o QR code, ou cole aqui o código mostrado lá.',
-              'On the computer, open Settings > Cloud & Backup > Local network and click "Pair a device". Then point the camera at the QR code, or paste here the code shown there.'
+              isMobile
+                ? 'No computador, abra Configurações > Nuvem & Backup > Rede local e clique em "Parear um aparelho". Depois toque em "Ler QR code do computador", ou cole aqui o código mostrado lá.'
+                : 'No computador, abra Configurações > Nuvem & Backup > Rede local e clique em "Parear um aparelho". Depois cole aqui o código mostrado lá.',
+              isMobile
+                ? 'On the computer, open Settings > Cloud & Backup > Local network and click "Pair a device". Then tap "Read the computer\'s QR code", or paste here the code shown there.'
+                : 'On the computer, open Settings > Cloud & Backup > Local network and click "Pair a device". Then paste here the code shown there.'
             )}
           </p>
+          {isMobile && (
+            <button
+              type="button"
+              disabled={busy || scanning}
+              onClick={() => void handleScan()}
+              className={MAIN_BUTTON}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              {t("Ler QR code do computador", "Read the computer's QR code")}
+            </button>
+          )}
+          {cameraDenied && (
+            <div role="alert" className="p-2 rounded-md bg-rose-50 border border-rose-200 text-rose-800 space-y-1.5">
+              <p>
+                {t(
+                  "O A Note não tem permissão para usar a câmera. Libere-a nas configurações do app, ou cole o código abaixo.",
+                  "A Note is not allowed to use the camera. Allow it in the app's settings, or paste the code below."
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => void openCameraSettings().catch(() => {})}
+                className={PLAIN_BUTTON}
+              >
+                {t("Abrir configurações do app", "Open app settings")}
+              </button>
+            </div>
+          )}
           <textarea
             value={codeText}
             onChange={(e) => setCodeText(e.target.value)}
@@ -734,6 +845,7 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
           </button>
         </div>
       )}
+      {scanning && <QrScanOverlay onCancel={() => void cancelQrScan()} />}
     </section>
   );
 };
