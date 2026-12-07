@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- The QR code reader (barcode scanner plugin) asks for a camera. The app works without one:
-         the pairing code can also be pasted. -->
-    <uses-feature
-        android:name="android.hardware.camera.any"
-        android:required="false"
-        tools:replace="android:required" />
+    <!-- The QR code reader (QrScanner.kt) uses the camera, asked for on the first reading. The
+         app works without one: the pairing code can also be pasted. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- AndroidTV support -->
@@ -51,6 +48,13 @@
                 <data android:scheme="anote" android:host="pair" />
             </intent-filter>
         </activity>
+
+        <!-- Reads the pairing QR code a computer shows (local network sync) -->
+        <activity
+            android:name=".QrScanActivity"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:theme="@style/Theme.a_note" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

@@ -28,17 +28,6 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Reading a QR code: the camera is shown behind the page, so the page clears its own
-   background and hides the app; only the scanner overlay (outside #root) stays visible. */
-html.qr-scanning,
-html.qr-scanning body {
-  background: transparent !important;
-}
-
-html.qr-scanning #root {
-  visibility: hidden;
-}
-
 html.sticky-window,
 html.sticky-window body,
 html.sticky-window #root {

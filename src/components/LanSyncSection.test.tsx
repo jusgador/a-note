@@ -205,7 +205,7 @@ describe("reading the QR code on a phone", () => {
     expect(button("Read the computer's QR code")).toBeTruthy();
   });
 
-  it("pairs with the code read, showing the camera overlay meanwhile", async () => {
+  it("pairs with the code read, and keeps the button off while the camera is open", async () => {
     let finish: (r: qrScanner.QrScanResult) => void = () => {};
     vi.spyOn(qrScanner, "scanQrCode").mockReturnValue(new Promise((ok) => (finish = ok)));
     const pair = vi
@@ -213,29 +213,21 @@ describe("reading the QR code on a phone", () => {
       .mockResolvedValue({ peer: PC, linkedVaults: [], otherVaults: 0 });
     await render(statusOf(), vaultWith(null), true);
     await click("Read the computer's QR code");
-    expect(document.querySelector("[data-qr-scanning]")).not.toBeNull();
+    expect(button("Read the computer's QR code")!.disabled).toBe(true);
 
     await act(async () => finish({ kind: "read", text: " anote://pair?d=abc " }));
-    expect(document.querySelector("[data-qr-scanning]")).toBeNull();
     expect(pair).toHaveBeenCalledWith("anote://pair?d=abc");
     expect(el.querySelector('[role="status"]')!.textContent).toContain("PC da sala");
   });
 
-  it("cancels from the overlay", async () => {
-    let finish: (r: qrScanner.QrScanResult) => void = () => {};
-    vi.spyOn(qrScanner, "scanQrCode").mockReturnValue(new Promise((ok) => (finish = ok)));
-    const cancel = vi.spyOn(qrScanner, "cancelQrScan").mockImplementation(async () => {
-      finish({ kind: "cancelled" });
-    });
+  it("does nothing when the reading is cancelled", async () => {
+    vi.spyOn(qrScanner, "scanQrCode").mockResolvedValue({ kind: "cancelled" });
     const pair = vi.spyOn(api, "lanPair");
     await render(statusOf(), vaultWith(null), true);
     await click("Read the computer's QR code");
-    const cancelButton = [...document.querySelectorAll("[data-qr-scanning] button")][0] as HTMLButtonElement;
-    await act(async () => cancelButton.click());
-    expect(cancel).toHaveBeenCalledOnce();
-    expect(document.querySelector("[data-qr-scanning]")).toBeNull();
     expect(pair).not.toHaveBeenCalled();
     expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(button("Read the computer's QR code")!.disabled).toBe(false);
   });
 
   it("refuses a QR code that is not a pairing code", async () => {

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   Camera,
   AlertTriangle,
@@ -15,7 +14,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { api } from "../api";
-import { cancelQrScan, openCameraSettings, scanQrCode } from "../qrScanner";
+import { openCameraSettings, scanQrCode } from "../qrScanner";
 import { useI18n } from "../i18n";
 import type {
   LanPairingOffer,
@@ -63,44 +62,6 @@ export const QrImage: React.FC<{ rows: string[]; label: string }> = ({ rows, lab
       <rect width={size} height={size} fill="#ffffff" />
       <path d={path} fill="#000000" />
     </svg>
-  );
-};
-
-/** Drawn over the camera while a QR code is read: a frame to aim with and a way out. */
-const QrScanOverlay: React.FC<{ onCancel: () => void }> = ({ onCancel }) => {
-  const { t } = useI18n();
-  // Leaving the app stops the camera
-  useEffect(() => {
-    const leave = () => {
-      if (document.visibilityState === "hidden") onCancel();
-    };
-    document.addEventListener("visibilitychange", leave);
-    return () => document.removeEventListener("visibilitychange", leave);
-  }, [onCancel]);
-  return createPortal(
-    <div
-      data-qr-scanning
-      className="fixed inset-0 z-[90] flex flex-col items-center justify-between py-16 px-6 text-white select-none"
-    >
-      <p className="px-4 py-2 rounded-lg bg-black/60 text-sm font-semibold text-center">
-        {t(
-          "Aponte para o QR code na tela do computador",
-          "Point at the QR code on the computer's screen"
-        )}
-      </p>
-      <div
-        aria-hidden
-        className="w-64 h-64 max-w-[75vw] max-h-[75vw] rounded-2xl border-4 border-white/90 shadow-[0_0_0_100vmax_rgba(0,0,0,0.45)]"
-      />
-      <button
-        type="button"
-        onClick={onCancel}
-        className="px-6 py-2.5 rounded-full bg-white text-[#292524] text-sm font-bold shadow-lg"
-      >
-        {t("Cancelar", "Cancel")}
-      </button>
-    </div>,
-    document.body
   );
 };
 
@@ -845,7 +806,6 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
           </button>
         </div>
       )}
-      {scanning && <QrScanOverlay onCancel={() => void cancelQrScan()} />}
     </section>
   );
 };

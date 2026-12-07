@@ -27,6 +27,7 @@ use crate::i18n::tr;
 
 pub mod client;
 pub mod commands;
+pub mod qr;
 #[cfg(desktop)]
 pub mod server;
 #[cfg(all(test, desktop))]

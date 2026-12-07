@@ -21,7 +21,7 @@
 #-renamesourcefileattribute SourceFile
 
 # Called only from Rust through JNI (android_biometric.rs, android_keystore.rs,
-# android_fido2.rs, android_export.rs, picked_file.rs, lan/commands.rs): R8 sees no caller and would strip or rename these
+# android_fido2.rs, android_export.rs, picked_file.rs, lan/commands.rs, lan/qr.rs): R8 sees no caller and would strip or rename these
 # methods in the release build.
 -keep class com.ricardo.anote.AttachmentExport {
   public static *;
@@ -41,12 +41,6 @@
 -keepclassmembers class com.ricardo.anote.MainActivity {
   public static java.lang.String takePendingPairLink();
 }
-
-# ML Kit, behind the QR reader (tauri-plugin-barcode-scanner), builds its parts by reflection from
-# the registrars named in the merged manifest. R8 removed their constructors and the reader
-# crashed on the first camera frame (NullPointerException in mlkit_vision_common, 07/12/2026).
--keep class * implements com.google.firebase.components.ComponentRegistrar {
-  <init>();
+-keep class com.ricardo.anote.QrScanner {
+  public static *;
 }
--keep class com.google.mlkit.** { *; }
--keep class com.google.android.gms.internal.mlkit_vision_** { *; }

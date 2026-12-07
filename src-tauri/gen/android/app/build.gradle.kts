@@ -113,6 +113,14 @@ dependencies {
     implementation("com.yubico.yubikit:fido:3.3.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    // Pairing QR code reader (QrScanner.kt): CameraX for the camera, zxing-cpp (Apache-2.0) to
+    // decode on the device. Chosen over ML Kit, which sends usage data to Google and needs
+    // Google Play services. zxing-cpp 3.1 and later are built with a newer Kotlin than this
+    // project's compiler (2.2) reads; 3.0.2 has the same API.
+    implementation("androidx.camera:camera-camera2:1.5.2")
+    implementation("androidx.camera:camera-lifecycle:1.5.2")
+    implementation("androidx.camera:camera-view:1.5.2")
+    implementation("io.github.zxing-cpp:android:3.0.2")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

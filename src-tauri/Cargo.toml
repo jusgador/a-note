@@ -51,8 +51,6 @@ http-body-util = "0.1"
 qrcode = { version = "0.15", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
-# Reads the pairing QR code shown by the computer (local network sync)
-tauri-plugin-barcode-scanner = "2"
 jni = "0.21"
 ndk-context = "0.1"
 

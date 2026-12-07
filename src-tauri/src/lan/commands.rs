@@ -692,3 +692,17 @@ pub fn lan_take_pending_pair_link() -> Option<String> {
         None
     }
 }
+
+/// Reads the computer's pairing QR code with the camera (Android). Waits while the user aims.
+#[tauri::command]
+pub async fn lan_scan_qr_code() -> Result<super::qr::QrScan, String> {
+    tokio::task::spawn_blocking(super::qr::scan)
+        .await
+        .map_err(err_str)?
+}
+
+/// Opens the app's page in the system settings, to give the camera permission back.
+#[tauri::command]
+pub fn lan_open_app_settings() -> Result<(), String> {
+    super::qr::open_app_settings()
+}

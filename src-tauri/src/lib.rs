@@ -130,12 +130,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init());
 
-    // Reads the pairing QR code shown by the computer (local network sync)
-    #[cfg(target_os = "android")]
-    {
-        builder = builder.plugin(tauri_plugin_barcode_scanner::init());
-    }
-
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         builder = builder
@@ -405,6 +399,8 @@ pub fn run() {
             lan::commands::lan_unlink_vault,
             lan::commands::lan_import_vault,
             lan::commands::lan_take_pending_pair_link,
+            lan::commands::lan_scan_qr_code,
+            lan::commands::lan_open_app_settings,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build A Note");
