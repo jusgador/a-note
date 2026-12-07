@@ -1389,7 +1389,7 @@ pub async fn check_link_target(
     envelope_vault_id: &str,
 ) -> Result<String, String> {
     let Some(name) = files.folder_name(folder_id).await? else {
-        let p = provider_name(&files.provider());
+        let p = files.place();
         return Err(if is_pt() {
             format!("Esta pasta não existe no {p}. Nada foi alterado. Atualize a lista de pastas e escolha de novo.")
         } else {
@@ -1493,7 +1493,10 @@ fn plan_blob_sync(
 /// its rules can be tested against an in-memory provider (see `sync.rs`).
 #[allow(async_fn_in_trait)]
 pub trait RemoteFiles {
-    fn provider(&self) -> CloudProvider;
+    /// Name of the place for messages: "Google Drive", or the computer's name.
+    fn place(&self) -> String;
+    /// Message for a vault folder that is not there (deleted, or in the trash).
+    fn folder_not_found(&self) -> String;
     /// Name of the folder, or `None` when this account has no such folder.
     async fn folder_name(&self, folder_id: &str) -> Result<Option<String>, String>;
     /// Id of the file (not folder) called `name` directly inside `folder_id`.
@@ -1537,8 +1540,12 @@ impl CloudFiles {
 }
 
 impl RemoteFiles for CloudFiles {
-    fn provider(&self) -> CloudProvider {
-        self.provider.clone()
+    fn place(&self) -> String {
+        provider_name(&self.provider).to_string()
+    }
+
+    fn folder_not_found(&self) -> String {
+        cloud_errors::folder_not_found(&self.provider)
     }
 
     async fn folder_name(&self, folder_id: &str) -> Result<Option<String>, String> {
@@ -1786,7 +1793,7 @@ fn ensure_uploadable_vault(bytes: &[u8], must_be_encrypted: bool) -> Result<(), 
     Ok(())
 }
 
-fn list_local_blobs(dir: &Path) -> HashMap<String, u64> {
+pub(crate) fn list_local_blobs(dir: &Path) -> HashMap<String, u64> {
     let Ok(entries) = fs::read_dir(dir) else {
         return HashMap::new();
     };
@@ -2046,7 +2053,7 @@ pub async fn delete_cloud_vault_files(
     Ok(report)
 }
 
-fn is_safe_blob_filename(name: &str) -> bool {
+pub(crate) fn is_safe_blob_filename(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".sblob") else {
         return false;
     };

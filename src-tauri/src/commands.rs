@@ -33,6 +33,7 @@ pub struct AppState {
     pub main_window_creating: AtomicBool,
     pub last_main_geometry: Mutex<Option<MainWindowGeometry>>,
     pub pending_main_action: Mutex<Option<PendingMainAction>>,
+    pub lan: crate::lan::LanRuntime,
 }
 
 fn err_str<E: std::fmt::Display>(e: E) -> String {
@@ -57,7 +58,7 @@ fn main_window_hwnd(app: &AppHandle) -> Option<isize> {
 
 /// Starts what runs for a vault while it is unlocked: the folder watcher, and the sync of changes
 /// that an earlier session left unsent.
-fn start_vault_services(app: &AppHandle, state: &AppState, vault_id: &str) {
+pub(crate) fn start_vault_services(app: &AppHandle, state: &AppState, vault_id: &str) {
     let dir_opt = state
         .manager
         .lock()
@@ -1382,6 +1383,36 @@ pub async fn cloud_sync_vault(
     background::run_cloud_sync_for_vault(&app, &vault_id).await
 }
 
+/// Folder, under the default vaults folder, for a vault brought from somewhere else (`origin`
+/// says where, for the name of a second folder when the first choice is taken). `used_paths`
+/// holds the folders of the vaults listed on this device.
+pub(crate) fn import_target_dir(display_name: &str, used_paths: &[String], origin: &str) -> PathBuf {
+    let safe_slug: String = display_name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let candidate = VaultManager::default_vaults_root().join(safe_slug.trim());
+    // A folder can also belong to a listed vault whose files are missing right now
+    let taken = used_paths
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(&candidate.to_string_lossy()));
+    if taken || candidate.join("vault.snote").exists() {
+        return VaultManager::default_vaults_root().join(format!(
+            "{} ({} {})",
+            safe_slug.trim(),
+            origin,
+            Utc::now().format("%Y%m%d-%H%M%S")
+        ));
+    }
+    candidate
+}
+
 #[tauri::command]
 pub async fn cloud_import_vault(
     app: AppHandle,
@@ -1412,31 +1443,7 @@ pub async fn cloud_import_vault(
 
     let target_dir = match local_folder {
         Some(p) if !p.trim().is_empty() => PathBuf::from(p.trim()),
-        _ => {
-            let safe_slug: String = display_name
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let mut candidate = VaultManager::default_vaults_root().join(safe_slug.trim());
-            // A folder can also belong to a listed vault whose files are missing right now
-            let taken = used_paths
-                .iter()
-                .any(|p| p.eq_ignore_ascii_case(&candidate.to_string_lossy()));
-            if taken || candidate.join("vault.snote").exists() {
-                candidate = VaultManager::default_vaults_root().join(format!(
-                    "{} (Nuvem {})",
-                    safe_slug.trim(),
-                    Utc::now().format("%Y%m%d-%H%M%S")
-                ));
-            }
-            candidate
-        }
+        _ => import_target_dir(&display_name, &used_paths, "Nuvem"),
     };
 
     let files = cloud::CloudFiles::connect(&provider, &oauth).await?;

@@ -16,7 +16,7 @@ use crate::crypto::{sha256_hex, BLOB_MAGIC};
 use crate::models::{
     CloudProvider, CloudSyncConfig, Note, RegistryFile, VaultFileEnvelope, VaultPayload,
 };
-use crate::vault::{BLOBS_DIRNAME, VAULT_FILENAME};
+use crate::vault::{SyncLink, BLOBS_DIRNAME, VAULT_FILENAME};
 
 const ROOT: &str = "pasta-do-cofre";
 const PASSWORD: &str = "senha-de-teste";
@@ -113,8 +113,12 @@ impl FakeCloud {
 }
 
 impl RemoteFiles for FakeCloud {
-    fn provider(&self) -> CloudProvider {
-        CloudProvider::GoogleDrive
+    fn place(&self) -> String {
+        "Google Drive".into()
+    }
+
+    fn folder_not_found(&self) -> String {
+        crate::cloud_errors::folder_not_found(&CloudProvider::GoogleDrive)
     }
 
     async fn folder_name(&self, folder_id: &str) -> Result<Option<String>, String> {
@@ -299,11 +303,11 @@ impl Device {
     }
 
     fn merge(&self, cloud: &FakeCloud) -> Result<MergePhase, String> {
-        run(merge_phase(&self.mgr, &self.id, ROOT, cloud, "teste"))
+        run(merge_phase(&self.mgr, &self.id, ROOT, cloud, "teste", SyncLink::Cloud))
     }
 
     fn transfer(&self, cloud: &FakeCloud, merged: &MergePhase) -> Result<TransferOutcome, String> {
-        run(transfer_phase(&self.mgr, &self.id, ROOT, cloud, merged))
+        run(transfer_phase(&self.mgr, &self.id, ROOT, cloud, merged, SyncLink::Cloud))
     }
 
     fn sync(&self, cloud: &FakeCloud) -> Result<TransferOutcome, String> {

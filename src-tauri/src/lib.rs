@@ -11,6 +11,7 @@ mod crypto;
 mod dpapi;
 mod i18n;
 mod keyslots;
+mod lan;
 mod models;
 mod paths;
 mod picked_file;
@@ -174,11 +175,14 @@ pub fn run() {
             main_window_creating: AtomicBool::new(false),
             last_main_geometry: Mutex::new(None),
             pending_main_action: Mutex::new(None),
+            lan: lan::LanRuntime::default(),
         });
 
         // Start Rust background service (inactivity auto-lock + periodic & on-save cloud sync)
         // so these continue running even when the main WebView2 is hibernated in the tray.
         background::start_background_loop(app.handle().clone());
+        // The computer goes back to answering its paired devices on the local network
+        lan::commands::start_server_if_enabled(app.handle());
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
@@ -382,6 +386,19 @@ pub fn run() {
             commands::cloud_unlink_vault,
             commands::cloud_sync_vault,
             commands::cloud_import_vault,
+            lan::commands::lan_get_status,
+            lan::commands::lan_set_server_enabled,
+            lan::commands::lan_start_pairing,
+            lan::commands::lan_cancel_pairing,
+            lan::commands::lan_remove_device,
+            lan::commands::lan_read_pairing_code,
+            lan::commands::lan_pair,
+            lan::commands::lan_remove_peer,
+            lan::commands::lan_list_peer_vaults,
+            lan::commands::lan_link_vault,
+            lan::commands::lan_unlink_vault,
+            lan::commands::lan_import_vault,
+            lan::commands::lan_take_pending_pair_link,
         ])
         .build(tauri::generate_context!())
         .expect("Failed to build A Note");

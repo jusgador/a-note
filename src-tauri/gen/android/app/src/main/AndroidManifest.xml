@@ -34,6 +34,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="anote" android:host="oauth-done" />
             </intent-filter>
+            <!-- Pairing with a computer on the local network: the code it shows (a QR code) is
+                 this link, so the phone's camera opens it here. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="anote" android:host="pair" />
+            </intent-filter>
         </activity>
 
         <provider

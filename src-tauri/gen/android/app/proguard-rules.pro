@@ -21,7 +21,7 @@
 #-renamesourcefileattribute SourceFile
 
 # Called only from Rust through JNI (android_biometric.rs, android_keystore.rs,
-# android_fido2.rs, android_export.rs, picked_file.rs): R8 sees no caller and would strip or rename these
+# android_fido2.rs, android_export.rs, picked_file.rs, lan/commands.rs): R8 sees no caller and would strip or rename these
 # methods in the release build.
 -keep class com.ricardo.anote.AttachmentExport {
   public static *;
@@ -37,4 +37,7 @@
 }
 -keep class com.ricardo.anote.PickedFile {
   public static *;
+}
+-keepclassmembers class com.ricardo.anote.MainActivity {
+  public static java.lang.String takePendingPairLink();
 }

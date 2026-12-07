@@ -1,4 +1,5 @@
-//! The rules of a cloud sync, independent of the app window and of the storage provider.
+//! The rules of a sync, independent of the app window and of where the other copy is kept (a
+//! cloud provider, or a paired computer on the local network).
 //!
 //! A sync is two phases, each of which talks to the network without holding the vault lock:
 //! `merge_phase` (download the cloud copy and merge it) and `transfer_phase` (send the merged
@@ -9,7 +10,7 @@ use std::sync::Mutex;
 
 use crate::cloud::{self, RemoteFiles};
 use crate::models::SyncMergeReport;
-use crate::vault::{BlobSyncPolicy, VaultManager};
+use crate::vault::{BlobSyncPolicy, SyncLink, VaultManager};
 
 /// Result of `merge_phase`, and what `transfer_phase` needs to finish the sync.
 pub struct MergePhase {
@@ -42,11 +43,12 @@ pub async fn merge_phase(
     folder_id: &str,
     files: &impl RemoteFiles,
     source: &str,
+    link: SyncLink,
 ) -> Result<MergePhase, String> {
     let remote = cloud::fetch_remote_vault(files, folder_id).await?;
     // A folder in the trash looks empty: sending the vault there would look like a backup
     if remote.is_none() && files.folder_name(folder_id).await?.is_none() {
-        return Err(crate::cloud_errors::folder_not_found(&files.provider()));
+        return Err(files.folder_not_found());
     }
 
     let mut mgr = manager.lock().map_err(|e| e.to_string())?;
@@ -55,8 +57,9 @@ pub async fn merge_phase(
     }
     let (remote_file_id, report, should_upload, replace_remote) = match remote {
         Some((id, bytes)) => {
+            let accept_open = mgr.accepts_open_remote(vault_id, link);
             let outcome = mgr
-                .merge_remote_envelope_bytes(vault_id, &bytes, source)
+                .merge_remote_envelope_bytes(vault_id, &bytes, source, accept_open)
                 .map_err(|e| e.to_string())?;
             (
                 Some(id),
@@ -92,6 +95,7 @@ pub async fn transfer_phase(
     folder_id: &str,
     files: &impl RemoteFiles,
     merged: &MergePhase,
+    link: SyncLink,
 ) -> Result<TransferOutcome, String> {
     let final_file_id = if merged.should_upload {
         Some(
@@ -115,12 +119,14 @@ pub async fn transfer_phase(
     let policy: BlobSyncPolicy = {
         let mut mgr = manager.lock().map_err(|e| e.to_string())?;
         if merged.encrypted {
-            mgr.clear_accept_open_remote(vault_id)
+            mgr.clear_accept_open_remote(vault_id, link)
                 .map_err(|e| e.to_string())?;
         }
-        let _ = mgr.update_cloud_sync(vault_id, folder_id, |c| {
-            c.remote_vault_file_id = final_file_id.clone();
-        });
+        if link == SyncLink::Cloud {
+            let _ = mgr.update_cloud_sync(vault_id, folder_id, |c| {
+                c.remote_vault_file_id = final_file_id.clone();
+            });
+        }
         // The network steps above took time. Decide about attachments with what the vault is
         // now: rules taken while it was still open would store attachments unencrypted.
         let fresh = mgr

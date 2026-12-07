@@ -18,8 +18,8 @@ use crate::crypto::{
 use crate::keyslots::UnwrappedKey;
 use crate::models::{
     AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudProvider,
-    CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, KeySlotSeal, Note,
-    NoteTombstone, RegistryFile,
+    CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, KeySlotSeal,
+    LanSyncConfig, Note, NoteTombstone, RegistryFile,
     RevokedKeySlot, StickyWindowState, SyncMergeReport, VaultFileEnvelope, VaultPayload,
     VaultFormat, VaultRegistryEntry, VaultSummary, LEGACY_EDITS_KEY, VAULT_MAGIC,
     VAULT_SCHEMA_VERSION,
@@ -49,6 +49,14 @@ pub struct UnlockedVault {
     pub envelope: VaultFileEnvelope,
     pub payload: VaultPayload,
     pub last_disk_hash: String,
+}
+
+/// One of the places a vault syncs with. Each keeps its own state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncLink {
+    Cloud,
+    /// A paired computer on the local network.
+    Lan,
 }
 
 /// Result of merging a cloud copy of `vault.snote` into an unlocked vault.
@@ -132,7 +140,7 @@ impl VaultManager {
     }
 
     /// Random id of this installation, created on first use.
-    fn device_id(&mut self) -> String {
+    pub(crate) fn device_id(&mut self) -> String {
         if self.registry.device_id.is_empty() {
             self.registry.device_id = Uuid::new_v4().simple().to_string()[..12].to_string();
             let _ = self.save_registry();
@@ -181,6 +189,7 @@ impl VaultManager {
                     key_slots,
                     has_local_biometric_slot,
                     cloud_sync: entry.cloud_sync.clone(),
+                    lan_sync: entry.lan_sync.clone(),
                 }
             })
             .collect()
@@ -362,6 +371,7 @@ impl VaultManager {
             last_opened_at: now,
             cloud_sync: None,
             accept_open_remote: false,
+            lan_sync: None,
         };
 
         self.registry.vaults.push(entry);
@@ -442,6 +452,7 @@ impl VaultManager {
             last_opened_at: now,
             cloud_sync: None,
             accept_open_remote: false,
+            lan_sync: None,
         };
         let id = entry.id.clone();
         self.registry.vaults.push(entry);
@@ -900,6 +911,7 @@ impl VaultManager {
             last_opened_at: now,
             cloud_sync: None,
             accept_open_remote: false,
+            lan_sync: None,
         };
         self.registry.vaults.push(entry);
         self.registry.active_vault_id = Some(reg_id.clone());
@@ -1109,19 +1121,34 @@ impl VaultManager {
         }
     }
 
-    /// Merges remote `vault.snote` bytes downloaded from Google Drive or OneDrive into an unlocked vault.
+    /// Whether an unencrypted copy of this encrypted vault may still come from `link`: only
+    /// between enabling encryption and the first sync with that place after it.
+    pub fn accepts_open_remote(&self, vault_id: &str, link: SyncLink) -> bool {
+        self.registry
+            .vaults
+            .iter()
+            .find(|v| v.id == vault_id)
+            .is_some_and(|v| match link {
+                SyncLink::Cloud => v.accept_open_remote,
+                SyncLink::Lan => v.lan_sync.as_ref().is_some_and(|l| l.accept_open_remote),
+            })
+    }
+
+    /// Whether the vault is open in memory and, if so, whether it is encrypted.
+    pub fn unlocked_is_encrypted(&self, vault_id: &str) -> Option<bool> {
+        self.unlocked.get(vault_id).map(|uv| uv.envelope.encrypted)
+    }
+
+    /// Merges a `vault.snote` received from somewhere else (a cloud, a device on the local
+    /// network) into an unlocked vault. `accept_open_remote` comes from `accepts_open_remote`.
     pub fn merge_remote_envelope_bytes(
         &mut self,
         vault_id: &str,
         remote_bytes: &[u8],
         source: &str,
+        accept_open_remote: bool,
     ) -> Result<RemoteMergeOutcome, VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
-        let accept_open_remote = self
-            .registry
-            .vaults
-            .iter()
-            .any(|v| v.id == vault_id && v.accept_open_remote);
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
         // Empty or cut short: an upload that died halfway (Google Drive creates the file before
@@ -1210,13 +1237,64 @@ impl VaultManager {
         })
     }
 
-    /// Called once the cloud holds the encrypted vault: from here on, unencrypted copies are refused.
-    pub fn clear_accept_open_remote(&mut self, vault_id: &str) -> Result<(), VaultError> {
+    /// Called once `link` holds the encrypted vault: from here on, unencrypted copies coming
+    /// from it are refused.
+    pub fn clear_accept_open_remote(
+        &mut self,
+        vault_id: &str,
+        link: SyncLink,
+    ) -> Result<(), VaultError> {
         if let Some(entry) = self.registry.vaults.iter_mut().find(|v| v.id == vault_id) {
-            if entry.accept_open_remote {
-                entry.accept_open_remote = false;
+            let flag = match link {
+                SyncLink::Cloud => Some(&mut entry.accept_open_remote),
+                SyncLink::Lan => entry.lan_sync.as_mut().map(|l| &mut l.accept_open_remote),
+            };
+            if let Some(flag) = flag.filter(|f| **f) {
+                *flag = false;
                 self.save_registry()?;
             }
+        }
+        Ok(())
+    }
+
+    /// Links the vault to a paired computer (`Some`) or ends that link (`None`).
+    pub fn set_lan_sync(
+        &mut self,
+        vault_id: &str,
+        config: Option<LanSyncConfig>,
+    ) -> Result<VaultSummary, VaultError> {
+        let entry = self
+            .registry
+            .vaults
+            .iter_mut()
+            .find(|v| v.id == vault_id)
+            .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
+        entry.lan_sync = config;
+        self.save_registry()?;
+        self.list_vaults()
+            .into_iter()
+            .find(|v| v.id == vault_id)
+            .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))
+    }
+
+    /// Changes the vault's link to a computer in place. Does nothing if, meanwhile, the vault
+    /// was unlinked or linked to another computer.
+    pub fn update_lan_sync(
+        &mut self,
+        vault_id: &str,
+        peer_id: &str,
+        update: impl FnOnce(&mut LanSyncConfig),
+    ) -> Result<(), VaultError> {
+        let linked = self
+            .registry
+            .vaults
+            .iter_mut()
+            .find(|v| v.id == vault_id)
+            .and_then(|v| v.lan_sync.as_mut())
+            .filter(|c| c.peer_id == peer_id);
+        if let Some(cfg) = linked {
+            update(cfg);
+            self.save_registry()?;
         }
         Ok(())
     }
@@ -1569,6 +1647,9 @@ impl VaultManager {
         if let Some(reg) = self.registry.vaults.iter_mut().find(|v| v.id == vault_id) {
             reg.encrypted = true;
             reg.accept_open_remote = reg.cloud_sync.is_some();
+            if let Some(lan) = reg.lan_sync.as_mut() {
+                lan.accept_open_remote = true;
+            }
         }
         self.save_registry()?;
         Ok(rec_key)

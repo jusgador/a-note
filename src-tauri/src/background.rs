@@ -7,16 +7,18 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::cloud;
+use crate::cloud::{self, RemoteFiles};
 use crate::commands::AppState;
 use crate::i18n::{is_pt, tr};
+use crate::lan::{self, client::LanError};
 use crate::models::{
-    CloudProvider, CloudSyncConfig, CloudSyncReport, NoteDeletedEvent, NoteUpdatedEvent,
-    OAuthClientSettings, VaultNotesReloadedEvent,
+    CloudProvider, CloudSyncConfig, CloudSyncReport, LanSyncConfig, Note, NoteDeletedEvent,
+    NoteUpdatedEvent, OAuthClientSettings, SyncMergeReport, VaultNotesReloadedEvent,
 };
 use crate::shortcuts;
 use crate::sticky;
 use crate::sync;
+use crate::vault::SyncLink;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -55,6 +57,10 @@ const RESUME_MIN_GAP: Duration = Duration::from_secs(60);
 const RESUME_DELAY: Duration = Duration::from_secs(1);
 /// Wait after a save before the sync it starts, so a burst of edits goes in one sync.
 const SAVE_DEBOUNCE: Duration = Duration::from_secs(3);
+/// How long the cloud sync waits for the paired computer to answer. On the same network it
+/// answers well within this and syncs first; away from it the cloud is not held back (leaving
+/// the app, Android gives a sync only a few seconds of network).
+const LAN_HEAD_START: Duration = Duration::from_millis(700);
 
 pub struct BackgroundServices {
     last_activity: Mutex<Instant>,
@@ -150,6 +156,11 @@ impl BackgroundServices {
         for vid in vaults {
             self.schedule_sync_by(vid, now);
         }
+    }
+
+    /// Starts a sync for the vault within a second.
+    pub fn request_sync_now(&self, vault_id: &str) {
+        self.schedule_sync_by(vault_id, Instant::now());
     }
 
     /// Starts a sync for the vault at `deadline`, unless one is already due sooner.
@@ -343,8 +354,9 @@ pub fn hold_cloud_sync(app: &AppHandle, vault_id: &str) -> Result<SyncFlightGuar
     })
 }
 
-/// Called after every local change to a vault: marks a cloud-linked vault as having unsent
-/// changes and, when it syncs on save, schedules that sync.
+/// Called after every local change to a vault: marks a vault that syncs (with a cloud, with a
+/// computer on the local network, or both) as having unsent changes and, when it syncs on save,
+/// schedules that sync.
 pub fn schedule_cloud_sync_on_save_if_enabled(app: &AppHandle, vault_id: &str) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -356,23 +368,30 @@ pub fn schedule_cloud_sync_on_save_if_enabled(app: &AppHandle, vault_id: &str) {
         if !mgr.unlocked.contains_key(vault_id) {
             return;
         }
-        let Some(cfg) = mgr
+        let Some(entry) = mgr
             .registry
             .vaults
-            .iter()
+            .iter_mut()
             .find(|v| v.id == vault_id)
-            .and_then(|v| v.cloud_sync.clone())
+            .filter(|v| v.has_sync_link())
         else {
             return;
         };
         state.background.count_change(vault_id);
-        let newly_unsent = !cfg.has_unsent_changes;
-        if newly_unsent {
-            let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
-                c.has_unsent_changes = true;
-            });
+        let mut newly_unsent = false;
+        if let Some(cfg) = entry.cloud_sync.as_mut().filter(|c| !c.has_unsent_changes) {
+            cfg.has_unsent_changes = true;
+            newly_unsent = true;
         }
-        (cfg.sync_on_save, newly_unsent)
+        if let Some(cfg) = entry.lan_sync.as_mut().filter(|c| !c.has_unsent_changes) {
+            cfg.has_unsent_changes = true;
+            newly_unsent = true;
+        }
+        let sync_on_save = entry.syncs_on_save();
+        if newly_unsent {
+            let _ = mgr.save_registry();
+        }
+        (sync_on_save, newly_unsent)
     };
 
     if sync_on_save {
@@ -381,11 +400,6 @@ pub fn schedule_cloud_sync_on_save_if_enabled(app: &AppHandle, vault_id: &str) {
     if newly_unsent {
         let _ = app.emit("cloud:unsent-changes", vault_id.to_string());
     }
-}
-
-/// Whether the vault syncs without being asked: on a timer or after each save.
-fn syncs_automatically(cfg: &CloudSyncConfig) -> bool {
-    (cfg.auto_sync && cfg.sync_interval_seconds > 0) || cfg.sync_on_save
 }
 
 /// A vault was just unlocked (or created, opened, imported). If it still has changes that no
@@ -401,16 +415,17 @@ pub fn sync_unsent_changes_after_unlock(app: &AppHandle, vault_id: &str) {
                 .vaults
                 .iter()
                 .find(|v| v.id == vault_id)
-                .and_then(|v| v.cloud_sync.as_ref())
-                .is_some_and(|cfg| cfg.has_unsent_changes && syncs_automatically(cfg))
+                .is_some_and(|v| v.has_unsent_changes() && v.syncs_automatically())
     });
     if pending {
         state.background.schedule_sync_by(vault_id, Instant::now());
     }
 }
 
-/// Core bidirectional cloud sync used by both manual IPC calls and the background scheduler.
-/// Safe to invoke whether the `main` WebView2 window is open, hidden, or hibernated.
+/// Syncs a vault with every place it is linked to: the paired computer on the local network
+/// first (it answers at once or not at all), then the cloud. Used by both manual IPC calls and
+/// the background scheduler. Safe to invoke whether the `main` WebView2 window is open, hidden,
+/// or hibernated.
 pub async fn run_cloud_sync_for_vault(
     app: &AppHandle,
     vault_id: &str,
@@ -428,7 +443,7 @@ pub async fn run_cloud_sync_for_vault(
         },
     );
 
-    let (cfg, oauth, is_unlocked) = {
+    let (cloud_cfg, lan_cfg, oauth, is_unlocked) = {
         let mgr = state.manager.lock().map_err(|e| e.to_string())?;
         let entry = mgr
             .registry
@@ -436,16 +451,19 @@ pub async fn run_cloud_sync_for_vault(
             .iter()
             .find(|v| v.id == vault_id)
             .ok_or_else(|| "Cofre não encontrado.".to_string())?;
-        let cfg = entry.cloud_sync.clone().ok_or_else(|| {
-            tr(
-                "Este cofre está só neste aparelho. Escolha uma nuvem para ele em Nuvem & Backup.",
-                "This vault is only on this device. Choose a cloud for it under Cloud & Backup.",
+        if !entry.has_sync_link() {
+            return Err(tr(
+                "Este cofre está só neste aparelho. Escolha uma nuvem ou um computador para ele em Nuvem & Backup.",
+                "This vault is only on this device. Choose a cloud or a computer for it under Cloud & Backup.",
             )
-            .to_string()
-        })?;
-        let oauth = mgr.registry.settings.oauth.clone();
-        let unlocked = mgr.unlocked.contains_key(vault_id);
-        (cfg, oauth, unlocked)
+            .into());
+        }
+        (
+            entry.cloud_sync.clone(),
+            entry.lan_sync.clone(),
+            mgr.registry.settings.oauth.clone(),
+            mgr.unlocked.contains_key(vault_id),
+        )
     };
 
     if !is_unlocked {
@@ -457,24 +475,203 @@ pub async fn run_cloud_sync_for_vault(
     }
 
     let changes_at_start = state.background.change_count(vault_id);
-    let result = sync_linked_vault(app, &state, vault_id, &cfg, &oauth, changes_at_start).await;
+
+    // Look for the computer while deciding the order: it goes first if it answers at once
+    let mut search = lan_cfg.as_ref().map(|cfg| {
+        tokio::spawn(find_computer(app.clone(), vault_id.to_string(), cfg.clone()))
+    });
+    let found_early = match search.as_mut() {
+        Some(search) => tokio::time::timeout(LAN_HEAD_START, search).await.ok(),
+        None => None,
+    };
+    let mut lan_result = None;
+    if let (Some(cfg), Some(found)) = (&lan_cfg, found_early) {
+        search = None;
+        let found = found.unwrap_or_else(|e| Err(LanError::Failed(e.to_string())));
+        lan_result =
+            Some(sync_with_computer(app, &state, vault_id, cfg, found, changes_at_start).await);
+    }
+
+    let cloud_result = match &cloud_cfg {
+        Some(cfg) => {
+            let result =
+                sync_linked_vault(app, &state, vault_id, cfg, &oauth, changes_at_start).await;
+            if let Err(e) = &result {
+                // Often nobody is waiting for this result (background sync): leave the reason
+                // visible in the cloud settings, otherwise a blocked sync would go unnoticed.
+                if let Ok(mut mgr) = state.manager.lock() {
+                    let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
+                        c.last_sync_status = Some(e.clone());
+                        c.last_sync_failed = true;
+                    });
+                }
+            }
+            Some(result)
+        }
+        None => None,
+    };
+
+    // The computer took longer to answer (or is not there): its turn comes after the cloud
+    if let (Some(cfg), Some(search)) = (&lan_cfg, search) {
+        let found = search
+            .await
+            .unwrap_or_else(|e| Err(LanError::Failed(e.to_string())));
+        lan_result =
+            Some(sync_with_computer(app, &state, vault_id, cfg, found, changes_at_start).await);
+    }
+
+    let peer_name = lan_cfg.as_ref().map(|c| c.peer_name.as_str()).unwrap_or_default();
+    let result = combine_sync_results(cloud_result, lan_result, peer_name);
     match &result {
         Ok(_) => state.background.clear_sync_failures(vault_id),
-        Err(e) => {
-            // Often nobody is waiting for this result (background sync): leave the reason visible
-            // in the cloud settings, otherwise a blocked sync would go unnoticed.
-            if let Ok(mut mgr) = state.manager.lock() {
-                let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
-                    c.last_sync_status = Some(e.clone());
-                    c.last_sync_failed = true;
-                });
-            }
+        Err(_) => {
             state
                 .background
                 .schedule_retry_after_failure(vault_id, Instant::now());
         }
     }
     result
+}
+
+/// What the whole sync amounts to. The two links are independent, so one working does not hide
+/// that the other failed; but a computer that is simply not on this network is no failure when
+/// the cloud did its part.
+fn combine_sync_results(
+    cloud: Option<Result<CloudSyncReport, String>>,
+    lan: Option<Result<CloudSyncReport, LanError>>,
+    peer_name: &str,
+) -> Result<CloudSyncReport, String> {
+    match (cloud, lan) {
+        (Some(Err(e)), _) => Err(e),
+        (_, Some(Err(LanError::Failed(e)))) => Err(e),
+        (Some(Ok(report)), _) => Ok(report),
+        (None, Some(Ok(report))) => Ok(report),
+        (None, Some(Err(unreachable))) => Err(unreachable.message(peer_name)),
+        (None, None) => Err("Cofre sem sincronização.".into()),
+    }
+}
+
+/// What one sync did, whatever the place it synced with.
+struct SyncDone {
+    report: SyncMergeReport,
+    updated_sticky_notes: Vec<Note>,
+    blobs_uploaded: usize,
+    blobs_downloaded: usize,
+    uploaded_vault: bool,
+    synced_at: String,
+    message: String,
+}
+
+impl SyncDone {
+    fn into_report(self, vault_id: &str, provider: Option<CloudProvider>) -> CloudSyncReport {
+        CloudSyncReport {
+            vault_id: vault_id.to_string(),
+            provider,
+            merged_notes_added: self.report.notes_added,
+            merged_notes_updated: self.report.notes_updated,
+            conflicts_created: self.report.conflicts_created,
+            blobs_uploaded: self.blobs_uploaded,
+            blobs_downloaded: self.blobs_downloaded,
+            uploaded_vault: self.uploaded_vault,
+            synced_at: self.synced_at,
+            message: self.message,
+        }
+    }
+
+    /// Notify main board (if awake) & floating stickies if anything changed.
+    fn announce(&self, app: &AppHandle, vault_id: &str, source_label: &str) {
+        let report = &self.report;
+        let removed = report.removed_note_ids.len();
+        if report.notes_added == 0
+            && report.notes_updated == 0
+            && removed == 0
+            && report.conflicts_created == 0
+            && self.blobs_downloaded == 0
+        {
+            return;
+        }
+        let _ = app.emit(
+            "vault:notes-reloaded",
+            VaultNotesReloadedEvent {
+                vault_id: vault_id.to_string(),
+                source: source_label.to_string(),
+                notes_added: report.notes_added,
+                notes_updated: report.notes_updated,
+                notes_removed: removed,
+                conflicts_created: report.conflicts_created,
+            },
+        );
+        for note in &self.updated_sticky_notes {
+            let _ = app.emit(
+                "note:updated",
+                NoteUpdatedEvent {
+                    vault_id: vault_id.to_string(),
+                    note: note.clone(),
+                },
+            );
+        }
+    }
+}
+
+/// The steps every sync goes through: download the other copy and merge it note by note, send
+/// the merged vault if it holds something the other side lacks, then exchange attachments. The
+/// rules live in `sync.rs`, where they are tested against an in-memory provider.
+async fn sync_through(
+    app: &AppHandle,
+    state: &AppState,
+    vault_id: &str,
+    folder_id: &str,
+    files: &impl RemoteFiles,
+    source_label: &str,
+    link: SyncLink,
+) -> Result<SyncDone, String> {
+    let merged =
+        sync::merge_phase(&state.manager, vault_id, folder_id, files, source_label, link).await?;
+    let report = &merged.report;
+    let mut updated_sticky_notes = Vec::new();
+    if report.notes_added > 0 || report.notes_updated > 0 || report.conflicts_created > 0 {
+        let mgr = state.manager.lock().map_err(|e| e.to_string())?;
+        for nid in sticky::list_currently_open_sticky_ids(app) {
+            if let Ok(n) = mgr.get_note(vault_id, &nid) {
+                updated_sticky_notes.push(n);
+            }
+        }
+    }
+    // Before any network step: even if the upload fails, these notes are already gone locally
+    notify_removed_notes(app, vault_id, &report.removed_note_ids);
+
+    let transfer =
+        sync::transfer_phase(&state.manager, vault_id, folder_id, files, &merged, link).await?;
+
+    let message = if is_pt() {
+        format!(
+            "Sincronizado (+{} novas, {} atualizadas, {} conflitos, {} anexos enviados, {} baixados)",
+            report.notes_added,
+            report.notes_updated,
+            report.conflicts_created,
+            transfer.blobs_uploaded,
+            transfer.blobs_downloaded
+        )
+    } else {
+        format!(
+            "Synced (+{} new, {} updated, {} conflicts, {} attachments sent, {} downloaded)",
+            report.notes_added,
+            report.notes_updated,
+            report.conflicts_created,
+            transfer.blobs_uploaded,
+            transfer.blobs_downloaded
+        )
+    };
+
+    Ok(SyncDone {
+        updated_sticky_notes,
+        blobs_uploaded: transfer.blobs_uploaded,
+        blobs_downloaded: transfer.blobs_downloaded,
+        uploaded_vault: merged.should_upload,
+        synced_at: Utc::now().to_rfc3339(),
+        message,
+        report: merged.report,
+    })
 }
 
 async fn sync_linked_vault(
@@ -490,68 +687,25 @@ async fn sync_linked_vault(
         CloudProvider::OneDrive => "onedrive",
     };
     let files = cloud::CloudFiles::connect(&cfg.provider, oauth).await?;
-
-    // 1. Download the cloud vault.snote (if any) and merge it note by note. The rules live in
-    //    `sync.rs`, where they are tested against an in-memory provider.
-    let merged = sync::merge_phase(
-        &state.manager,
+    let done = sync_through(
+        app,
+        state,
         vault_id,
         &cfg.remote_folder_id,
         &files,
         source_label,
+        SyncLink::Cloud,
     )
     .await?;
-    let report = &merged.report;
-    let (merge_added, merge_updated, conflicts) = (
-        report.notes_added,
-        report.notes_updated,
-        report.conflicts_created,
-    );
-    let mut updated_sticky_notes = Vec::new();
-    if merge_added > 0 || merge_updated > 0 || conflicts > 0 {
-        let mgr = state.manager.lock().map_err(|e| e.to_string())?;
-        for nid in sticky::list_currently_open_sticky_ids(app) {
-            if let Ok(n) = mgr.get_note(vault_id, &nid) {
-                updated_sticky_notes.push(n);
-            }
-        }
-    }
-    // Before any network step: even if the upload fails, these notes are already gone locally
-    notify_removed_notes(app, vault_id, &report.removed_note_ids);
 
-    // 2. Upload the merged vault.snote (if needed), then incremental blobs/*.sblob sync
-    let transfer = sync::transfer_phase(
-        &state.manager,
-        vault_id,
-        &cfg.remote_folder_id,
-        &files,
-        &merged,
-    )
-    .await?;
-    let (blobs_uploaded, blobs_downloaded) = (transfer.blobs_uploaded, transfer.blobs_downloaded);
-    let should_upload = merged.should_upload;
-
-    let synced_at = Utc::now().to_rfc3339();
-    let msg = if is_pt() {
-        format!(
-            "Sincronizado (+{} novas, {} atualizadas, {} conflitos, {} anexos enviados, {} baixados)",
-            merge_added, merge_updated, conflicts, blobs_uploaded, blobs_downloaded
-        )
-    } else {
-        format!(
-            "Synced (+{} new, {} updated, {} conflicts, {} attachments sent, {} downloaded)",
-            merge_added, merge_updated, conflicts, blobs_uploaded, blobs_downloaded
-        )
-    };
-
-    // 3. Persist sync timestamp & status in registry. A change saved after this sync started
-    //    may have missed it, so it keeps the vault marked as having unsent changes.
+    // Persist sync timestamp & status in registry. A change saved after this sync started may
+    // have missed it, so it keeps the vault marked as having unsent changes.
     {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
         let all_sent = state.background.change_count(vault_id) == changes_at_start;
         let _ = mgr.update_cloud_sync(vault_id, &cfg.remote_folder_id, |c| {
-            c.last_synced_at = Some(synced_at.clone());
-            c.last_sync_status = Some(msg.clone());
+            c.last_synced_at = Some(done.synced_at.clone());
+            c.last_sync_status = Some(done.message.clone());
             c.last_sync_failed = false;
             if all_sent {
                 c.has_unsent_changes = false;
@@ -559,43 +713,149 @@ async fn sync_linked_vault(
         });
     }
 
-    // 4. Notify main board (if awake) & floating stickies if anything changed
-    let removed = report.removed_note_ids.len();
-    if merge_added > 0 || merge_updated > 0 || removed > 0 || conflicts > 0 || blobs_downloaded > 0 {
-        let _ = app.emit(
-            "vault:notes-reloaded",
-            VaultNotesReloadedEvent {
-                vault_id: vault_id.to_string(),
-                source: source_label.to_string(),
-                notes_added: merge_added,
-                notes_updated: merge_updated,
-                notes_removed: removed,
-                conflicts_created: conflicts,
-            },
-        );
-        for note in updated_sticky_notes {
-            let _ = app.emit(
-                "note:updated",
-                NoteUpdatedEvent {
-                    vault_id: vault_id.to_string(),
-                    note,
-                },
-            );
+    done.announce(app, vault_id, source_label);
+    Ok(done.into_report(vault_id, Some(cfg.provider.clone())))
+}
+
+/// The paired computer's copy of a vault, once the computer answered.
+type FoundComputer = Result<(lan::client::LanFiles, String), LanError>;
+
+/// Syncs the vault with the computer it is paired with (`found` says whether it answered), and
+/// records how it went in the link.
+async fn sync_with_computer(
+    app: &AppHandle,
+    state: &AppState,
+    vault_id: &str,
+    cfg: &LanSyncConfig,
+    found: FoundComputer,
+    changes_at_start: u64,
+) -> Result<CloudSyncReport, LanError> {
+    let outcome = match found {
+        Ok((files, remote_vault_id)) => sync_through(
+            app,
+            state,
+            vault_id,
+            &remote_vault_id,
+            &files,
+            lan::SOURCE_LABEL,
+            SyncLink::Lan,
+        )
+        .await
+        .map_err(LanError::Failed),
+        Err(e) => Err(e),
+    };
+    if let Ok(mut mgr) = state.manager.lock() {
+        let all_sent = state.background.change_count(vault_id) == changes_at_start;
+        let _ = mgr.update_lan_sync(vault_id, &cfg.peer_id, |c| match &outcome {
+            Ok(done) => {
+                c.last_synced_at = Some(done.synced_at.clone());
+                c.last_sync_status = Some(done.message.clone());
+                c.last_sync_failed = false;
+                if all_sent {
+                    c.has_unsent_changes = false;
+                }
+            }
+            Err(LanError::Unreachable) => {
+                c.last_sync_status = Some(LanError::Unreachable.message(&cfg.peer_name));
+                c.last_sync_failed = false;
+            }
+            Err(LanError::Failed(e)) => {
+                c.last_sync_status = Some(e.clone());
+                c.last_sync_failed = true;
+            }
+        });
+    }
+    let done = outcome?;
+    done.announce(app, vault_id, lan::SOURCE_LABEL);
+    Ok(done.into_report(vault_id, None))
+}
+
+/// Looks for the computer a vault is paired with on the current network. Returns its copy of
+/// the vault and the id the computer knows the vault by.
+async fn find_computer(app: AppHandle, vault_id: String, cfg: LanSyncConfig) -> FoundComputer {
+    let pair_again = || {
+        LanError::Failed(if is_pt() {
+            format!("Este aparelho não está mais pareado com o computador \"{}\". Pareie de novo em Nuvem & Backup > Rede local.", cfg.peer_name)
+        } else {
+            format!("This device is no longer paired with the computer \"{}\". Pair again under Cloud & Backup > Local network.", cfg.peer_name)
+        })
+    };
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| LanError::Failed("Estado da aplicação indisponível.".into()))?;
+    let (peer, remote_vault_id) = {
+        let mgr = state
+            .manager
+            .lock()
+            .map_err(|e| LanError::Failed(e.to_string()))?;
+        let peer = mgr
+            .registry
+            .lan
+            .peers
+            .iter()
+            .find(|p| p.id == cfg.peer_id)
+            .cloned()
+            .ok_or_else(pair_again)?;
+        // The computer knows the vault by the id written inside its file
+        let remote_vault_id = mgr
+            .envelope_vault_id(&vault_id)
+            .map_err(|e| LanError::Failed(e.to_string()))?;
+        (peer, remote_vault_id)
+    };
+    let token = lan::peer_token(&peer.id).ok_or_else(pair_again)?;
+    let reached = lan::client::reach(&peer, &token).await?;
+    if peer.addresses.first() != Some(&reached.address) {
+        if let Ok(mut mgr) = state.manager.lock() {
+            lan::commands::remember_peer_address(&mut mgr, &peer.id, &reached.address);
         }
     }
+    Ok((reached.files(&remote_vault_id), remote_vault_id))
+}
 
-    Ok(CloudSyncReport {
-        vault_id: vault_id.to_string(),
-        provider: cfg.provider.clone(),
-        merged_notes_added: merge_added,
-        merged_notes_updated: merge_updated,
-        conflicts_created: conflicts,
-        blobs_uploaded,
-        blobs_downloaded,
-        uploaded_vault: should_upload,
-        synced_at,
-        message: msg,
-    })
+/// A paired device sent this computer changes that were merged into an unlocked vault: show
+/// them, and pass them on to this computer's own cloud.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn announce_remote_merge(app: &AppHandle, vault_id: &str, report: &SyncMergeReport) {
+    notify_removed_notes(app, vault_id, &report.removed_note_ids);
+    let removed = report.removed_note_ids.len();
+    if report.notes_added == 0
+        && report.notes_updated == 0
+        && removed == 0
+        && report.conflicts_created == 0
+    {
+        return;
+    }
+    let mut updated_sticky_notes = Vec::new();
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mgr) = state.manager.lock() {
+            for nid in sticky::list_currently_open_sticky_ids(app) {
+                if let Ok(n) = mgr.get_note(vault_id, &nid) {
+                    updated_sticky_notes.push(n);
+                }
+            }
+        }
+    }
+    let _ = app.emit(
+        "vault:notes-reloaded",
+        VaultNotesReloadedEvent {
+            vault_id: vault_id.to_string(),
+            source: lan::SOURCE_LABEL.to_string(),
+            notes_added: report.notes_added,
+            notes_updated: report.notes_updated,
+            notes_removed: removed,
+            conflicts_created: report.conflicts_created,
+        },
+    );
+    for note in updated_sticky_notes {
+        let _ = app.emit(
+            "note:updated",
+            NoteUpdatedEvent {
+                vault_id: vault_id.to_string(),
+                note,
+            },
+        );
+    }
+    schedule_cloud_sync_on_save_if_enabled(app, vault_id);
 }
 
 fn spawn_silent_cloud_sync(app: AppHandle, vault_id: String) {
@@ -620,11 +880,8 @@ pub fn on_app_resumed(app: &AppHandle) {
             .vaults
             .iter()
             .filter(|v| mgr.unlocked.contains_key(&v.id))
-            .filter_map(|v| {
-                let cfg = v.cloud_sync.as_ref()?;
-                syncs_automatically(cfg)
-                    .then(|| (v.id.clone(), cfg.last_sync_failed || cfg.has_unsent_changes))
-            })
+            .filter(|v| v.syncs_automatically())
+            .map(|v| (v.id.clone(), v.last_sync_failed() || v.has_unsent_changes()))
             .collect()
     };
     state.background.set_in_background(false);
@@ -651,11 +908,7 @@ pub fn on_app_suspended(app: &AppHandle) {
             .vaults
             .iter()
             .filter(|v| mgr.unlocked.contains_key(&v.id))
-            .filter(|v| {
-                v.cloud_sync
-                    .as_ref()
-                    .is_some_and(|cfg| cfg.has_unsent_changes && syncs_automatically(cfg))
-            })
+            .filter(|v| v.has_unsent_changes() && v.syncs_automatically())
             .map(|v| v.id.clone())
             .collect()
     };
@@ -741,21 +994,8 @@ pub fn start_background_loop(app: AppHandle) {
                     .vaults
                     .iter()
                     .filter(|v| mgr.unlocked.contains_key(&v.id))
-                    .filter_map(|v| {
-                        let cfg = v.cloud_sync.as_ref()?;
-                        let secs = if cfg.sync_interval_seconds == 0 {
-                            0
-                        } else if cfg.auto_sync {
-                            cfg.sync_interval_seconds
-                        } else {
-                            0
-                        };
-                        if secs > 0 {
-                            Some((v.id.clone(), secs))
-                        } else {
-                            None
-                        }
-                    })
+                    .map(|v| (v.id.clone(), v.periodic_sync_seconds()))
+                    .filter(|(_, secs)| *secs > 0)
                     .collect();
 
                 (minutes, has_enc, candidates)
@@ -922,6 +1162,41 @@ mod tests {
         let mut due = bg.take_due_sync_on_save(t0);
         due.sort();
         assert_eq!(due, vec!["v1".to_string(), "v2".to_string()]);
+    }
+
+    fn report(provider: Option<CloudProvider>) -> CloudSyncReport {
+        CloudSyncReport {
+            vault_id: "v1".into(),
+            provider,
+            merged_notes_added: 0,
+            merged_notes_updated: 0,
+            conflicts_created: 0,
+            blobs_uploaded: 0,
+            blobs_downloaded: 0,
+            uploaded_vault: false,
+            synced_at: String::new(),
+            message: "ok".into(),
+        }
+    }
+
+    #[test]
+    fn a_computer_out_of_reach_fails_the_sync_only_when_there_is_no_cloud() {
+        let cloud_ok = || Some(Ok(report(Some(CloudProvider::GoogleDrive))));
+        let lan_ok = || Some(Ok(report(None)));
+        let away = || Some(Err(LanError::Unreachable));
+        let refused = || Some(Err(LanError::Failed("recusado".into())));
+
+        // Away from home, with a cloud: the cloud did its part
+        let synced = combine_sync_results(cloud_ok(), away(), "PC").unwrap();
+        assert_eq!(synced.provider, Some(CloudProvider::GoogleDrive));
+        // Away from home, without one: nothing left this device
+        assert!(combine_sync_results(None, away(), "PC").unwrap_err().contains("\"PC\""));
+        // Computer only
+        assert_eq!(combine_sync_results(None, lan_ok(), "PC").unwrap().provider, None);
+        // One link working does not hide that the other failed
+        assert_eq!(combine_sync_results(cloud_ok(), refused(), "PC").unwrap_err(), "recusado");
+        let cloud_failed = combine_sync_results(Some(Err("sem internet".into())), lan_ok(), "PC");
+        assert_eq!(cloud_failed.unwrap_err(), "sem internet");
     }
 
     #[test]

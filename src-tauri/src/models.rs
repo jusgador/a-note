@@ -284,6 +284,88 @@ impl CloudSyncConfig {
     }
 }
 
+/// Link of a vault to a paired computer on the local network (`lan.rs`). It works on its own or
+/// next to a cloud link: each one syncs and keeps its state separately.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanSyncConfig {
+    /// `LanPeer::id` of the computer.
+    pub peer_id: String,
+    pub peer_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sync_status: Option<String>,
+    /// Whether `last_sync_status` describes a sync that did not work. Not finding the computer
+    /// on the current network is not a failure: the device is just somewhere else.
+    #[serde(default)]
+    pub last_sync_failed: bool,
+    /// Whether this device has changes that the computer has not received yet.
+    #[serde(default)]
+    pub has_unsent_changes: bool,
+    /// Same as `VaultRegistryEntry::accept_open_remote`, for the copy on the computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accept_open_remote: bool,
+}
+
+impl LanSyncConfig {
+    pub fn new(peer_id: String, peer_name: String) -> Self {
+        Self {
+            peer_id,
+            peer_name,
+            last_synced_at: None,
+            last_sync_status: None,
+            last_sync_failed: false,
+            has_unsent_changes: false,
+            accept_open_remote: false,
+        }
+    }
+}
+
+/// A device allowed to sync with this computer over the local network.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanDevice {
+    pub id: String,
+    pub name: String,
+    /// SHA-256 of the device's access token. The token itself is only on the device.
+    pub token_sha256: String,
+    pub paired_at: String,
+}
+
+/// A computer this device was paired with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanPeer {
+    /// Fingerprint of the computer's certificate.
+    pub id: String,
+    pub name: String,
+    /// Addresses it had when last seen, the one that worked last first.
+    pub addresses: Vec<String>,
+    /// Its name on the network (`name.local`), tried when no address answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    pub port: u16,
+    /// The only certificate accepted from this computer.
+    pub cert_der_b64: String,
+    pub paired_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LanSettings {
+    /// This computer answers paired devices on the local network.
+    #[serde(default)]
+    pub server_enabled: bool,
+    /// Chosen the first time the server starts and kept, because paired devices store it.
+    #[serde(default)]
+    pub server_port: u16,
+    #[serde(default)]
+    pub devices: Vec<LanDevice>,
+    #[serde(default)]
+    pub peers: Vec<LanPeer>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct OAuthClientSettings {
@@ -319,7 +401,8 @@ pub struct CloudFolderInfo {
 #[serde(rename_all = "camelCase")]
 pub struct CloudSyncReport {
     pub vault_id: String,
-    pub provider: CloudProvider,
+    /// `None` when the vault synced only with a computer on the local network.
+    pub provider: Option<CloudProvider>,
     pub merged_notes_added: usize,
     pub merged_notes_updated: usize,
     pub conflicts_created: usize,
@@ -421,6 +504,48 @@ pub struct VaultRegistryEntry {
     /// At any other moment an unencrypted copy of an encrypted vault is refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accept_open_remote: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_sync: Option<LanSyncConfig>,
+}
+
+impl VaultRegistryEntry {
+    pub fn has_sync_link(&self) -> bool {
+        self.cloud_sync.is_some() || self.lan_sync.is_some()
+    }
+
+    /// Whether a sync starts shortly after each change. The choice is made in the cloud options;
+    /// a vault that only syncs with a computer always does.
+    pub fn syncs_on_save(&self) -> bool {
+        match &self.cloud_sync {
+            Some(cfg) => cfg.sync_on_save,
+            None => self.lan_sync.is_some(),
+        }
+    }
+
+    /// Seconds between periodic syncs, or 0 for none.
+    pub fn periodic_sync_seconds(&self) -> u32 {
+        match &self.cloud_sync {
+            Some(cfg) if cfg.auto_sync => cfg.sync_interval_seconds,
+            Some(_) => 0,
+            None if self.lan_sync.is_some() => default_sync_interval_seconds(),
+            None => 0,
+        }
+    }
+
+    /// Whether the vault syncs without being asked: on a timer or after each save.
+    pub fn syncs_automatically(&self) -> bool {
+        self.has_sync_link() && (self.periodic_sync_seconds() > 0 || self.syncs_on_save())
+    }
+
+    pub fn has_unsent_changes(&self) -> bool {
+        self.cloud_sync.as_ref().is_some_and(|c| c.has_unsent_changes)
+            || self.lan_sync.as_ref().is_some_and(|c| c.has_unsent_changes)
+    }
+
+    pub fn last_sync_failed(&self) -> bool {
+        self.cloud_sync.as_ref().is_some_and(|c| c.last_sync_failed)
+            || self.lan_sync.as_ref().is_some_and(|c| c.last_sync_failed)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -440,6 +565,8 @@ pub struct VaultSummary {
     pub has_local_biometric_slot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_sync: Option<CloudSyncConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_sync: Option<LanSyncConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -702,6 +829,10 @@ pub struct RegistryFile {
     pub settings: AppSettings,
     #[serde(default)]
     pub sticky_windows: Vec<StickyWindowState>,
+    /// Local network sync: who may sync with this computer, and the computers this device
+    /// syncs with. Kept out of `settings`, which the window sends back whole when saving.
+    #[serde(default)]
+    pub lan: LanSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -818,6 +949,50 @@ mod tests {
         assert!(slot.credential_id_b64.is_none());
         assert!(slot.hmac_salt_b64.is_none());
         assert!(slot.device_name.is_none());
+    }
+
+    #[test]
+    fn a_vault_that_only_syncs_with_a_computer_does_it_by_itself() {
+        let mut entry = VaultRegistryEntry {
+            id: "v1".into(),
+            name: "Pessoal".into(),
+            path: String::new(),
+            encrypted: true,
+            created_at: String::new(),
+            last_opened_at: String::new(),
+            cloud_sync: None,
+            accept_open_remote: false,
+            lan_sync: None,
+        };
+        assert!(!entry.has_sync_link() && !entry.syncs_automatically());
+        assert_eq!(entry.periodic_sync_seconds(), 0);
+
+        let mut lan = LanSyncConfig::new("pc".into(), "PC".into());
+        lan.has_unsent_changes = true;
+        entry.lan_sync = Some(lan);
+        assert!(entry.syncs_on_save() && entry.syncs_automatically());
+        assert_eq!(entry.periodic_sync_seconds(), 300);
+        assert!(entry.has_unsent_changes() && !entry.last_sync_failed());
+
+        // With a cloud too, the pace chosen for the cloud is the vault's pace
+        let mut cloud = CloudSyncConfig::new(CloudProvider::OneDrive, "f".into(), "F".into());
+        cloud.auto_sync = false;
+        cloud.sync_on_save = false;
+        cloud.last_sync_failed = true;
+        entry.cloud_sync = Some(cloud);
+        assert!(!entry.syncs_on_save() && !entry.syncs_automatically());
+        assert_eq!(entry.periodic_sync_seconds(), 0);
+        assert!(entry.last_sync_failed());
+    }
+
+    #[test]
+    fn a_registry_written_before_local_network_sync_still_loads() {
+        let old = r#"{"vaults":[{"id":"v1","name":"P","path":"","encrypted":false,
+            "createdAt":"","lastOpenedAt":""}]}"#;
+        let reg: RegistryFile = serde_json::from_str(old).unwrap();
+        assert!(reg.vaults[0].lan_sync.is_none());
+        assert!(!reg.lan.server_enabled && reg.lan.devices.is_empty() && reg.lan.peers.is_empty());
+        assert!(!serde_json::to_string(&reg.vaults[0]).unwrap().contains("lanSync"));
     }
 
     #[test]

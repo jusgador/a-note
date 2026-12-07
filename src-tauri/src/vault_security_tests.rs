@@ -86,8 +86,9 @@ impl TestVault {
     }
 
     fn merge(&mut self, bytes: &[u8]) -> Result<RemoteMergeOutcome, VaultError> {
+        let accept_open = self.mgr.accepts_open_remote(&self.id, SyncLink::Cloud);
         self.mgr
-            .merge_remote_envelope_bytes(&self.id, bytes, "google-drive")
+            .merge_remote_envelope_bytes(&self.id, bytes, "google-drive", accept_open)
     }
 
     fn attach(&mut self, note: &mut Note, content: &[u8]) -> PathBuf {
@@ -407,7 +408,7 @@ fn open_cloud_copy_is_merged_and_replaced_only_right_after_enabling_encryption()
     assert!(a.mgr.get_note(&a.id, &from_b.id).is_ok(), "edits from B are kept");
     assert!(a.envelope().encrypted);
 
-    a.mgr.clear_accept_open_remote(&a.id).unwrap();
+    a.mgr.clear_accept_open_remote(&a.id, SyncLink::Cloud).unwrap();
     assert!(a.merge(&cloud).is_err(), "from now on open copies are refused");
 }
 
