@@ -3,6 +3,8 @@ package com.ricardo.anote
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import java.lang.ref.WeakReference
@@ -26,6 +28,26 @@ class MainActivity : TauriActivity() {
       pendingPairLink = null
       return link
     }
+  }
+
+  // Android's Back goes to the page first (src/androidBack.ts): it closes the topmost window,
+  // menu or screen of the app. With none open, Android does what it always does. Wry's own
+  // handling (WebView history) is off: the WebView skips history entries added without a tap.
+  override val handleBackNavigation: Boolean = false
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        webView.evaluateJavascript("window.__anoteBack ? window.__anoteBack() : false") { handled ->
+          if (handled != "true") {
+            isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
+            isEnabled = true
+          }
+        }
+      }
+    })
   }
 
   private fun keepPairLink(intent: Intent?) {

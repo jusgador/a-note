@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { CloudDownload, Monitor, Users, Wifi, X } from "lucide-react";
+import { useAndroidBack } from "../androidBack";
 import { api } from "../api";
 import {
   connectedMessage,
@@ -21,6 +22,7 @@ const ModalShell: React.FC<{
   children: React.ReactNode;
 }> = ({ title, icon, onClose, children }) => {
   const { t } = useI18n();
+  useAndroidBack(true, () => onClose());
   return (
     <div
       onClick={onClose}

@@ -24,6 +24,7 @@ import {
   Wifi,
   X,
 } from "lucide-react";
+import { setAndroidBackEnabled, useAndroidBack } from "./androidBack";
 import { api, clearAllBlobCache, clearBlobCacheForVault } from "./api";
 import { ContextMenu, type ContextMenuEntry } from "./components/ContextMenu";
 import { NoteCard } from "./components/NoteCard";
@@ -199,6 +200,10 @@ export default function App() {
     }
   }, []);
 
+  // On the phone, Android's Back closes the drawer and Settings instead of leaving the app
+  useAndroidBack(mobileSidebarOpen, () => setMobileSidebarOpen(false));
+  useAndroidBack(showSettings, () => setShowSettings(false));
+
   // Initial bootstrap
   useEffect(() => {
     (async () => {
@@ -213,6 +218,7 @@ export default function App() {
             api.listOpenStickyIds(),
             api.takePendingMainAction(),
           ]);
+        setAndroidBackEnabled(mobileFlag);
         setIsMobile(mobileFlag);
         setDefaultDir(dir);
         setSettings(savedSettings);

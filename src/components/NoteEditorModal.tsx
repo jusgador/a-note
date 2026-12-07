@@ -28,6 +28,7 @@ import {
   Underline as UnderlineIcon,
   X,
 } from "lucide-react";
+import { useAndroidBack } from "../androidBack";
 import { api, fileToBase64, formatBytes, getBlobDataUrl } from "../api";
 import { useI18n } from "../i18n";
 import { linkClickHandler } from "../links";
@@ -339,6 +340,11 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     }
     onClose();
   }, [persistNow, onClose]);
+
+  // On the phone, Android's Back closes the note as "Done" does, saving what is pending
+  useAndroidBack(true, () => {
+    void handleClose();
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

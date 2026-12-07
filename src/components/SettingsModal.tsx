@@ -23,6 +23,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useAndroidBack } from "../androidBack";
 import { api } from "../api";
 import { detectSystemLang, useI18n } from "../i18n";
 import { AboutTab } from "./AboutTab";
@@ -158,53 +159,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const bodyRef = useRef<HTMLDivElement>(null);
   /** On a phone the sections are a list, and each one opens on the whole screen. */
   const [phoneMenu, setPhoneMenu] = useState(isMobile && startOnMenu);
-  /** A history entry stands for the open section, so Android's Back returns to the list. */
-  const sectionInHistory = useRef(false);
 
   // Each tab starts at its top, not where the previous one was scrolled to
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [tab, phoneMenu]);
 
-  useEffect(() => {
-    if (!isMobile) return;
-    const onPopState = () => {
-      if (!sectionInHistory.current) return;
-      sectionInHistory.current = false;
-      setPhoneMenu(true);
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [isMobile]);
+  // On a phone, Android's Back returns from a section to the list
+  useAndroidBack(isMobile && !phoneMenu, () => setPhoneMenu(true));
 
   const setTab = (next: SettingsTab) => {
     setTabState(next);
     onTabChange?.(next);
-    if (isMobile) {
-      setPhoneMenu(false);
-      if (!sectionInHistory.current) {
-        window.history.pushState({ anoteSettingsSection: true }, "");
-        sectionInHistory.current = true;
-      }
-    }
+    if (isMobile) setPhoneMenu(false);
   };
 
-  const backToMenu = () => {
-    if (sectionInHistory.current) window.history.back();
-    else setPhoneMenu(true);
-  };
-
-  /** Takes back the history entry of the open section, so Back does not land on nothing. */
-  const dropSectionFromHistory = () => {
-    if (!sectionInHistory.current) return;
-    sectionInHistory.current = false;
-    window.history.back();
-  };
-
-  // Settings also closes from outside (after encrypting the vault, a new Recovery Key or opening
-  // the restore window): the section's history entry goes with it, or Android's Back would be
-  // spent on it and seem to do nothing.
-  useEffect(() => () => dropSectionFromHistory(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const backToMenu = () => setPhoneMenu(true);
 
   const [draft, setDraft] = useState<AppSettings>({
     ...DEFAULT_SETTINGS,
@@ -223,7 +193,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleClose = () => {
     setPreviewLanguage(null);
-    dropSectionFromHistory();
     onClose();
   };
 
@@ -277,7 +246,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         return;
       }
       setPreviewLanguage(null);
-      dropSectionFromHistory();
       onClose();
     } catch (err) {
       setSaveFeedback(`${t("Erro ao salvar preferências", "Error saving settings")}: ${String(err)}`);

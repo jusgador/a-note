@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
+import { useAndroidBack } from "../androidBack";
 import { useI18n } from "../i18n";
 import { NOTE_COLORS, type CustomColor, type ThemePreset } from "../types";
 
@@ -43,6 +44,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const { t, colorLabel } = useI18n();
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+  useAndroidBack(true, () => onClose());
 
   useLayoutEffect(() => {
     const el = menuRef.current;

@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { handleAndroidBack, resetAndroidBackForTests, setAndroidBackEnabled } from "../androidBack";
 import { api } from "../api";
 import { DEFAULT_SETTINGS, type AppSettings, type VaultSummary } from "../types";
 import { SettingsModal, type SettingsTab } from "./SettingsModal";
@@ -55,6 +56,7 @@ const hasSaveButton = () =>
   [...el.querySelectorAll("button")].some((b) => b.textContent?.includes("Salvar Preferências"));
 
 beforeEach(() => {
+  resetAndroidBackForTests();
   vi.spyOn(navigator, "language", "get").mockReturnValue("pt-BR");
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["pt-BR"]);
   for (const name of [
@@ -173,14 +175,26 @@ describe("SettingsModal", () => {
     expect(el.querySelector('[aria-label="Voltar às seções"]')!.textContent).toContain("Contas e aparelhos");
   });
 
-  it("on a phone, takes back the section's history entry when closed from outside", async () => {
-    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  it("on a phone, Android's Back returns from a section to the list", async () => {
+    setAndroidBackEnabled(true);
     await render("sync", PESSOAL, {});
     await click("Proteção");
-    expect(back).not.toHaveBeenCalled();
+    let handled = false;
+    await act(async () => {
+      handled = handleAndroidBack();
+    });
+    expect(handled).toBe(true);
+    expect(el.querySelector('nav[aria-label="Seções de configuração"]')).not.toBeNull();
+    setAndroidBackEnabled(false);
+  });
+
+  it("on a phone, leaves nothing for Back to close once closed from outside", async () => {
+    setAndroidBackEnabled(true);
+    await render("sync", PESSOAL, {});
+    await click("Proteção");
     // As after encrypting the vault: the app closes Settings without its X
     await act(async () => root.render(<></>));
-    expect(back).toHaveBeenCalledOnce();
-    back.mockRestore();
+    expect(handleAndroidBack()).toBe(false);
+    setAndroidBackEnabled(false);
   });
 });

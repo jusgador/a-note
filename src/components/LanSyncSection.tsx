@@ -13,6 +13,7 @@ import {
   Unlink,
   Wifi,
 } from "lucide-react";
+import { useAndroidBack } from "../androidBack";
 import { api } from "../api";
 import { openCameraSettings, scanQrCode } from "../qrScanner";
 import { useI18n } from "../i18n";
@@ -889,6 +890,8 @@ export const LanPairPrompt: React.FC<{
   const [computer, setComputer] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Android's Back cancels, as the Cancel button does, unless it is pairing
+  useAndroidBack(true, () => (busy ? false : onDone(null)));
 
   useEffect(() => {
     api

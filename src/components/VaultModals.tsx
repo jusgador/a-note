@@ -19,6 +19,7 @@ import {
   Usb,
   X,
 } from "lucide-react";
+import { useAndroidBack } from "../androidBack";
 import { api, pickFolderDialog, pickOpenFileDialog } from "../api";
 import { isContentUri, usePickedFileLabel } from "../pickedFile";
 import { useI18n } from "../i18n";
@@ -46,6 +47,8 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
   onCreated,
 }) => {
   const { t, locale } = useI18n();
+  // Android's Back closes it, unless it is creating the vault
+  useAndroidBack(true, () => (busy ? false : onClose()));
   const [name, setName] = useState(() => t("Pessoal", "Personal"));
   const [folderPath, setFolderPath] = useState("");
   const [mode, setMode] = useState<"password" | "passwordless" | "open">("password");
@@ -353,6 +356,8 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
   onConfirm,
 }) => {
   const { t, locale } = useI18n();
+  // The key is shown once and must be confirmed: Android's Back does not dismiss it
+  useAndroidBack(true, () => false);
   const [copied, setCopied] = useState(false);
   const [savedCheck, setSavedCheck] = useState(false);
 
@@ -474,6 +479,8 @@ export const PasswordlessSetupModal: React.FC<PasswordlessSetupModalProps> = ({
   onDone,
 }) => {
   const { t } = useI18n();
+  // The vault needs a way in chosen on purpose: Android's Back does not skip this step
+  useAndroidBack(true, () => false);
   const [caps, setCaps] = useState<AuthCapabilities | null>(null);
   const [busy, setBusy] = useState<"hello" | "fido2" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -620,6 +627,7 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
   onOpened,
 }) => {
   const { t, locale } = useI18n();
+  useAndroidBack(true, () => (busy ? false : onClose()));
   const [name, setName] = useState("");
   const [folderPath, setFolderPath] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1116,6 +1124,8 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
   onRestored,
 }) => {
   const { t, locale } = useI18n();
+  // Android's Back closes it, unless it is restoring
+  useAndroidBack(true, () => (busy ? false : onClose()));
   const [backupPath, setBackupPath] = useState("");
   const backupLabel = usePickedFileLabel(backupPath);
   const [manifest, setManifest] = useState<BackupManifest | null>(null);
@@ -1325,6 +1335,8 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
   onDeleted,
 }) => {
   const { t, locale } = useI18n();
+  // Android's Back closes it, unless it is deleting
+  useAndroidBack(true, () => (busy ? false : onClose()));
   const [deleteLocal, setDeleteLocal] = useState(false);
   const [deleteCloud, setDeleteCloud] = useState(false);
   const [confirmName, setConfirmName] = useState("");
