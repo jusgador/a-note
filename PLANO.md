@@ -161,7 +161,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 
 ### ✅ Decidido — sem ML Kit no leitor de QR code (07/12/2026)
 * **Por quê:** a página de divulgação de dados do ML Kit para Android (developers.google.com/ml-kit/android-data-disclosure) diz que os SDKs enviam ao Google informações do aparelho, do app e métricas de uso, sem opção para desligar; a licença (Termos de Serviço do ML Kit) não é livre; o leitor dependia do Google Play Services; e as bibliotecas traziam cerca de 3,3 MB de textos de licença (o `third-party-notices.json` foi de 1 MB para 4,4 MB).
-* **No lugar:** zxing-cpp (Apache-2.0), que decodifica no aparelho, com CameraX numa tela própria (`QrScanner.kt`).
+* **No lugar:** zxing-cpp (Apache-2.0), que decodifica no aparelho, com CameraX numa tela própria (`QrScanner.kt`). Testado no Galaxy S23 em 07/12/2026: a tela abre, o Cancelar volta sem erro e a leitura do QR do computador pareou de novo.
 
 ### 🔍 Em reavaliação — TLS pós-quântico na sincronização com a nuvem
 > **Status:** não implementado. Registrado em 05/12/2026, depois do aviso conjunto NSA/CISA/ONCD (02/12/2026) pedindo aceleração da migração para criptografia pós-quântica. Reavaliar quando houver detalhes públicos do que motivou o aviso, ou na próxima atualização de dependências.
