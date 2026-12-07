@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Cloud,
   Globe,
+  Info,
   KeyRound,
   Keyboard,
   Monitor,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { detectSystemLang, useI18n } from "../i18n";
+import { AboutTab } from "./AboutTab";
 import { CloudBackupTab } from "./CloudBackupTab";
 import { SecurityKeysTab } from "./SecurityKeysTab";
 import {
@@ -33,7 +35,14 @@ import {
   type VaultSummary,
 } from "../types";
 
-export type SettingsTab = "appearance" | "dock" | "startup" | "shortcuts" | "cloud" | "security";
+export type SettingsTab =
+  | "appearance"
+  | "dock"
+  | "startup"
+  | "shortcuts"
+  | "cloud"
+  | "security"
+  | "about";
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -381,6 +390,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       label: t("Segurança & Chaves", "Security & Keys"),
       desc: t("Criptografia e chaves", "Encryption & keys"),
       icon: ShieldCheck,
+    },
+    {
+      id: "about",
+      label: t("Sobre & Licenças", "About & Licenses"),
+      desc: t("Versão e licenças de terceiros", "Version & third-party licenses"),
+      icon: Info,
     },
   ];
 
@@ -1072,6 +1087,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onVaultsChanged={() => onVaultsChanged(activeVault?.id)}
             />
           )}
+
+          {/* TAB 6: ABOUT, APP LICENSE & THIRD-PARTY NOTICES */}
+          {tab === "about" && <AboutTab />}
           </div>
         </div>
 

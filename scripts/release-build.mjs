@@ -5,6 +5,8 @@
 // plain build ships paths such as `C:\Users\<name>\.cargo\registry\...` to everyone who installs
 // the app. `--remap-path-prefix` replaces those prefixes with neutral names.
 //
+// A build first regenerates the third-party notices (scripts/third-party-notices.mjs).
+//
 //   node scripts/release-build.mjs                  -> tauri build
 //   node scripts/release-build.mjs android build    -> tauri android build
 import { spawnSync } from "node:child_process";
@@ -44,6 +46,17 @@ const env = {
 delete env.RUSTFLAGS;
 
 const tauriArgs = process.argv.slice(2);
+
+// The installers and the APK carry the third-party notices (Settings > About): refresh them from
+// the dependencies being built, before Vite copies public/ into the app.
+if (tauriArgs.length === 0 || tauriArgs.includes("build")) {
+  const notices = spawnSync(process.execPath, [path.join(projectDir, "scripts", "third-party-notices.mjs")], {
+    cwd: projectDir,
+    stdio: "inherit",
+  });
+  if (notices.status !== 0) process.exit(notices.status ?? 1);
+}
+
 const result = spawnSync("pnpm", ["tauri", ...(tauriArgs.length ? tauriArgs : ["build"])], {
   cwd: projectDir,
   env,
