@@ -473,8 +473,9 @@ usedTexts.forEach((id, i) => {
   lines.push(rule, `[${i + 1}] ${wrapped.join(",\n    ")}`, rule, "", json.texts[id], "");
 });
 
+// Git may check the files out with CRLF line ends: that alone is no change.
 function writeIfChanged(file, content) {
-  const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n") : null;
   if (old === content) return false;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
