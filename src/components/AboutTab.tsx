@@ -22,7 +22,8 @@ export interface ThirdPartyNotices {
   texts: Record<string, string>;
 }
 
-/** Copied from public/ into the app by Vite; about 1 MB, so it is only read when asked for. */
+/** Copied from public/ into the app by Vite; megabytes of license texts, so it is only read when
+ *  the list is opened. */
 export const NOTICES_URL = "/third-party-notices.json";
 const REPOSITORY_URL = "https://github.com/jusgador/a-note";
 
@@ -48,6 +49,8 @@ export const AboutTab: React.FC = () => {
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
+  /** The list stays closed until asked for: it has hundreds of items. */
+  const [listOpen, setListOpen] = useState(false);
 
   useEffect(() => {
     getVersion()
@@ -56,7 +59,9 @@ export const AboutTab: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!listOpen || notices) return;
     let active = true;
+    setLoadError(false);
     fetch(NOTICES_URL)
       .then((r) => {
         if (!r.ok) throw new Error(String(r.status));
@@ -71,12 +76,18 @@ export const AboutTab: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [listOpen, notices]);
 
   const shown = useMemo(
     () => (notices ? filterPackages(notices.packages, query) : []),
     [notices, query]
   );
+
+  const counts = useMemo(() => {
+    const byEcosystem = { rust: 0, npm: 0, android: 0 };
+    for (const p of notices?.packages ?? []) byEcosystem[p.ecosystem] += 1;
+    return byEcosystem;
+  }, [notices]);
 
   const open = (url: string) => void openExternalLink(url, t).catch(() => {});
 
@@ -118,14 +129,31 @@ export const AboutTab: React.FC = () => {
           <FileText className="w-4 h-4 text-amber-700" />
           {t("Licenças de terceiros", "Third-party licenses")}
         </h3>
-        <p className="text-xs text-[#57534e] leading-relaxed">
-          {t(
-            "O A Note inclui bibliotecas de terceiros, cada uma sob a sua licença. Toque num item para ver os avisos de copyright e o texto da licença.",
-            "A Note includes third-party libraries, each under its own license. Select an item to see its copyright notices and license text."
-          )}
-        </p>
+        <div className="p-3 rounded-lg bg-white border border-[#e5dfd3] text-xs text-[#44403c] space-y-2 leading-relaxed">
+          <p>
+            {t(
+              "O A Note inclui bibliotecas de terceiros, cada uma sob a sua licença, com os avisos de copyright que elas exigem.",
+              "A Note includes third-party libraries, each under its own license, with the copyright notices they require."
+            )}
+          </p>
+          <button
+            type="button"
+            aria-expanded={listOpen}
+            onClick={() => setListOpen((v) => !v)}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline"
+          >
+            {listOpen ? (
+              <ChevronDown className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5" />
+            )}
+            {listOpen
+              ? t("Ocultar a lista", "Hide the list")
+              : t("Ver bibliotecas e licenças", "See libraries and licenses")}
+          </button>
+        </div>
 
-        {loadError && (
+        {listOpen && loadError && (
           <p className="text-xs text-rose-700">
             {t(
               "Não foi possível carregar a lista de licenças.",
@@ -133,12 +161,18 @@ export const AboutTab: React.FC = () => {
             )}
           </p>
         )}
-        {!notices && !loadError && (
+        {listOpen && !notices && !loadError && (
           <p className="text-xs text-[#78716c]">{t("Carregando...", "Loading...")}</p>
         )}
 
-        {notices && (
-          <>
+        {listOpen && notices && (
+          <div data-license-list className="space-y-2">
+            <p className="text-[11px] text-[#78716c]">
+              {t(
+                `${notices.packages.length} bibliotecas: ${counts.rust} Rust, ${counts.npm} npm, ${counts.android} Java/Kotlin. Toque numa para ver o texto da licença.`,
+                `${notices.packages.length} libraries: ${counts.rust} Rust, ${counts.npm} npm, ${counts.android} Java/Kotlin. Select one to see its license text.`
+              )}
+            </p>
             <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-[#d6cfc2] focus-within:ring-1 focus-within:ring-amber-400">
               <Search className="w-3.5 h-3.5 shrink-0 text-[#78716c]" />
               <input
@@ -153,7 +187,8 @@ export const AboutTab: React.FC = () => {
               </span>
             </label>
 
-            <ul className="rounded-lg border border-[#e5dfd3] bg-white divide-y divide-[#eee8dd]">
+            {/* Scrolls inside its own box instead of stretching the whole screen */}
+            <ul className="max-h-[45vh] overflow-y-auto overscroll-contain rounded-lg border border-[#e5dfd3] bg-white divide-y divide-[#eee8dd]">
               {shown.map((p) => {
                 const key = `${p.ecosystem}:${p.name}:${p.version}`;
                 const isOpen = expanded === key;
@@ -163,25 +198,27 @@ export const AboutTab: React.FC = () => {
                       type="button"
                       aria-expanded={isOpen}
                       onClick={() => setExpanded(isOpen ? null : key)}
-                      className="w-full text-left px-2.5 py-1.5 flex items-start gap-1.5 hover:bg-amber-50"
+                      className="w-full text-left px-2.5 py-1 flex items-center gap-1.5 hover:bg-amber-50"
                     >
                       {isOpen ? (
-                        <ChevronDown className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#78716c]" />
+                        <ChevronDown className="w-3 h-3 shrink-0 text-[#78716c]" />
                       ) : (
-                        <ChevronRight className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#78716c]" />
+                        <ChevronRight className="w-3 h-3 shrink-0 text-[#78716c]" />
                       )}
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-semibold text-[#292524] break-words">
-                          {p.name} <span className="font-normal text-[#78716c]">{p.version}</span>
-                        </span>
-                        <span className="block text-[10px] text-[#78716c] break-words">
-                          {p.license} · {ECOSYSTEM_LABEL[p.ecosystem]} ·{" "}
-                          {p.platforms.map((x) => (x === "windows" ? "Windows" : "Android")).join(", ")}
-                        </span>
+                      <span className="min-w-0 flex-1 truncate text-[11px] text-[#292524]">
+                        <span className="font-semibold">{p.name}</span>{" "}
+                        <span className="text-[#78716c]">{p.version}</span>
+                      </span>
+                      <span className="max-w-[45%] shrink-0 truncate text-[10px] text-[#78716c]">
+                        {p.license}
                       </span>
                     </button>
                     {isOpen && (
                       <div className="px-2.5 pb-2.5 space-y-2">
+                        <p className="text-[10px] text-[#78716c] break-words">
+                          {p.license} · {ECOSYSTEM_LABEL[p.ecosystem]} ·{" "}
+                          {p.platforms.map((x) => (x === "windows" ? "Windows" : "Android")).join(", ")}
+                        </p>
                         <button
                           type="button"
                           onClick={() => open(p.url)}
@@ -192,7 +229,7 @@ export const AboutTab: React.FC = () => {
                         {p.texts.map((id) => (
                           <pre
                             key={id}
-                            className="max-h-72 overflow-y-auto p-2 rounded-md bg-[#faf7f2] border border-[#eee8dd] text-[10px] leading-snug text-[#44403c] whitespace-pre-wrap break-words font-mono"
+                            className="max-h-60 overflow-y-auto p-2 rounded-md bg-[#faf7f2] border border-[#eee8dd] text-[10px] leading-snug text-[#44403c] whitespace-pre-wrap break-words font-mono"
                           >
                             {notices.texts[id]}
                           </pre>
@@ -203,7 +240,7 @@ export const AboutTab: React.FC = () => {
                 );
               })}
             </ul>
-          </>
+          </div>
         )}
       </section>
     </>
