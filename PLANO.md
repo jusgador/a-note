@@ -157,6 +157,18 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Leitor de QR code no app (07/12/2026):** a câmera do sistema não abria o link `anote://pair` no Galaxy S23, então o Android ganhou o botão "Ler QR code do computador" (`tauri-plugin-barcode-scanner`, CameraX + ML Kit via Google Play Services; a câmera fica atrás do WebView, que fica transparente com a classe `qr-scanning`). A permissão de câmera é pedida só na primeira leitura; `android.hardware.camera.any` não é obrigatório, e o código colado continua valendo.
 * **Falta:** testar entre o Windows e o Android de verdade (leitura do QR pelo app; troca de rede; aviso do Firewall do Windows); descoberta do computador quando o IP muda (hoje: endereços do pareamento e `nome.local`); escolher, no computador, quais cofres cada aparelho vê (hoje: todos).
 
+### 🔍 Em reavaliação — ML Kit no leitor de QR code do Android
+> **Status:** em uso desde 07/12/2026, sem decisão final. Reavaliar antes de publicar a próxima versão do APK.
+
+* **Situação atual:** o botão "Ler QR code do computador" usa o `tauri-plugin-barcode-scanner` oficial, que decodifica com o ML Kit do Google (`play-services-mlkit-barcode-scanning`, vindo pelo Google Play Services). Junto vêm as bibliotecas de envio de dados do Google (`com.google.android.datatransport`, `transport-backend-cct`), listadas no `THIRD-PARTY-NOTICES.txt`.
+* **O que preocupa:** essas bibliotecas podem mandar ao Google estatísticas de uso do leitor; não confirmado, e a API do ML Kit não oferece como desligar. Isso contraria a proposta do README (nada sai do aparelho sem você escolher). Além disso, o ML Kit é distribuído sob os Termos de Serviço do ML Kit, não sob licença livre: dentro de um app GPL-3.0-or-later, isso impede publicar no F-Droid e merece conferência de compatibilidade de licença antes de distribuir para terceiros. Num aparelho sem Google Play Services o leitor não funciona.
+* **Como confirmar:** capturar o tráfego do app durante uma leitura (por exemplo com o PCAPdroid no celular) e ver se há chamadas a `firebaselogging.googleapis.com`, `play.googleapis.com` ou semelhantes.
+* **Alternativas:**
+  1. Leitor próprio com **ZXing** (`com.google.zxing:core`, Apache-2.0, sem envio de dados nem Play Services): um plugin Kotlin pequeno com CameraX + ZXing no lugar do plugin oficial. Mantém o botão; dá trabalho de câmera, permissão e tela de leitura.
+  2. Tirar o leitor do app e voltar a parear só pelo código colado (a câmera do sistema não abriu o link `anote://pair` no Galaxy S23).
+  3. Manter o ML Kit e declarar no README que o leitor fala com o Google.
+* **Decisão pendente:** do dono. Enquanto isso, o código colado continua funcionando sem o leitor.
+
 ### 🔍 Em reavaliação — TLS pós-quântico na sincronização com a nuvem
 > **Status:** não implementado. Registrado em 05/12/2026, depois do aviso conjunto NSA/CISA/ONCD (02/12/2026) pedindo aceleração da migração para criptografia pós-quântica. Reavaliar quando houver detalhes públicos do que motivou o aviso, ou na próxima atualização de dependências.
 
