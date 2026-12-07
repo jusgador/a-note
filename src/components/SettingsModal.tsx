@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Globe,
   Info,
   KeyRound,
@@ -67,6 +69,8 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   isMobile?: boolean;
   onSaveSettings: (next: AppSettings) => Promise<SaveSettingsResponse>;
+  /** On a phone: opens on the list of sections instead of on `initialTab`. */
+  startOnMenu?: boolean;
   /** Remembers the tab, so the next time Settings opens on it. */
   onTabChange?: (tab: SettingsTab) => void;
   /** Makes another vault the open one, as choosing it in the sidebar does. */
@@ -138,6 +142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab = "sync",
   isMobile = false,
   onSaveSettings,
+  startOnMenu = true,
   onTabChange,
   onSelectVault,
   onEncryptionEnabled,
@@ -151,13 +156,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     isMobile && DESKTOP_TABS.includes(initialTab) ? "appearance" : initialTab;
   const [tab, setTabState] = useState<SettingsTab>(safeInitialTab);
   const bodyRef = useRef<HTMLDivElement>(null);
+  /** On a phone the sections are a list, and each one opens on the whole screen. */
+  const [phoneMenu, setPhoneMenu] = useState(isMobile && startOnMenu);
+  /** A history entry stands for the open section, so Android's Back returns to the list. */
+  const sectionInHistory = useRef(false);
+
   // Each tab starts at its top, not where the previous one was scrolled to
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [tab]);
+  }, [tab, phoneMenu]);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const onPopState = () => {
+      if (!sectionInHistory.current) return;
+      sectionInHistory.current = false;
+      setPhoneMenu(true);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [isMobile]);
+
   const setTab = (next: SettingsTab) => {
     setTabState(next);
     onTabChange?.(next);
+    if (isMobile) {
+      setPhoneMenu(false);
+      if (!sectionInHistory.current) {
+        window.history.pushState({ anoteSettingsSection: true }, "");
+        sectionInHistory.current = true;
+      }
+    }
+  };
+
+  const backToMenu = () => {
+    if (sectionInHistory.current) window.history.back();
+    else setPhoneMenu(true);
+  };
+
+  /** Takes back the history entry of the open section, so Back does not land on nothing. */
+  const dropSectionFromHistory = () => {
+    if (!sectionInHistory.current) return;
+    sectionInHistory.current = false;
+    window.history.back();
   };
   const [draft, setDraft] = useState<AppSettings>({
     ...DEFAULT_SETTINGS,
@@ -176,6 +217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleClose = () => {
     setPreviewLanguage(null);
+    dropSectionFromHistory();
     onClose();
   };
 
@@ -229,6 +271,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         return;
       }
       setPreviewLanguage(null);
+      dropSectionFromHistory();
       onClose();
     } catch (err) {
       setSaveFeedback(`${t("Erro ao salvar preferências", "Error saving settings")}: ${String(err)}`);
@@ -487,6 +530,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     );
   };
 
+  /** A row of the phone's list of sections. */
+  const renderPhoneRow = (item: TabItem) => {
+    const Icon = item.icon;
+    const hasConflictBadge =
+      item.id === "shortcuts" &&
+      Object.values(shortcutStatuses).some((s) => s.enabled && Boolean(s.conflict));
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => setTab(item.id)}
+        className="w-full text-left px-3.5 py-3 flex items-center gap-3 bg-white active:bg-amber-50 border-b border-[#efe9dd] last:border-b-0"
+      >
+        <span className="w-9 h-9 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+          <Icon className="w-5 h-5" />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="flex items-center gap-1.5 text-sm font-bold text-[#292524]">
+            {item.label}
+            {hasConflictBadge && <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />}
+          </span>
+          <span className="block text-xs text-[#78716c] truncate">{item.desc}</span>
+        </span>
+        <ChevronRight className="w-5 h-5 shrink-0 text-[#a8a29e]" />
+      </button>
+    );
+  };
+
+  const vaultSelect = (className: string) =>
+    vaults.length > 0 && (
+      <select
+        value={activeVault?.id ?? ""}
+        onChange={(e) => onSelectVault(e.target.value)}
+        aria-label={t("Cofre aberto", "Open vault")}
+        className={className}
+      >
+        {!activeVault && <option value="">{t("Escolha um cofre", "Choose a vault")}</option>}
+        {vaults.map((v) => (
+          <option key={v.id} value={v.id}>
+            {v.name}
+          </option>
+        ))}
+      </select>
+    );
+
+  const currentItem = [...vaultTabs, ...appTabs].find((item) => item.id === tab);
+
   const groupTitle = (text: string) => (
     <div className="shrink-0 self-center md:self-auto px-1.5 md:px-2.5 pt-0 md:pt-2 pb-0 md:pb-1 text-[10px] font-bold uppercase tracking-wider text-[#78716c] whitespace-nowrap">
       {text}
@@ -546,10 +636,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Header */}
         <div className="bg-[#fef08a] border-b border-[#eab308]/50 text-[#422006] shrink-0 safe-pt">
           <div className="flex items-center justify-between px-4 md:px-5 py-3.5">
-            <div className="flex items-center gap-2 font-bold">
-              <Settings className="w-5 h-5" />
-              <span>{t("Configurações", "Settings")}</span>
-            </div>
+            {isMobile && !phoneMenu ? (
+              <button
+                type="button"
+                onClick={backToMenu}
+                aria-label={t("Voltar às seções", "Back to the sections")}
+                className="flex items-center gap-1.5 font-bold min-w-0 -ml-1.5 pl-0.5 pr-2 py-0.5 rounded-md hover:bg-black/10"
+              >
+                <ChevronLeft className="w-6 h-6 shrink-0" />
+                <span className="truncate">
+                  {currentItem?.label}
+                  {isVaultTab && activeVault && (
+                    <span className="font-normal opacity-70"> · {activeVault.name}</span>
+                  )}
+                </span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2 font-bold">
+                <Settings className="w-5 h-5" />
+                <span>{t("Configurações", "Settings")}</span>
+              </div>
+            )}
             <button onClick={handleClose} className="p-1.5 rounded-md hover:bg-black/10">
               <X className="w-4 h-4" />
             </button>
@@ -558,35 +665,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Main Split Area: Top Tabs on Mobile / Left Sidebar on Desktop + Tab Body */}
         <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
-          {/* Navigation Sidebar / Mobile Tab Bar */}
+          {/* Phone: the list of sections, each one opening on the whole screen */}
+          {isMobile && phoneMenu && (
+            <nav
+              aria-label={t("Seções de configuração", "Settings sections")}
+              className="flex-1 overflow-y-auto p-3 space-y-4"
+            >
+              <div className="space-y-1.5">
+                <div className="px-1 text-[11px] font-bold uppercase tracking-wider text-[#78716c]">
+                  {t("Cofre", "Vault")}
+                </div>
+                {vaultSelect(
+                  "w-full px-3 py-2.5 rounded-lg border border-[#d6cfc2] bg-white text-sm font-semibold text-[#292524]"
+                )}
+                <div className="rounded-xl border border-[#e5dfd3] overflow-hidden">
+                  {vaultTabs.map(renderPhoneRow)}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="px-1 text-[11px] font-bold uppercase tracking-wider text-[#78716c]">
+                  {t("Aplicativo", "App")}
+                </div>
+                <div className="rounded-xl border border-[#e5dfd3] overflow-hidden">
+                  {appTabs.map(renderPhoneRow)}
+                </div>
+              </div>
+            </nav>
+          )}
+
+          {/* Navigation Sidebar / Tab Bar on a narrow window */}
+          {!isMobile && (
           <aside
             aria-label={t("Seções de configuração", "Settings sections")}
             className="w-full md:w-56 shrink-0 bg-[#f5f0e6] border-b md:border-b-0 md:border-r border-[#e5dfd3] p-2 md:p-2.5 flex flex-row md:flex-col gap-1 overflow-x-auto md:overflow-y-auto"
           >
             {groupTitle(t("Cofre", "Vault"))}
-            {vaults.length > 0 && (
-              <select
-                value={activeVault?.id ?? ""}
-                onChange={(e) => onSelectVault(e.target.value)}
-                aria-label={t("Cofre aberto", "Open vault")}
-                className="shrink-0 md:w-full max-w-[12rem] md:max-w-none mx-0 md:mx-0 mb-0 md:mb-1 px-2 py-1.5 rounded-md border border-[#d6cfc2] bg-white text-xs font-semibold text-[#292524]"
-              >
-                {!activeVault && <option value="">{t("Escolha um cofre", "Choose a vault")}</option>}
-                {vaults.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
-              </select>
+            {vaultSelect(
+              "shrink-0 md:w-full max-w-[12rem] md:max-w-none mb-0 md:mb-1 px-2 py-1.5 rounded-md border border-[#d6cfc2] bg-white text-xs font-semibold text-[#292524]"
             )}
             {vaultTabs.map(renderTabButton)}
             <div className="shrink-0 w-px md:w-auto md:h-px bg-[#e5dfd3] mx-1 md:mx-0 md:my-2" />
             {groupTitle(t("Aplicativo", "App"))}
             {appTabs.map(renderTabButton)}
           </aside>
+          )}
 
           {/* Tab Body */}
-          <div ref={bodyRef} className="flex-1 min-w-0 overflow-y-auto p-4 md:p-5 space-y-6">
+          <div
+            ref={bodyRef}
+            hidden={isMobile && phoneMenu}
+            className="flex-1 min-w-0 overflow-y-auto p-4 md:p-5 space-y-6"
+          >
           {saveFeedback && (
             <div className="p-3 rounded-lg bg-amber-100 border border-amber-400 text-[#422006] text-xs flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
@@ -1229,7 +1358,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer: only on the tabs whose changes wait for "Save Settings" */}
-        {showFooter && (
+        {showFooter && !(isMobile && phoneMenu) && (
         <div className="px-5 py-3 border-t border-[#e5dfd3] bg-[#f5f0e6] flex justify-end gap-2 shrink-0">
           <button
             onClick={handleClose}

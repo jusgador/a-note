@@ -134,6 +134,8 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   /** The tab Settings opens on: the last one used in this session. */
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("sync");
+  /** On a phone, Settings opens on its list of sections, unless sent to one. */
+  const [settingsOnMenu, setSettingsOnMenu] = useState(true);
   const [showCloudImport, setShowCloudImport] = useState(false);
   const [showLanImport, setShowLanImport] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
@@ -748,6 +750,7 @@ export default function App() {
     setShowCloudImport(false);
     setShowLanImport(false);
     setSettingsTab(tab);
+    setSettingsOnMenu(false);
     setShowSettings(true);
   };
 
@@ -1455,6 +1458,7 @@ export default function App() {
             <button
               onClick={() => {
                 setMobileSidebarOpen(false);
+                setSettingsOnMenu(true);
                 setShowSettings(true);
               }}
               title={t("Configurações", "Settings")}
@@ -2298,6 +2302,7 @@ export default function App() {
           vaults={vaults}
           initialTab={settingsTab}
           isMobile={isMobile}
+          startOnMenu={settingsOnMenu}
           onTabChange={setSettingsTab}
           onSelectVault={(vaultId) => {
             setActiveVaultId(vaultId);

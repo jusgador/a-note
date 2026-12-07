@@ -18,7 +18,11 @@ let tabs: ReturnType<typeof vi.fn>;
 let selected: ReturnType<typeof vi.fn>;
 let closed: ReturnType<typeof vi.fn>;
 
-const render = async (initialTab: SettingsTab, vault: VaultSummary | null = PESSOAL) => {
+const render = async (
+  initialTab: SettingsTab,
+  vault: VaultSummary | null = PESSOAL,
+  phone: { startOnMenu?: boolean } | null = null
+) => {
   await act(async () =>
     root.render(
       <SettingsModal
@@ -26,6 +30,8 @@ const render = async (initialTab: SettingsTab, vault: VaultSummary | null = PESS
         activeVault={vault}
         vaults={[PESSOAL, TRABALHO]}
         initialTab={initialTab}
+        isMobile={phone !== null}
+        startOnMenu={phone?.startOnMenu}
         onSaveSettings={saved as never}
         onTabChange={tabs as never}
         onSelectVault={selected as never}
@@ -133,5 +139,31 @@ describe("SettingsModal", () => {
     });
     expect(saved).toHaveBeenCalledOnce();
     expect(saved.mock.calls[0][0]).toEqual({ ...DEFAULT_SETTINGS, autoLockMinutes: 30 });
+  });
+
+  it("on a phone, lists the sections and opens each one on the whole screen", async () => {
+    await render("sync", PESSOAL, {});
+    const list = () => el.querySelector('nav[aria-label="Seções de configuração"]');
+    expect(list()!.textContent).toContain("Sincronização");
+    expect(list()!.textContent).toContain("Contas e aparelhos");
+    expect(list()!.textContent).not.toContain("Atalhos Globais");
+    expect(hasSaveButton()).toBe(false);
+
+    await click("Aparência & Idioma");
+    expect(list()).toBeNull();
+    expect(hasSaveButton()).toBe(true);
+    // Back, as the arrow in the header or Android's Back button does
+    await act(async () => {
+      (el.querySelector('[aria-label="Voltar às seções"]') as HTMLButtonElement).click();
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(list()).not.toBeNull();
+    expect(hasSaveButton()).toBe(false);
+  });
+
+  it("on a phone, opens straight on a section when sent to it", async () => {
+    await render("accounts", PESSOAL, { startOnMenu: false });
+    expect(el.querySelector('nav[aria-label="Seções de configuração"]')).toBeNull();
+    expect(el.querySelector('[aria-label="Voltar às seções"]')!.textContent).toContain("Contas e aparelhos");
   });
 });
