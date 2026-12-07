@@ -595,7 +595,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       );
     }
-    if (activeVault.unlocked) return null;
+    // A backup copies the vault's files as they are, so a locked vault exports just as well.
+    if (activeVault.unlocked || tab === "backup") return null;
     return (
       <div
         data-vault-locked

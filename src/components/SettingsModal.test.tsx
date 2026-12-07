@@ -120,6 +120,12 @@ describe("SettingsModal", () => {
     expect(closed).toHaveBeenCalledOnce();
   });
 
+  it("lets a locked vault be backed up without asking to unlock it", async () => {
+    await render("backup", { ...PESSOAL, unlocked: false });
+    expect(el.querySelector("[data-vault-locked]")).toBeNull();
+    expect(el.textContent).toContain('Exportar "Pessoal" (.sbackup)');
+  });
+
   it("applies the auto-lock at once, without what other tabs have not saved", async () => {
     await render("appearance");
     // A font size changed on Appearance, not saved

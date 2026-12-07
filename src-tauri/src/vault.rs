@@ -1590,6 +1590,8 @@ impl VaultManager {
         Ok(plain)
     }
 
+    /// Shorthand for the tests: encrypts an open vault with a password.
+    #[cfg(test)]
     pub fn enable_encryption(
         &mut self,
         vault_id: &str,
