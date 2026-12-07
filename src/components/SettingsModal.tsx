@@ -200,6 +200,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     sectionInHistory.current = false;
     window.history.back();
   };
+
+  // Settings also closes from outside (after encrypting the vault, a new Recovery Key or opening
+  // the restore window): the section's history entry goes with it, or Android's Back would be
+  // spent on it and seem to do nothing.
+  useEffect(() => () => dropSectionFromHistory(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [draft, setDraft] = useState<AppSettings>({
     ...DEFAULT_SETTINGS,
     ...settings,

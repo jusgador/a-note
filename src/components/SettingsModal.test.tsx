@@ -172,4 +172,15 @@ describe("SettingsModal", () => {
     expect(el.querySelector('nav[aria-label="Seções de configuração"]')).toBeNull();
     expect(el.querySelector('[aria-label="Voltar às seções"]')!.textContent).toContain("Contas e aparelhos");
   });
+
+  it("on a phone, takes back the section's history entry when closed from outside", async () => {
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    await render("sync", PESSOAL, {});
+    await click("Proteção");
+    expect(back).not.toHaveBeenCalled();
+    // As after encrypting the vault: the app closes Settings without its X
+    await act(async () => root.render(<></>));
+    expect(back).toHaveBeenCalledOnce();
+    back.mockRestore();
+  });
 });

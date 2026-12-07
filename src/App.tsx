@@ -2218,6 +2218,7 @@ export default function App() {
       {vaultToDelete && (
         <DeleteVaultModal
           vault={vaultToDelete}
+          isMobile={isMobile}
           onClose={() => setVaultToDelete(null)}
           onDeleted={(rep: RemoveVaultReport) => {
             setVaultToDelete(null);

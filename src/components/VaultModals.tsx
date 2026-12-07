@@ -1312,12 +1312,15 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
 
 interface DeleteVaultModalProps {
   vault: VaultSummary;
+  /** On a phone there is no "Open a vault folder" and no floating sticky notes. */
+  isMobile?: boolean;
   onClose: () => void;
   onDeleted: (report: RemoveVaultReport) => void;
 }
 
 export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
   vault,
+  isMobile = false,
   onClose,
   onDeleted,
 }) => {
@@ -1399,7 +1402,23 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
           </div>
 
           <p className="text-xs text-[#57534e] leading-relaxed">
-            {locale === "pt-BR" ? (
+            {isMobile ? (
+              locale === "pt-BR" ? (
+                <>
+                  Por padrão, esta ação apenas <strong>remove o cofre da lista</strong> do aplicativo.
+                  Os arquivos continuam no armazenamento do app, mas o celular não reabre uma pasta:
+                  para ter o cofre aqui de novo, traga-o da nuvem, de um computador pareado ou de um
+                  backup, pelo botão + da lista de cofres.
+                </>
+              ) : (
+                <>
+                  By default, this action only <strong>removes the vault from the app list</strong>.
+                  Its files stay in the app's storage, but the phone cannot reopen a folder: to have
+                  the vault here again, bring it from the cloud, from a paired computer or from a
+                  backup, with the + button of the vault list.
+                </>
+              )
+            ) : locale === "pt-BR" ? (
               <>
                 Por padrão, esta ação apenas <strong>remove o cofre da lista</strong> do aplicativo
                 e fecha seus Post-its flutuantes. Seus arquivos permanecem intactos e podem ser
