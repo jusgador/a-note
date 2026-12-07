@@ -2,8 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FolderPlus, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { CLOUD_PROVIDERS, PROVIDER_LABELS } from "../cloud";
+import { localVaultIn } from "../cloudAccounts";
 import { useI18n } from "../i18n";
-import type { CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig } from "../types";
+import type {
+  CloudAccountStatus,
+  CloudFolderInfo,
+  CloudProvider,
+  CloudSyncConfig,
+  VaultSummary,
+} from "../types";
 import { MessageText } from "./CloudMessages";
 
 type FolderList =
@@ -17,6 +24,8 @@ interface CloudFolderPickerProps {
   accounts: CloudAccountStatus[];
   initialProvider: CloudProvider;
   currentLink: CloudSyncConfig | null;
+  /** The vaults of this device: on import, the ones already here are not offered again. */
+  vaults?: VaultSummary[];
   suggestedName: string;
   /** Something is running: nothing here can be changed until it ends. */
   busy: boolean;
@@ -31,6 +40,7 @@ export const CloudFolderPicker: React.FC<CloudFolderPickerProps> = ({
   accounts,
   initialProvider,
   currentLink,
+  vaults = [],
   suggestedName,
   busy,
   connecting,
@@ -198,6 +208,7 @@ export const CloudFolderPicker: React.FC<CloudFolderPickerProps> = ({
                   mode === "link" &&
                   currentLink?.provider === folder.provider &&
                   currentLink.remoteFolderId === folder.id;
+                const alreadyHere = mode === "import" ? localVaultIn(folder, vaults) : null;
                 return (
                   <li
                     key={`${folder.provider}:${folder.id}`}
@@ -222,6 +233,13 @@ export const CloudFolderPicker: React.FC<CloudFolderPickerProps> = ({
                     {inUse ? (
                       <span className="text-[11px] text-[#57534e] shrink-0">
                         {t("Pasta atual", "Current folder")}
+                      </span>
+                    ) : alreadyHere ? (
+                      <span className="text-[11px] text-emerald-700 font-semibold shrink-0">
+                        {t(
+                          `Já está aqui: "${alreadyHere.name}"`,
+                          `Already here: "${alreadyHere.name}"`
+                        )}
                       </span>
                     ) : (
                       <button

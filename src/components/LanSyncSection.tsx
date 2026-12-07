@@ -24,16 +24,15 @@ import type {
   VaultSummary,
 } from "../types";
 import { ConfirmBox, MessageText } from "./CloudMessages";
-
-const SECTION_TITLE =
-  "flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#57534e]";
-const PLAIN_BUTTON =
-  "px-3 py-1.5 rounded-lg bg-white hover:bg-stone-50 text-[#292524] border border-[#d6cfc2] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45";
-const MAIN_BUTTON =
-  "px-3 py-1.5 rounded-lg bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45";
-const DANGER_LINK =
-  "py-1 px-2.5 rounded-md border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-45";
-const CARD = "p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-2.5 text-xs";
+import {
+  CARD,
+  DANGER_LINK,
+  FeedbackBox,
+  MAIN_BUTTON,
+  PLAIN_BUTTON,
+  SECTION_TITLE,
+  useActionRunner,
+} from "./settingsUi";
 
 /** A QR code drawn from its rows of "0" and "1". Always dark on white, with the quiet margin
  *  readers need, whatever the app's theme. */
@@ -65,7 +64,154 @@ export const QrImage: React.FC<{ rows: string[]; label: string }> = ({ rows, lab
   );
 };
 
-interface LanSyncSectionProps {
+
+/** Loads the local network status once; `null` until the first answer (and outside the app). */
+function useLanStatus() {
+  const [status, setStatus] = useState<LanStatus | null>(null);
+  const refresh = async () => {
+    try {
+      setStatus(await api.lanGetStatus());
+    } catch {
+      // ignore in non-tauri preview
+    }
+  };
+  useEffect(() => {
+    void refresh();
+  }, []);
+  return { status, setStatus, refresh };
+}
+
+// ---------------------------------------------------------------------------
+// The vaults of a paired computer: link the ones already here, bring the others
+// ---------------------------------------------------------------------------
+
+interface LanPeerVaultsProps {
+  peer: LanPeerInfo;
+  vaults: VaultSummary[];
+  /** Vault to keep selected after a change (the open one); a vault brought here becomes it. */
+  activeVaultId?: string;
+  onVaultsChanged: (preferredVaultId?: string) => void;
+  /** Shows the list at once, without the "Vaults on the computer" button. */
+  startOpen?: boolean;
+}
+
+export const LanPeerVaults: React.FC<LanPeerVaultsProps> = ({
+  peer,
+  vaults,
+  activeVaultId,
+  onVaultsChanged,
+  startOpen = false,
+}) => {
+  const { t } = useI18n();
+  const { busy, busyAction, feedback, run } = useActionRunner();
+  const [shown, setShown] = useState<LanRemoteVaultInfo[] | null>(null);
+
+  const load = () =>
+    run("list", async () => {
+      setShown(await api.lanListPeerVaults(peer.id));
+      return null;
+    });
+
+  useEffect(() => {
+    if (startOpen) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startOpen, peer.id]);
+
+  const handleLink = (vault: VaultSummary) =>
+    run("link", async () => {
+      await api.lanLinkVault(vault.id, peer.id);
+      onVaultsChanged(activeVaultId);
+      setShown(await api.lanListPeerVaults(peer.id));
+      return t(
+        `"${vault.name}" agora sincroniza com o computador "${peer.name}".`,
+        `"${vault.name}" now syncs with the computer "${peer.name}".`
+      );
+    });
+
+  const handleImport = (vault: LanRemoteVaultInfo) =>
+    run(`import-${vault.id}`, async () => {
+      const summary = await api.lanImportVault({
+        peerId: peer.id,
+        remoteVaultId: vault.id,
+        name: vault.name,
+      });
+      onVaultsChanged(summary.id);
+      setShown(await api.lanListPeerVaults(peer.id));
+      return t(
+        `Cofre "${summary.name}" trazido do computador "${peer.name}". Ele continua sincronizando com ele.`,
+        `Vault "${summary.name}" brought from the computer "${peer.name}". It keeps syncing with it.`
+      );
+    });
+
+  return (
+    <div className="space-y-2">
+      {!startOpen && (
+        <button type="button" disabled={busy} onClick={() => void load()} className={PLAIN_BUTTON}>
+          <Download className="w-3.5 h-3.5" />
+          {busyAction === "list"
+            ? t("Procurando o computador...", "Looking for the computer...")
+            : t("Cofres do computador", "Vaults on the computer")}
+        </button>
+      )}
+      {startOpen && busyAction === "list" && !shown && (
+        <p className="text-[#78716c]">
+          {t("Procurando o computador...", "Looking for the computer...")}
+        </p>
+      )}
+      <FeedbackBox feedback={feedback} />
+      {shown && (
+        <ul className="divide-y divide-[#e5dfd3] border border-[#e5dfd3] rounded-md">
+          {shown.length === 0 && (
+            <li className="p-2 text-[#57534e]">
+              {t("O computador não tem cofres.", "The computer has no vaults.")}
+            </li>
+          )}
+          {shown.map((vault) => {
+            const local = vaults.find((v) => v.id === vault.localVaultId);
+            return (
+              <li key={vault.id} className="p-2 flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-semibold">{vault.name}</span>
+                {vault.linked ? (
+                  <span className="text-emerald-700 font-semibold">
+                    {t("Sincronizando com este aparelho", "Syncing with this device")}
+                  </span>
+                ) : local ? (
+                  <button
+                    type="button"
+                    disabled={busy || Boolean(local.lanSync)}
+                    onClick={() => void handleLink(local)}
+                    className={PLAIN_BUTTON}
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    {t("Já está aqui: sincronizar", "Already here: sync")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleImport(vault)}
+                    className={PLAIN_BUTTON}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {busyAction === `import-${vault.id}`
+                      ? t("Trazendo...", "Bringing...")
+                      : t("Trazer para este aparelho", "Bring to this device")}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Settings > Accounts & devices: this computer, the paired devices and computers
+// ---------------------------------------------------------------------------
+
+interface LanDevicesSectionProps {
   /** On a phone the pairing code is read with the camera. */
   isMobile?: boolean;
   activeVault: VaultSummary | null;
@@ -77,42 +223,21 @@ type PendingConfirm =
   | { kind: "forget-peer"; peer: LanPeerInfo }
   | { kind: "remove-device"; id: string; name: string };
 
-export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
+export const LanDevicesSection: React.FC<LanDevicesSectionProps> = ({
   isMobile = false,
   activeVault,
   vaults,
   onVaultsChanged,
 }) => {
   const { t, locale } = useI18n();
-  /** `null` until the first answer (and in a preview outside the app). */
-  const [status, setStatus] = useState<LanStatus | null>(null);
+  const { status, setStatus, refresh } = useLanStatus();
+  const { busy, busyAction, feedback, setFeedback, run } = useActionRunner();
   const [offer, setOffer] = useState<LanPairingOffer | null>(null);
   const [codeText, setCodeText] = useState("");
-  const [remote, setRemote] = useState<{ peerId: string; vaults: LanRemoteVaultInfo[] } | null>(
-    null
-  );
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [scanning, setScanning] = useState(false);
   const [cameraDenied, setCameraDenied] = useState(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const feedbackRef = useRef<HTMLDivElement>(null);
   const offerOpen = useRef(false);
-
-  const busy = busyAction !== null;
-  const link = activeVault?.lanSync ?? null;
-
-  const refresh = async () => {
-    try {
-      setStatus(await api.lanGetStatus());
-    } catch {
-      // ignore in non-tauri preview
-    }
-  };
-
-  useEffect(() => {
-    void refresh();
-  }, []);
 
   useEffect(() => {
     offerOpen.current = offer !== null;
@@ -146,24 +271,6 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
     return () => unlisten?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (feedback) feedbackRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [feedback]);
-
-  /** Runs one action at a time; `task` returns the message to show when it works. */
-  const run = async (name: string, task: () => Promise<string | null>) => {
-    setFeedback(null);
-    setBusyAction(name);
-    try {
-      const text = await task();
-      if (text) setFeedback({ kind: "ok", text });
-    } catch (err) {
-      setFeedback({ kind: "err", text: String(err) });
-    } finally {
-      setBusyAction(null);
-    }
-  };
 
   const formatDate = (iso: string) => new Date(iso).toLocaleString(locale);
 
@@ -268,8 +375,8 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
       setFeedback({
         kind: "err",
         text: t(
-          "Este QR code não é um código de pareamento do A Note. Aponte para o QR mostrado em Rede local, no computador.",
-          "This QR code is not an A Note pairing code. Point at the QR shown under Local network, on the computer."
+          "Este QR code não é um código de pareamento do A Note. Aponte para o QR mostrado em Contas e aparelhos > Rede local, no computador.",
+          "This QR code is not an A Note pairing code. Point at the QR shown under Accounts & devices > Local network, on the computer."
         ),
       });
       return;
@@ -282,7 +389,6 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
     run("forget-peer", async () => {
       setStatus(await api.lanRemovePeer(peer.id));
       setConfirm(null);
-      if (remote?.peerId === peer.id) setRemote(null);
       onVaultsChanged(activeVault?.id);
       return t(
         `Este aparelho não sincroniza mais com "${peer.name}". Os cofres continuam nos dois.`,
@@ -290,141 +396,8 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
       );
     });
 
-  const handleShowRemote = (peer: LanPeerInfo) =>
-    run(`remote-${peer.id}`, async () => {
-      setRemote({ peerId: peer.id, vaults: await api.lanListPeerVaults(peer.id) });
-      return null;
-    });
-
-  const handleLink = (vault: { id: string; name: string }, peer: LanPeerInfo) =>
-    run("link", async () => {
-      await api.lanLinkVault(vault.id, peer.id);
-      onVaultsChanged(activeVault?.id);
-      if (remote?.peerId === peer.id) {
-        setRemote({ peerId: peer.id, vaults: await api.lanListPeerVaults(peer.id) });
-      }
-      return t(
-        `"${vault.name}" agora sincroniza com o computador "${peer.name}".`,
-        `"${vault.name}" now syncs with the computer "${peer.name}".`
-      );
-    });
-
-  const handleUnlink = () => {
-    if (!activeVault || !link) return;
-    const vault = activeVault;
-    void run("unlink", async () => {
-      await api.lanUnlinkVault(vault.id);
-      onVaultsChanged(vault.id);
-      if (remote) setRemote(null);
-      return t(
-        `"${vault.name}" não sincroniza mais com o computador "${link.peerName}". As notas continuam nos dois.`,
-        `"${vault.name}" no longer syncs with the computer "${link.peerName}". The notes stay on both.`
-      );
-    });
-  };
-
-  const handleSyncNow = () => {
-    if (!activeVault) return;
-    const vault = activeVault;
-    void run("sync-now", async () => {
-      try {
-        return (await api.cloudSyncVault(vault.id)).message;
-      } finally {
-        // Also after a failure: the reason is recorded in the vault's link
-        onVaultsChanged(vault.id);
-      }
-    });
-  };
-
-  const handleImport = (vault: LanRemoteVaultInfo, peer: LanPeerInfo) =>
-    run(`import-${vault.id}`, async () => {
-      const summary = await api.lanImportVault({
-        peerId: peer.id,
-        remoteVaultId: vault.id,
-        name: vault.name,
-      });
-      onVaultsChanged(summary.id);
-      setRemote({ peerId: peer.id, vaults: await api.lanListPeerVaults(peer.id) });
-      return t(
-        `Cofre "${summary.name}" trazido do computador "${peer.name}". Ele continua sincronizando com ele.`,
-        `Vault "${summary.name}" brought from the computer "${peer.name}". It keeps syncing with it.`
-      );
-    });
-
-  const renderLinkState = () => {
-    if (!link) return null;
-    const failed = Boolean(link.lastSyncFailed);
-    const synced = !failed && Boolean(link.lastSyncedAt);
-    return (
-      <div
-        data-lan-state={failed ? "failed" : synced ? "ok" : "never"}
-        className={`p-3 rounded-lg border space-y-1.5 ${
-          failed
-            ? "bg-rose-50 border-rose-300 text-rose-900"
-            : synced
-            ? "bg-emerald-50/70 border-emerald-300 text-emerald-950"
-            : "bg-stone-50 border-[#d6cfc2] text-[#292524]"
-        }`}
-      >
-        <div className="flex items-center gap-2 font-bold flex-wrap">
-          {failed ? (
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-          ) : (
-            <CheckCircle2
-              className={`w-4 h-4 shrink-0 ${synced ? "text-emerald-600" : "text-stone-400"}`}
-            />
-          )}
-          {t(
-            `"${activeVault?.name}" sincroniza com este computador`,
-            `"${activeVault?.name}" syncs with this computer`
-          )}
-        </div>
-        {link.lastSyncStatus ? (
-          <MessageText text={link.lastSyncStatus} />
-        ) : (
-          <p>{t("Ainda não sincronizou com ele.", "It has not synced with it yet.")}</p>
-        )}
-        {link.lastSyncedAt && (
-          <p className="text-[11px] opacity-80">
-            {t("Última vez que deu certo: ", "Last time it worked: ")}
-            {formatDate(link.lastSyncedAt)}
-          </p>
-        )}
-        {link.hasUnsentChanges && (
-          <p data-unsent-changes className="font-bold text-amber-800">
-            {t(
-              "Há alterações só neste aparelho, ainda não recebidas pelo computador.",
-              "Some changes are only on this device, not yet received by the computer."
-            )}
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2 pt-0.5">
-          <button
-            type="button"
-            disabled={busy || !activeVault?.unlocked}
-            onClick={handleSyncNow}
-            className={MAIN_BUTTON}
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${busyAction === "sync-now" ? "animate-spin" : ""}`}
-            />
-            {busyAction === "sync-now"
-              ? t("Sincronizando...", "Syncing...")
-              : t("Sincronizar agora", "Sync now")}
-          </button>
-          <button type="button" disabled={busy} onClick={handleUnlink} className={PLAIN_BUTTON}>
-            <Unlink className="w-3.5 h-3.5" />
-            {t("Deixar de sincronizar com ele", "Stop syncing with it")}
-          </button>
-        </div>
-      </div>
-    );
-  };
-
   const renderPeer = (peer: LanPeerInfo) => {
     const linkedHere = vaults.filter((v) => v.lanSync?.peerId === peer.id).map((v) => v.name);
-    const isActiveLink = link?.peerId === peer.id;
-    const shown = remote?.peerId === peer.id ? remote.vaults : null;
     return (
       <div key={peer.id} data-lan-peer={peer.id} className={CARD}>
         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -446,123 +419,39 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
               )
             : t("Nenhum cofre sincroniza com ele ainda.", "No vault syncs with it yet.")}
         </p>
-
-        {isActiveLink && renderLinkState()}
-        {activeVault && !link && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleLink(activeVault, peer)}
-            className={MAIN_BUTTON}
-          >
-            <Link2 className="w-3.5 h-3.5" />
-            {t(
-              `Sincronizar "${activeVault.name}" com este computador`,
-              `Sync "${activeVault.name}" with this computer`
-            )}
-          </button>
-        )}
-
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleShowRemote(peer)}
-            className={PLAIN_BUTTON}
-          >
-            <Download className="w-3.5 h-3.5" />
-            {busyAction === `remote-${peer.id}`
-              ? t("Procurando o computador...", "Looking for the computer...")
-              : t("Cofres do computador", "Vaults on the computer")}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setConfirm({ kind: "forget-peer", peer })}
-            className={DANGER_LINK}
-          >
-            <Unlink className="w-3 h-3" />
-            {t("Esquecer este computador", "Forget this computer")}
-          </button>
-        </div>
-
-        {shown && (
-          <ul className="divide-y divide-[#e5dfd3] border border-[#e5dfd3] rounded-md">
-            {shown.length === 0 && (
-              <li className="p-2 text-[#57534e]">
-                {t("O computador não tem cofres.", "The computer has no vaults.")}
-              </li>
-            )}
-            {shown.map((vault) => {
-              const local = vaults.find((v) => v.id === vault.localVaultId);
-              return (
-                <li
-                  key={vault.id}
-                  className="p-2 flex items-center justify-between gap-2 flex-wrap"
-                >
-                  <span className="font-semibold">{vault.name}</span>
-                  {vault.linked ? (
-                    <span className="text-emerald-700 font-semibold">
-                      {t("Sincronizando com este aparelho", "Syncing with this device")}
-                    </span>
-                  ) : local ? (
-                    <button
-                      type="button"
-                      disabled={busy || Boolean(local.lanSync)}
-                      onClick={() => void handleLink(local, peer)}
-                      className={PLAIN_BUTTON}
-                    >
-                      <Link2 className="w-3.5 h-3.5" />
-                      {t("Já está aqui: sincronizar", "Already here: sync")}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleImport(vault, peer)}
-                      className={PLAIN_BUTTON}
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      {busyAction === `import-${vault.id}`
-                        ? t("Trazendo...", "Bringing...")
-                        : t("Trazer para este aparelho", "Bring to this device")}
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <LanPeerVaults
+          peer={peer}
+          vaults={vaults}
+          activeVaultId={activeVault?.id}
+          onVaultsChanged={onVaultsChanged}
+        />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setConfirm({ kind: "forget-peer", peer })}
+          className={DANGER_LINK}
+        >
+          <Unlink className="w-3 h-3" />
+          {t("Esquecer este computador", "Forget this computer")}
+        </button>
       </div>
     );
   };
 
   return (
-    <section className="space-y-2.5 pt-3 border-t border-[#e5dfd3]">
+    <section className="space-y-2.5">
       <h3 className={SECTION_TITLE}>
         <Wifi className="w-4 h-4 text-amber-700" />
         {t("Rede local (sem nuvem)", "Local network (no cloud)")}
       </h3>
       <p className="text-[11px] text-[#57534e]">
         {t(
-          "Sincroniza direto com um computador que esteja com o A Note aberto na mesma rede, sem passar pela internet. Funciona sozinha ou junto com a nuvem.",
-          "Syncs directly with a computer that has A Note open on the same network, without going through the internet. It works on its own or together with the cloud."
+          "Sincroniza direto com um computador que esteja com o A Note aberto na mesma rede, sem passar pela internet. Funciona sozinha ou junto com a nuvem. Aqui ficam os aparelhos pareados; cada cofre escolhe, em Sincronização, se sincroniza com eles.",
+          "Syncs directly with a computer that has A Note open on the same network, without going through the internet. It works on its own or together with the cloud. The paired devices are here; each vault chooses, under Sync, whether it syncs with them."
         )}
       </p>
 
-      {feedback && (
-        <div
-          ref={feedbackRef}
-          role={feedback.kind === "err" ? "alert" : "status"}
-          className={`p-3 rounded-lg text-xs border ${
-            feedback.kind === "ok"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-              : "bg-rose-50 border-rose-200 text-rose-800"
-          }`}
-        >
-          <MessageText text={feedback.text} />
-        </div>
-      )}
+      <FeedbackBox feedback={feedback} />
 
       {status?.canServe && (
         <div className={CARD}>
@@ -634,8 +523,8 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
                       </li>
                       <li>
                         {t(
-                          'No A Note do celular, em Nuvem & Backup > Rede local, toque em "Ler QR code do computador" e aponte para este QR.',
-                          'In A Note on the phone, under Cloud & Backup > Local network, tap "Read the computer\'s QR code" and point at this QR.'
+                          'No A Note do celular, em Contas e aparelhos > Rede local, toque em "Ler QR code do computador" e aponte para este QR.',
+                          'In A Note on the phone, under Accounts & devices > Local network, tap "Read the computer\'s QR code" and point at this QR.'
                         )}
                       </li>
                       <li>
@@ -749,11 +638,11 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
           <p className="text-[#57534e]">
             {t(
               isMobile
-                ? 'No computador, abra Configurações > Nuvem & Backup > Rede local e clique em "Parear um aparelho". Depois toque em "Ler QR code do computador", ou cole aqui o código mostrado lá.'
-                : 'No computador, abra Configurações > Nuvem & Backup > Rede local e clique em "Parear um aparelho". Depois cole aqui o código mostrado lá.',
+                ? 'No computador, abra Configurações > Contas e aparelhos > Rede local e clique em "Parear um aparelho". Depois toque em "Ler QR code do computador", ou cole aqui o código mostrado lá.'
+                : 'No computador, abra Configurações > Contas e aparelhos > Rede local e clique em "Parear um aparelho". Depois cole aqui o código mostrado lá.',
               isMobile
-                ? 'On the computer, open Settings > Cloud & Backup > Local network and click "Pair a device". Then tap "Read the computer\'s QR code", or paste here the code shown there.'
-                : 'On the computer, open Settings > Cloud & Backup > Local network and click "Pair a device". Then paste here the code shown there.'
+                ? 'On the computer, open Settings > Accounts & devices > Local network and click "Pair a device". Then tap "Read the computer\'s QR code", or paste here the code shown there.'
+                : 'On the computer, open Settings > Accounts & devices > Local network and click "Pair a device". Then paste here the code shown there.'
             )}
           </p>
           {isMobile && (
@@ -810,6 +699,187 @@ export const LanSyncSection: React.FC<LanSyncSectionProps> = ({
   );
 };
 
+// ---------------------------------------------------------------------------
+// Settings > Vault > Sync: whether the open vault syncs with a paired computer
+// ---------------------------------------------------------------------------
+
+interface LanVaultLinkProps {
+  vault: VaultSummary;
+  onVaultsChanged: (preferredVaultId?: string) => void;
+  /** Takes the user to Settings > Accounts & devices, where pairing is. */
+  onOpenAccounts: () => void;
+}
+
+export const LanVaultLink: React.FC<LanVaultLinkProps> = ({
+  vault,
+  onVaultsChanged,
+  onOpenAccounts,
+}) => {
+  const { t, locale } = useI18n();
+  const { status } = useLanStatus();
+  const { busy, busyAction, feedback, run } = useActionRunner();
+  const link = vault.lanSync ?? null;
+  const formatDate = (iso: string) => new Date(iso).toLocaleString(locale);
+
+  const handleLink = (peer: LanPeerInfo) =>
+    run("link", async () => {
+      await api.lanLinkVault(vault.id, peer.id);
+      onVaultsChanged(vault.id);
+      return t(
+        `"${vault.name}" agora sincroniza com o computador "${peer.name}".`,
+        `"${vault.name}" now syncs with the computer "${peer.name}".`
+      );
+    });
+
+  const handleUnlink = () => {
+    if (!link) return;
+    void run("unlink", async () => {
+      await api.lanUnlinkVault(vault.id);
+      onVaultsChanged(vault.id);
+      return t(
+        `"${vault.name}" não sincroniza mais com o computador "${link.peerName}". As notas continuam nos dois.`,
+        `"${vault.name}" no longer syncs with the computer "${link.peerName}". The notes stay on both.`
+      );
+    });
+  };
+
+  const handleSyncNow = () =>
+    void run("sync-now", async () => {
+      try {
+        return (await api.cloudSyncVault(vault.id)).message;
+      } finally {
+        // Also after a failure: the reason is recorded in the vault's link
+        onVaultsChanged(vault.id);
+      }
+    });
+
+  const renderLinkState = () => {
+    if (!link) return null;
+    const failed = Boolean(link.lastSyncFailed);
+    const synced = !failed && Boolean(link.lastSyncedAt);
+    return (
+      <div
+        data-lan-state={failed ? "failed" : synced ? "ok" : "never"}
+        className={`p-3.5 rounded-lg border space-y-1.5 text-xs ${
+          failed
+            ? "bg-rose-50 border-rose-300 text-rose-900"
+            : synced
+            ? "bg-emerald-50/70 border-emerald-300 text-emerald-950"
+            : "bg-white border-[#d6cfc2] text-[#292524]"
+        }`}
+      >
+        <div className="flex items-center gap-2 font-bold flex-wrap">
+          {failed ? (
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          ) : (
+            <CheckCircle2
+              className={`w-4 h-4 shrink-0 ${synced ? "text-emerald-600" : "text-stone-400"}`}
+            />
+          )}
+          {t(
+            `Sincroniza com o computador "${link.peerName}"`,
+            `Syncs with the computer "${link.peerName}"`
+          )}
+        </div>
+        {link.lastSyncStatus ? (
+          <MessageText text={link.lastSyncStatus} />
+        ) : (
+          <p>{t("Ainda não sincronizou com ele.", "It has not synced with it yet.")}</p>
+        )}
+        {link.lastSyncedAt && (
+          <p className="text-[11px] opacity-80">
+            {t("Última vez que deu certo: ", "Last time it worked: ")}
+            {formatDate(link.lastSyncedAt)}
+          </p>
+        )}
+        {link.hasUnsentChanges && (
+          <p data-unsent-changes className="font-bold text-amber-800">
+            {t(
+              "Há alterações só neste aparelho, ainda não recebidas pelo computador.",
+              "Some changes are only on this device, not yet received by the computer."
+            )}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2 pt-0.5">
+          <button
+            type="button"
+            disabled={busy || !vault.unlocked}
+            onClick={handleSyncNow}
+            className={MAIN_BUTTON}
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${busyAction === "sync-now" ? "animate-spin" : ""}`}
+            />
+            {busyAction === "sync-now"
+              ? t("Sincronizando...", "Syncing...")
+              : t("Sincronizar agora", "Sync now")}
+          </button>
+          <button type="button" disabled={busy} onClick={handleUnlink} className={PLAIN_BUTTON}>
+            <Unlink className="w-3.5 h-3.5" />
+            {t("Deixar de sincronizar com ele", "Stop syncing with it")}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const peers = status?.peers ?? [];
+  const servedDevices = status?.serverRunning ? status.devices.length : 0;
+
+  return (
+    <div className="space-y-2.5">
+      <FeedbackBox feedback={feedback} />
+      {link ? (
+        renderLinkState()
+      ) : peers.length > 0 ? (
+        <div className={CARD}>
+          <p className="text-[#57534e]">
+            {t(
+              "Este cofre ainda não sincroniza pela rede local.",
+              "This vault does not sync over the local network yet."
+            )}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {peers.map((peer) => (
+              <button
+                key={peer.id}
+                type="button"
+                disabled={busy}
+                onClick={() => void handleLink(peer)}
+                className={MAIN_BUTTON}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                {t(
+                  `Sincronizar "${vault.name}" com "${peer.name}"`,
+                  `Sync "${vault.name}" with "${peer.name}"`
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className={CARD}>
+          <p className="text-[#57534e]">
+            {servedDevices > 0
+              ? t(
+                  `Este computador atende ${servedDevices} aparelho(s) pareado(s): eles sincronizam com ele os cofres que os dois têm.`,
+                  `This computer answers ${servedDevices} paired device(s): they sync with it the vaults both have.`
+                )
+              : t(
+                  "Nenhum computador pareado. Pareie um em Contas e aparelhos para sincronizar sem passar pela internet.",
+                  "No paired computer. Pair one under Accounts & devices to sync without going through the internet."
+                )}
+          </p>
+          <button type="button" onClick={onOpenAccounts} className={PLAIN_BUTTON}>
+            <Wifi className="w-3.5 h-3.5" />
+            {t("Abrir Contas e aparelhos", "Open Accounts & devices")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
 /** Asks before pairing with the computer of a link that opened the app, then pairs. */
 export const LanPairPrompt: React.FC<{
   link: string;
@@ -838,8 +908,8 @@ export const LanPairPrompt: React.FC<{
             ` Already syncing: ${result.linkedVaults.join(", ")}.`
           )
         : t(
-            " Para trazer os cofres dele, abra Configurações > Nuvem & Backup > Rede local.",
-            " To bring its vaults, open Settings > Cloud & Backup > Local network."
+            ' Para trazer os cofres dele, use "Adicionar cofre" > "Trazer de um computador pareado".',
+            ' To bring its vaults, use "Add vault" > "Bring from a paired computer".'
           );
       onDone(
         t(

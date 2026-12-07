@@ -453,8 +453,8 @@ pub async fn run_cloud_sync_for_vault(
             .ok_or_else(|| "Cofre não encontrado.".to_string())?;
         if !entry.has_sync_link() {
             return Err(tr(
-                "Este cofre está só neste aparelho. Escolha uma nuvem ou um computador para ele em Nuvem & Backup.",
-                "This vault is only on this device. Choose a cloud or a computer for it under Cloud & Backup.",
+                "Este cofre está só neste aparelho. Escolha uma nuvem ou um computador para ele em Configurações > Sincronização.",
+                "This vault is only on this device. Choose a cloud or a computer for it under Settings > Sync.",
             )
             .into());
         }
@@ -775,9 +775,9 @@ async fn sync_with_computer(
 async fn find_computer(app: AppHandle, vault_id: String, cfg: LanSyncConfig) -> FoundComputer {
     let pair_again = || {
         LanError::Failed(if is_pt() {
-            format!("Este aparelho não está mais pareado com o computador \"{}\". Pareie de novo em Nuvem & Backup > Rede local.", cfg.peer_name)
+            format!("Este aparelho não está mais pareado com o computador \"{}\". Pareie de novo em Configurações > Contas e aparelhos > Rede local.", cfg.peer_name)
         } else {
-            format!("This device is no longer paired with the computer \"{}\". Pair again under Cloud & Backup > Local network.", cfg.peer_name)
+            format!("This device is no longer paired with the computer \"{}\". Pair again under Settings > Accounts & devices > Local network.", cfg.peer_name)
         })
     };
     let state = app

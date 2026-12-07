@@ -20,7 +20,7 @@ Recovery only works if you have these three things somewhere other than the devi
 1. **A copy of the vault.** Any of these will do:
    * the vault folder (`vault.snote` + the `blobs/` folder, if there are attachments). On
      Windows it is in `Documents\A Note\<vault name>` by default;
-   * a `.sbackup` backup (*Settings > Cloud & Backup > Backup file*);
+   * a `.sbackup` backup (*Settings > Backup*);
    * the cloud folder, if the vault syncs with Google Drive, OneDrive, Syncthing, Nextcloud etc.
 
    On Android the vault lives in the app's private storage: if the phone is lost and the vault
@@ -42,7 +42,7 @@ Try it once: open the sample vault in the page (section 2), then a copy of your 
 ### Path 1: install A Note again
 
 The simplest, when possible: install A Note (the same version or a newer one) on any Windows
-computer, choose *Open Existing Vault* and point it at the vault folder, or restore the
+computer, choose *Add vault > Open a vault folder on this computer* and point it at the vault folder, or restore the
 `.sbackup`. The code is free software (GPL-3.0), so it can also be built from source by following
 the [README](../README.md).
 

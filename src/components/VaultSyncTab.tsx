@@ -1,0 +1,420 @@
+import React, { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Cloud,
+  CloudOff,
+  HardDrive,
+  RefreshCw,
+  Wifi,
+} from "lucide-react";
+import { api } from "../api";
+import { PROVIDER_LABELS } from "../cloud";
+import { connectedMessage, missingClientIdElsewhere, useCloudAccounts } from "../cloudAccounts";
+import { useI18n } from "../i18n";
+import type { CloudFolderInfo, CloudProvider, VaultSummary } from "../types";
+import { CloudFolderPicker } from "./CloudFolderPicker";
+import { ConfirmBox, MessageText } from "./CloudMessages";
+import { LanVaultLink } from "./LanSyncSection";
+import {
+  DETAILS,
+  DETAILS_SUMMARY,
+  FeedbackBox,
+  MAIN_BUTTON,
+  PLAIN_BUTTON,
+  SECTION_TITLE,
+  useActionRunner,
+} from "./settingsUi";
+import { SyncSchedule } from "./SyncSchedule";
+
+interface VaultSyncTabProps {
+  vault: VaultSummary;
+  vaults: VaultSummary[];
+  isMobile?: boolean;
+  onVaultsChanged: (preferredVaultId?: string) => void;
+  /** Takes the user to Settings > Accounts & devices. */
+  onOpenAccounts: () => void;
+}
+
+/** A change waiting for the user's yes. */
+type PendingConfirm = { kind: "switch"; folder: CloudFolderInfo } | { kind: "stop" };
+
+/** Settings > Vault > Sync: where the open vault is kept and who it syncs with. */
+export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
+  vault,
+  vaults,
+  isMobile = false,
+  onVaultsChanged,
+  onOpenAccounts,
+}) => {
+  const { t, locale } = useI18n();
+  const { accounts, refresh, accountOf } = useCloudAccounts();
+  const { busy, busyAction, feedback, run } = useActionRunner();
+  const [picking, setPicking] = useState(false);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+
+  const link = vault.cloudSync ?? null;
+  const linkLabel = link ? PROVIDER_LABELS[link.provider] : "";
+  const linkDisconnected = Boolean(link && accounts && !accountOf(link.provider)?.connected);
+  const connecting =
+    (["googleDrive", "oneDrive"] as CloudProvider[]).find(
+      (p) => busyAction === `connect-${p}`
+    ) ?? null;
+  const firstConnected = accounts?.find((a) => a.connected)?.provider ?? "googleDrive";
+
+  // A choice started for one vault must not be finished on another
+  useEffect(() => {
+    setPicking(false);
+    setConfirm(null);
+  }, [vault.id]);
+
+  const handleConnect = (provider: CloudProvider) => {
+    if (!accountOf(provider)?.hasClientId) {
+      void run(`connect-${provider}`, async () => {
+        throw missingClientIdElsewhere(t, provider);
+      });
+      return;
+    }
+    void run(`connect-${provider}`, async () => {
+      const status = await api.cloudConnectAccount(provider);
+      await refresh();
+      return connectedMessage(t, provider, status);
+    });
+  };
+
+  // The provider always comes from the folder itself, never from what is selected on screen
+  const linkTo = (folder: CloudFolderInfo, replace: boolean) =>
+    void run("link", async () => {
+      await api.cloudLinkVault({
+        vaultId: vault.id,
+        provider: folder.provider,
+        folderId: folder.id,
+        replace,
+      });
+      setConfirm(null);
+      setPicking(false);
+      onVaultsChanged(vault.id);
+      return t(
+        `"${vault.name}" agora é guardado no ${PROVIDER_LABELS[folder.provider]}. Clique em "Sincronizar agora" para enviar e receber as notas.`,
+        `"${vault.name}" is now kept on ${PROVIDER_LABELS[folder.provider]}. Click "Sync now" to send and receive the notes.`
+      );
+    });
+
+  const handlePickFolder = (folder: CloudFolderInfo) => {
+    if (link) setConfirm({ kind: "switch", folder });
+    else linkTo(folder, false);
+  };
+
+  const handleStopSyncing = () =>
+    void run("unlink", async () => {
+      await api.cloudUnlinkVault(vault.id);
+      setConfirm(null);
+      onVaultsChanged(vault.id);
+      return t(`"${vault.name}" agora fica só neste aparelho.`, `"${vault.name}" is now only on this device.`);
+    });
+
+  const handleSyncNow = () =>
+    void run("sync-now", async () => {
+      try {
+        return (await api.cloudSyncVault(vault.id)).message;
+      } finally {
+        // Also after a failure: the reason is recorded in the vault's link
+        onVaultsChanged(vault.id);
+      }
+    });
+
+  const handleSchedule = (intervalSeconds: number, syncOnSave: boolean) => {
+    const seconds =
+      intervalSeconds === 0 ? 0 : Math.max(10, Math.min(86400, Math.round(intervalSeconds)));
+    void run("sync-options", async () => {
+      await api.cloudUpdateSyncOptions({ vaultId: vault.id, syncIntervalSeconds: seconds, syncOnSave });
+      onVaultsChanged(vault.id);
+      return null;
+    });
+  };
+
+  const handleCheckFolderNow = () =>
+    void run("folder-merge", async () => {
+      const rep = await api.syncVaultFolderNow(vault.id);
+      if (!rep) {
+        return t(
+          "Nenhuma alteração externa pendente detectada na pasta deste cofre.",
+          "No pending external changes detected in this vault's folder."
+        );
+      }
+      onVaultsChanged(vault.id);
+      return t(
+        `Merge concluído na pasta local: +${rep.notesAdded} nova(s), ${rep.notesUpdated} atualizada(s), ${rep.conflictsCreated} conflito(s) preservado(s).`,
+        `Local folder merge completed: +${rep.notesAdded} new, ${rep.notesUpdated} updated, ${rep.conflictsCreated} conflict(s) preserved.`
+      );
+    });
+
+  // A sync that failed already shows its reason in the vault's own panel
+  const alreadyInPanel =
+    feedback?.kind === "err" && link?.lastSyncFailed && link.lastSyncStatus === feedback.text;
+
+  const formatDate = (iso: string) => new Date(iso).toLocaleString(locale);
+
+  const renderSwitchConfirm = (folder: CloudFolderInfo) => {
+    const to = PROVIDER_LABELS[folder.provider];
+    const sameCloud = link?.provider === folder.provider;
+    return (
+      <ConfirmBox
+        title={
+          sameCloud
+            ? t(`Trocar a pasta deste cofre no ${to}?`, `Change this vault's folder on ${to}?`)
+            : t(
+                `Este cofre está no ${linkLabel}. Passar para o ${to}?`,
+                `This vault is on ${linkLabel}. Move it to ${to}?`
+              )
+        }
+        confirmLabel={
+          sameCloud
+            ? t(`Usar a pasta "${folder.name}"`, `Use folder "${folder.name}"`)
+            : t(`Passar para o ${to}`, `Move to ${to}`)
+        }
+        busy={busy}
+        onConfirm={() => linkTo(folder, true)}
+        onCancel={() => setConfirm(null)}
+      >
+        <p>
+          {sameCloud
+            ? t(
+                "A cópia na pasta de hoje fica parada: não é apagada, mas deixa de receber as mudanças.",
+                "The copy in today's folder stops where it is: it is not deleted, but no longer receives changes."
+              )
+            : t(
+                `A cópia no ${linkLabel} fica parada: não é apagada, mas deixa de receber as mudanças.`,
+                `The copy on ${linkLabel} stops where it is: it is not deleted, but no longer receives changes.`
+              )}
+        </p>
+        <p>
+          {t(
+            "Seus outros aparelhos continuam usando o lugar antigo até você fazer a mesma troca em cada um.",
+            "Your other devices keep using the old place until you make the same switch on each of them."
+          )}
+        </p>
+      </ConfirmBox>
+    );
+  };
+
+  const renderCloudHome = () => {
+    if (!link) {
+      return (
+        <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-2.5 text-xs">
+          <div className="flex items-center gap-2 font-bold text-[#292524]">
+            <HardDrive className="w-4 h-4 text-[#57534e]" />
+            {t("Só neste aparelho", "Only on this device")}
+          </div>
+          <p className="text-[#57534e]">
+            {t("Este cofre não é enviado para nenhuma nuvem.", "This vault is not sent to any cloud.")}
+          </p>
+          <button
+            type="button"
+            disabled={busy || picking}
+            onClick={() => setPicking(true)}
+            className={MAIN_BUTTON}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            {t("Guardar também numa nuvem", "Also keep it in a cloud")}
+          </button>
+        </div>
+      );
+    }
+
+    const failed = linkDisconnected || Boolean(link.lastSyncFailed);
+    const synced = !failed && Boolean(link.lastSyncedAt);
+    const tone = failed
+      ? "bg-rose-50 border-rose-300 text-rose-900"
+      : synced
+      ? "bg-emerald-50/70 border-emerald-300 text-emerald-950"
+      : "bg-white border-[#d6cfc2] text-[#292524]";
+    return (
+      <div
+        data-sync-state={failed ? "failed" : synced ? "ok" : "never"}
+        className={`p-3.5 rounded-lg border space-y-2.5 text-xs ${tone}`}
+      >
+        <div className="flex items-center gap-2 font-bold flex-wrap">
+          {failed ? (
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          ) : synced ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          ) : (
+            <Cloud className="w-4 h-4 text-amber-700 shrink-0" />
+          )}
+          {linkLabel}
+          <span className="font-normal">
+            {t("pasta ", "folder ")}
+            <code>A Note/{link.remoteFolderName}</code>
+          </span>
+        </div>
+
+        {linkDisconnected ? (
+          <p>
+            {t(
+              `A conta do ${linkLabel} está desconectada neste aparelho. Suas notas estão intactas, mas não sincronizam até você conectar de novo.`,
+              `The ${linkLabel} account is disconnected on this device. Your notes are intact, but they will not sync until you connect it again.`
+            )}
+          </p>
+        ) : failed ? (
+          <>
+            <p className="font-bold">{t("A última sincronização falhou.", "The last sync failed.")}</p>
+            {link.lastSyncStatus && <MessageText text={link.lastSyncStatus} />}
+          </>
+        ) : synced ? (
+          link.lastSyncStatus && <p>{link.lastSyncStatus}</p>
+        ) : (
+          <p>{t("Ainda não sincronizou com esta pasta.", "It has not synced with this folder yet.")}</p>
+        )}
+        {link.lastSyncedAt && (
+          <p className="text-[11px] opacity-80">
+            {failed
+              ? t("Última vez que deu certo: ", "Last time it worked: ")
+              : t("Última sincronização: ", "Last sync: ")}
+            {formatDate(link.lastSyncedAt)}
+          </p>
+        )}
+        {link.hasUnsentChanges && (
+          <p data-unsent-changes className="font-bold text-amber-800">
+            {t(
+              `Há alterações só neste aparelho, ainda não enviadas ao ${linkLabel}.`,
+              `Some changes are only on this device, not yet sent to ${linkLabel}.`
+            )}
+          </p>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          {linkDisconnected ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleConnect(link.provider)}
+              className={MAIN_BUTTON}
+            >
+              {connecting === link.provider
+                ? t("Aguardando login...", "Waiting for login...")
+                : t(`Conectar ${linkLabel}`, `Connect ${linkLabel}`)}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || !vault.unlocked}
+              onClick={handleSyncNow}
+              className={MAIN_BUTTON}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${busyAction === "sync-now" ? "animate-spin" : ""}`} />
+              {busyAction === "sync-now" ? t("Sincronizando...", "Syncing...") : t("Sincronizar agora", "Sync now")}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busy || picking}
+            onClick={() => setPicking(true)}
+            className={PLAIN_BUTTON}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            {t("Trocar de nuvem", "Switch cloud")}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setConfirm({ kind: "stop" })}
+            className={PLAIN_BUTTON}
+          >
+            <CloudOff className="w-3.5 h-3.5" />
+            {t("Parar de sincronizar", "Stop syncing")}
+          </button>
+        </div>
+        <SyncSchedule link={link} busy={busy} onApply={handleSchedule} />
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {!alreadyInPanel && <FeedbackBox feedback={feedback} />}
+
+      {/* 1. Cloud */}
+      <section className="space-y-2.5">
+        <h3 className={SECTION_TITLE}>
+          <Cloud className="w-4 h-4 text-amber-700" />
+          {t("Nuvem", "Cloud")}
+        </h3>
+        <p className="text-[11px] text-[#57534e]">
+          {t(
+            "Cada cofre usa uma nuvem por vez. Uma cópia completa fica sempre neste aparelho.",
+            "Each vault uses one cloud at a time. A full copy is always on this device."
+          )}
+        </p>
+        {renderCloudHome()}
+        {confirm?.kind === "stop" && (
+          <ConfirmBox
+            title={t(
+              `Parar de sincronizar "${vault.name}" neste aparelho?`,
+              `Stop syncing "${vault.name}" on this device?`
+            )}
+            confirmLabel={t("Parar de sincronizar", "Stop syncing")}
+            busy={busy}
+            onConfirm={handleStopSyncing}
+            onCancel={() => setConfirm(null)}
+          >
+            <p>
+              {t(
+                `As notas continuam aqui. A cópia no ${linkLabel} fica parada e não é apagada. Seus outros aparelhos continuam sincronizando com ela.`,
+                `The notes stay here. The copy on ${linkLabel} stops where it is and is not deleted. Your other devices keep syncing with it.`
+              )}
+            </p>
+          </ConfirmBox>
+        )}
+        {confirm?.kind === "switch" && renderSwitchConfirm(confirm.folder)}
+        {picking && (
+          <CloudFolderPicker
+            key={`link:${vault.id}`}
+            mode="link"
+            accounts={accounts ?? []}
+            initialProvider={link?.provider ?? firstConnected}
+            currentLink={link}
+            suggestedName={vault.name}
+            busy={busy || confirm !== null}
+            connecting={connecting}
+            onConnect={handleConnect}
+            onPick={handlePickFolder}
+            onCancel={() => setPicking(false)}
+          />
+        )}
+      </section>
+
+      {/* 2. Local network */}
+      <section className="space-y-2.5 pt-3 border-t border-[#e5dfd3]">
+        <h3 className={SECTION_TITLE}>
+          <Wifi className="w-4 h-4 text-amber-700" />
+          {t("Rede local (sem nuvem)", "Local network (no cloud)")}
+        </h3>
+        <LanVaultLink vault={vault} onVaultsChanged={onVaultsChanged} onOpenAccounts={onOpenAccounts} />
+      </section>
+
+      {/* 3. Folder kept in sync by another program */}
+      {!isMobile && (
+        <details className={DETAILS}>
+          <summary className={DETAILS_SUMMARY}>
+            {t("Pasta sincronizada por outro programa", "Folder synced by another program")}
+          </summary>
+          <div className="px-3.5 pb-3.5 space-y-2">
+            <p className="text-[11px] text-[#57534e]">
+              {t(
+                "Se a pasta do cofre fica dentro do Google Drive para computador, do OneDrive, do Syncthing ou parecido, o A Note percebe as mudanças vindas de outro computador e junta nota por nota, sem sobrescrever as suas edições. Isso já funciona sozinho.",
+                "If the vault's folder is inside Google Drive for desktop, OneDrive, Syncthing or similar, A Note notices changes coming from another computer and merges them note by note, without overwriting your edits. This already works by itself."
+              )}
+            </p>
+            {vault.unlocked && (
+              <button type="button" disabled={busy} onClick={handleCheckFolderNow} className={PLAIN_BUTTON}>
+                <RefreshCw className={`w-3.5 h-3.5 ${busyAction === "folder-merge" ? "animate-spin" : ""}`} />
+                {t("Verificar a pasta agora", "Check the folder now")}
+              </button>
+            )}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+};

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import * as qrScanner from "../qrScanner";
 import type { LanPeerInfo, LanStatus, LanSyncConfig, VaultSummary } from "../types";
-import { LanPairPrompt, LanSyncSection, QrImage } from "./LanSyncSection";
+import { LanDevicesSection, LanPairPrompt, LanVaultLink, QrImage } from "./LanSyncSection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -35,6 +35,7 @@ const vaultWith = (lanSync: LanSyncConfig | null): VaultSummary =>
 let root: Root;
 let el: HTMLDivElement;
 let changed: ReturnType<typeof vi.fn>;
+let opened: ReturnType<typeof vi.fn>;
 
 const render = async (
   status: LanStatus,
@@ -44,12 +45,22 @@ const render = async (
   vi.spyOn(api, "lanGetStatus").mockResolvedValue(status);
   await act(async () =>
     root.render(
-      <LanSyncSection
+      <LanDevicesSection
         isMobile={isMobile}
         activeVault={vault}
         vaults={vault ? [vault] : []}
         onVaultsChanged={changed as never}
       />
+    )
+  );
+};
+
+/** The open vault's part, under Settings > Vault > Sync. */
+const renderLink = async (status: LanStatus, vault: VaultSummary = vaultWith(null)) => {
+  vi.spyOn(api, "lanGetStatus").mockResolvedValue(status);
+  await act(async () =>
+    root.render(
+      <LanVaultLink vault={vault} onVaultsChanged={changed as never} onOpenAccounts={opened as never} />
     )
   );
 };
@@ -70,6 +81,7 @@ beforeEach(() => {
   document.body.appendChild(el);
   root = createRoot(el);
   changed = vi.fn();
+  opened = vi.fn();
 });
 
 afterEach(() => {
@@ -78,7 +90,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("LanSyncSection", () => {
+describe("LanDevicesSection", () => {
   it("offers the server switch only on a device that can be the computer", async () => {
     await render(statusOf());
     expect(el.querySelector('input[type="checkbox"]')).toBeNull();
@@ -137,35 +149,6 @@ describe("LanSyncSection", () => {
     expect(changed).toHaveBeenCalled();
   });
 
-  it("tells a computer that is away from a sync that failed", async () => {
-    const away: LanSyncConfig = {
-      peerId: PC.id,
-      peerName: PC.name,
-      lastSyncedAt: "2026-12-07T10:00:00Z",
-      lastSyncStatus: 'The computer "PC da sala" was not found on this network.',
-      lastSyncFailed: false,
-      hasUnsentChanges: true,
-    };
-    await render(statusOf({ peers: [PC] }), vaultWith(away));
-    expect(el.querySelector("[data-lan-state]")!.getAttribute("data-lan-state")).toBe("ok");
-    expect(el.querySelector("[data-unsent-changes]")).not.toBeNull();
-
-    await render(
-      statusOf({ peers: [PC] }),
-      vaultWith({ ...away, lastSyncFailed: true, lastSyncStatus: "Refused\nHTTP 401: " })
-    );
-    expect(el.querySelector("[data-lan-state]")!.getAttribute("data-lan-state")).toBe("failed");
-    expect(el.querySelector("details")!.textContent).toContain("HTTP 401");
-  });
-
-  it("links the open vault to a paired computer", async () => {
-    const link = vi.spyOn(api, "lanLinkVault").mockResolvedValue(vaultWith(null));
-    await render(statusOf({ peers: [PC] }));
-    await click('Sync "Pessoal" with this computer');
-    expect(link).toHaveBeenCalledWith("v1", "pc-1");
-    expect(changed).toHaveBeenCalledWith("v1");
-  });
-
   it("lists the computer's vaults and brings one that is not here", async () => {
     const list = vi.spyOn(api, "lanListPeerVaults").mockResolvedValue([
       { id: "v1", name: "Pessoal", encrypted: true, localVaultId: "v1", linked: true },
@@ -194,6 +177,44 @@ describe("LanSyncSection", () => {
     await click("Forget computer");
     expect(forget).toHaveBeenCalledWith("pc-1");
     expect(el.querySelector("[data-lan-peer]")).toBeNull();
+  });
+});
+
+describe("LanVaultLink", () => {
+  it("tells a computer that is away from a sync that failed", async () => {
+    const away: LanSyncConfig = {
+      peerId: PC.id,
+      peerName: PC.name,
+      lastSyncedAt: "2026-12-07T10:00:00Z",
+      lastSyncStatus: 'The computer "PC da sala" was not found on this network.',
+      lastSyncFailed: false,
+      hasUnsentChanges: true,
+    };
+    await renderLink(statusOf({ peers: [PC] }), vaultWith(away));
+    expect(el.querySelector("[data-lan-state]")!.getAttribute("data-lan-state")).toBe("ok");
+    expect(el.querySelector("[data-unsent-changes]")).not.toBeNull();
+
+    await renderLink(
+      statusOf({ peers: [PC] }),
+      vaultWith({ ...away, lastSyncFailed: true, lastSyncStatus: "Refused\nHTTP 401: " })
+    );
+    expect(el.querySelector("[data-lan-state]")!.getAttribute("data-lan-state")).toBe("failed");
+    expect(el.querySelector("details")!.textContent).toContain("HTTP 401");
+  });
+
+  it("links the open vault to a paired computer", async () => {
+    const link = vi.spyOn(api, "lanLinkVault").mockResolvedValue(vaultWith(null));
+    await renderLink(statusOf({ peers: [PC] }));
+    await click('Sync "Pessoal" with "PC da sala"');
+    expect(link).toHaveBeenCalledWith("v1", "pc-1");
+    expect(changed).toHaveBeenCalledWith("v1");
+  });
+
+  it("sends to Accounts & devices when there is no computer to sync with", async () => {
+    await renderLink(statusOf());
+    expect(el.textContent).toContain("No paired computer");
+    await click("Open Accounts & devices");
+    expect(opened).toHaveBeenCalledOnce();
   });
 });
 

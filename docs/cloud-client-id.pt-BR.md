@@ -33,9 +33,10 @@ Antes de começar:
    computador**.
 6. Copie o **ID do cliente** (termina em `.apps.googleusercontent.com`) e a **chave secreta do
    cliente**.
-7. No A Note, abra **Configurações → Nuvem & Backup → Avançado**, cole os dois valores em
-   **Configurar Client ID** e salve. Depois, em **Contas conectadas**, clique em **Conectar Google
-   Drive**. O navegador abre a tela de login do Google.
+7. No A Note, abra **Configurações → Contas e aparelhos**. Enquanto o Google Drive não tem Client
+   ID, o cartão dele mostra o formulário: cole os dois valores e clique em **Salvar Client ID**
+   (depois, para trocá-los, use **Avançado: Client IDs**, no fim da aba). Em seguida clique em
+   **Conectar Google Drive**. O navegador abre a tela de login do Google.
 
 O que saber:
 
@@ -79,8 +80,10 @@ gratuita do Azure serve).
    Salve. A caixa de texto de URI de redirecionamento do portal não aceita endereços `http` com
    `127.0.0.1`; por isso a edição é pelo manifesto.
 5. Na **Visão geral**, copie o **ID do aplicativo (cliente)**.
-6. No A Note, abra **Configurações → Nuvem & Backup → Avançado**, cole o valor em **Configurar
-   Client ID** e salve. Depois, em **Contas conectadas**, clique em **Conectar OneDrive**.
+6. No A Note, abra **Configurações → Contas e aparelhos**. Enquanto o OneDrive não tem Client ID,
+   o cartão dele mostra o formulário: cole o valor e clique em **Salvar Client ID** (depois, para
+   trocá-lo, use **Avançado: Client IDs**, no fim da aba). Em seguida clique em **Conectar
+   OneDrive**.
 
 O que saber:
 
@@ -95,8 +98,13 @@ O que saber:
 
 ## Escolher onde cada cofre é guardado
 
-Conectar uma conta não move nenhum cofre. Abra o cofre e, em **Nuvem & Backup**, clique em **Guardar
-também numa nuvem**, escolha a nuvem e a pasta e clique em **Sincronizar agora**.
+Conectar uma conta não move nenhum cofre. Abra o cofre e, em **Configurações → Sincronização**,
+clique em **Guardar também numa nuvem**, escolha a nuvem e a pasta e clique em **Sincronizar
+agora**.
+
+Em outro aparelho, para trazer um cofre que já está na nuvem, use **Adicionar cofre → Trazer da
+nuvem** (o botão **+** da lista de cofres), ou **Ver cofres** no cartão da conta, em
+**Configurações → Contas e aparelhos**.
 
 Cada cofre usa uma nuvem por vez. Em **Trocar de nuvem**, a cópia antiga fica parada, sem ser apagada,
 e os seus outros aparelhos continuam usando o lugar antigo até você fazer a mesma troca em cada um.

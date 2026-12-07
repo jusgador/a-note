@@ -1,28 +1,33 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
   CheckCircle2,
-  Cloud,
   Globe,
   Info,
   KeyRound,
   Keyboard,
+  Lock,
   Monitor,
   Palette,
   PanelRight,
   Plus,
+  RefreshCw,
   RotateCcw,
   Settings,
   ShieldCheck,
   Trash2,
   Type,
+  Users,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import { detectSystemLang, useI18n } from "../i18n";
 import { AboutTab } from "./AboutTab";
-import { CloudBackupTab } from "./CloudBackupTab";
-import { SecurityKeysTab } from "./SecurityKeysTab";
+import { AccountsTab } from "./AccountsTab";
+import { ProtectionTab } from "./ProtectionTab";
+import { VaultBackupTab } from "./VaultBackupTab";
+import { VaultSyncTab } from "./VaultSyncTab";
 import {
   DEFAULT_SETTINGS,
   NOTE_COLORS,
@@ -36,13 +41,24 @@ import {
 } from "../types";
 
 export type SettingsTab =
+  // The open vault
+  | "sync"
+  | "backup"
+  | "protection"
+  // The app
   | "appearance"
   | "dock"
   | "startup"
   | "shortcuts"
-  | "cloud"
-  | "security"
+  | "accounts"
   | "about";
+
+/** Tabs about the open vault: everything on them applies at once. */
+const VAULT_TABS: SettingsTab[] = ["sync", "backup", "protection"];
+/** Tabs with nothing waiting for "Save Settings". */
+const NO_SAVE_TABS: SettingsTab[] = [...VAULT_TABS, "accounts", "about"];
+/** Tabs about Windows only. */
+const DESKTOP_TABS: SettingsTab[] = ["dock", "startup", "shortcuts"];
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -51,7 +67,12 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   isMobile?: boolean;
   onSaveSettings: (next: AppSettings) => Promise<SaveSettingsResponse>;
-  onEncryptionEnabled: (vaultName: string, recoveryKey: string) => void;
+  /** Remembers the tab, so the next time Settings opens on it. */
+  onTabChange?: (tab: SettingsTab) => void;
+  /** Makes another vault the open one, as choosing it in the sidebar does. */
+  onSelectVault: (vaultId: string) => void;
+  onEncryptionEnabled: (vault: VaultSummary, recoveryKey: string, passwordless: boolean) => void;
+  onRecoveryKeyRegenerated: (vault: VaultSummary, recoveryKey: string) => void;
   onVaultsChanged: (preferredVaultId?: string) => void;
   onOpenImportBackupModal: () => void;
   onClose: () => void;
@@ -114,20 +135,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   activeVault,
   vaults,
-  initialTab = "appearance",
+  initialTab = "sync",
   isMobile = false,
   onSaveSettings,
+  onTabChange,
+  onSelectVault,
   onEncryptionEnabled,
+  onRecoveryKeyRegenerated,
   onVaultsChanged,
   onOpenImportBackupModal,
   onClose,
 }) => {
   const { t, colorLabel, setPreviewLanguage } = useI18n();
   const safeInitialTab: SettingsTab =
-    isMobile && (initialTab === "dock" || initialTab === "startup" || initialTab === "shortcuts")
-      ? "appearance"
-      : initialTab;
-  const [tab, setTab] = useState<SettingsTab>(safeInitialTab);
+    isMobile && DESKTOP_TABS.includes(initialTab) ? "appearance" : initialTab;
+  const [tab, setTabState] = useState<SettingsTab>(safeInitialTab);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // Each tab starts at its top, not where the previous one was scrolled to
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [tab]);
+  const setTab = (next: SettingsTab) => {
+    setTabState(next);
+    onTabChange?.(next);
+  };
   const [draft, setDraft] = useState<AppSettings>({
     ...DEFAULT_SETTINGS,
     ...settings,
@@ -204,6 +235,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleAutoLockChange = (minutes: number) => {
+    setDraft((prev) => ({ ...prev, autoLockMinutes: minutes }));
+    void onSaveSettings({ ...settings, autoLockMinutes: minutes }).catch((err) =>
+      setSaveFeedback(`${t("Erro ao salvar preferências", "Error saving settings")}: ${String(err)}`)
+    );
   };
 
   const handleAddCustomColor = () => {
@@ -349,12 +387,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     },
   ];
 
-  const tabs: {
+  type TabItem = {
     id: SettingsTab;
     label: string;
     desc: string;
     icon: React.ComponentType<{ className?: string }>;
-  }[] = [
+  };
+
+  const vaultTabs: TabItem[] = [
+    {
+      id: "sync",
+      label: t("Sincronização", "Sync"),
+      desc: t("Nuvem e rede local", "Cloud & local network"),
+      icon: RefreshCw,
+    },
+    {
+      id: "backup",
+      label: t("Backup", "Backup"),
+      desc: t("Arquivo .sbackup", ".sbackup file"),
+      icon: Archive,
+    },
+    {
+      id: "protection",
+      label: t("Proteção", "Protection"),
+      desc: t("Senha e formas de abrir", "Password & ways to open"),
+      icon: ShieldCheck,
+    },
+  ];
+
+  const appTabs: TabItem[] = [
     {
       id: "appearance",
       label: t("Aparência & Idioma", "Appearance & Language"),
@@ -380,16 +441,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       icon: Keyboard,
     },
     {
-      id: "cloud",
-      label: t("Nuvem & Backup", "Cloud & Backup"),
-      desc: t("Drive, OneDrive e .sbackup", "Drive, OneDrive & backup"),
-      icon: Cloud,
-    },
-    {
-      id: "security",
-      label: t("Segurança & Chaves", "Security & Keys"),
-      desc: t("Criptografia e chaves", "Encryption & keys"),
-      icon: ShieldCheck,
+      id: "accounts",
+      label: t("Contas e aparelhos", "Accounts & devices"),
+      desc: t("Google Drive, OneDrive e rede local", "Google Drive, OneDrive & local network"),
+      icon: Users,
     },
     {
       id: "about",
@@ -397,11 +452,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       desc: t("Versão e licenças de terceiros", "Version & third-party licenses"),
       icon: Info,
     },
-  ];
+  ].filter((item) => !isMobile || !DESKTOP_TABS.includes(item.id as SettingsTab)) as TabItem[];
 
-  const visibleTabs = isMobile
-    ? tabs.filter((item) => item.id !== "dock" && item.id !== "startup" && item.id !== "shortcuts")
-    : tabs;
+  const isVaultTab = VAULT_TABS.includes(tab);
+  const showFooter = !NO_SAVE_TABS.includes(tab);
+
+  const renderTabButton = (item: TabItem) => {
+    const Icon = item.icon;
+    const active = tab === item.id;
+    const hasConflictBadge =
+      item.id === "shortcuts" &&
+      Object.values(shortcutStatuses).some((s) => s.enabled && Boolean(s.conflict));
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => setTab(item.id)}
+        aria-current={active ? "page" : undefined}
+        className={`shrink-0 md:shrink md:w-full text-left px-3 md:px-2.5 py-2 rounded-lg transition flex items-center md:items-start gap-2 md:gap-2.5 ${
+          active
+            ? "bg-[#faf7f2] text-[#422006] shadow-sm ring-1 ring-amber-400/70"
+            : "text-[#57534e] hover:bg-black/5"
+        }`}
+      >
+        <Icon className={`w-4 h-4 shrink-0 md:mt-0.5 ${active ? "text-amber-700" : "text-[#78716c]"}`} />
+        <span className="md:flex-1 min-w-0">
+          <span className="flex items-center justify-between gap-1">
+            <span className="text-xs font-bold whitespace-nowrap md:truncate">{item.label}</span>
+            {hasConflictBadge && <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />}
+          </span>
+          <span className="hidden md:block text-[10px] text-[#78716c] truncate mt-0.5">{item.desc}</span>
+        </span>
+      </button>
+    );
+  };
+
+  const groupTitle = (text: string) => (
+    <div className="shrink-0 self-center md:self-auto px-1.5 md:px-2.5 pt-0 md:pt-2 pb-0 md:pb-1 text-[10px] font-bold uppercase tracking-wider text-[#78716c] whitespace-nowrap">
+      {text}
+    </div>
+  );
+
+  /** What the vault tabs show instead of (or above) their content. */
+  const renderVaultNotice = () => {
+    if (!activeVault) {
+      return (
+        <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] text-xs text-[#57534e]">
+          {t(
+            "Nenhum cofre aberto. Crie ou traga um cofre pelo botão + da lista de cofres.",
+            "No vault is open. Create or bring a vault with the + button of the vault list."
+          )}
+        </div>
+      );
+    }
+    if (activeVault.unlocked) return null;
+    return (
+      <div
+        data-vault-locked
+        className="p-3.5 rounded-lg bg-amber-50 border border-amber-400 text-xs text-[#422006] flex items-center justify-between gap-3 flex-wrap"
+      >
+        <span className="flex items-center gap-2">
+          <Lock className="w-4 h-4 shrink-0 text-amber-700" />
+          {tab === "protection"
+            ? t(
+                `Destrave "${activeVault.name}" para mexer na senha e nas formas de abrir.`,
+                `Unlock "${activeVault.name}" to manage its password and ways to open.`
+              )
+            : t(
+                `"${activeVault.name}" está trancado: destrave-o para sincronizar.`,
+                `"${activeVault.name}" is locked: unlock it to sync.`
+              )}
+        </span>
+        <button
+          type="button"
+          onClick={handleClose}
+          className="px-3 py-1.5 rounded-lg bg-[#422006] hover:bg-[#291403] text-[#fef08a] font-bold"
+        >
+          {t("Destravar", "Unlock")}
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -432,48 +563,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             aria-label={t("Seções de configuração", "Settings sections")}
             className="w-full md:w-56 shrink-0 bg-[#f5f0e6] border-b md:border-b-0 md:border-r border-[#e5dfd3] p-2 md:p-2.5 flex flex-row md:flex-col gap-1 overflow-x-auto md:overflow-y-auto"
           >
-            {visibleTabs.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
-              const hasConflictBadge =
-                item.id === "shortcuts" &&
-                Object.values(shortcutStatuses).some((s) => s.enabled && Boolean(s.conflict));
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(item.id)}
-                  className={`shrink-0 md:shrink md:w-full text-left px-3 md:px-2.5 py-2 rounded-lg transition flex items-center md:items-start gap-2 md:gap-2.5 ${
-                    active
-                      ? "bg-[#faf7f2] text-[#422006] shadow-sm ring-1 ring-amber-400/70"
-                      : "text-[#57534e] hover:bg-black/5"
-                  }`}
-                >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 md:mt-0.5 ${
-                      active ? "text-amber-700" : "text-[#78716c]"
-                    }`}
-                  />
-                  <span className="md:flex-1 min-w-0">
-                    <span className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-bold whitespace-nowrap md:truncate">
-                        {item.label}
-                      </span>
-                      {hasConflictBadge && (
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
-                      )}
-                    </span>
-                    <span className="hidden md:block text-[10px] text-[#78716c] truncate mt-0.5">
-                      {item.desc}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
+            {groupTitle(t("Cofre", "Vault"))}
+            {vaults.length > 0 && (
+              <select
+                value={activeVault?.id ?? ""}
+                onChange={(e) => onSelectVault(e.target.value)}
+                aria-label={t("Cofre aberto", "Open vault")}
+                className="shrink-0 md:w-full max-w-[12rem] md:max-w-none mx-0 md:mx-0 mb-0 md:mb-1 px-2 py-1.5 rounded-md border border-[#d6cfc2] bg-white text-xs font-semibold text-[#292524]"
+              >
+                {!activeVault && <option value="">{t("Escolha um cofre", "Choose a vault")}</option>}
+                {vaults.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {vaultTabs.map(renderTabButton)}
+            <div className="shrink-0 w-px md:w-auto md:h-px bg-[#e5dfd3] mx-1 md:mx-0 md:my-2" />
+            {groupTitle(t("Aplicativo", "App"))}
+            {appTabs.map(renderTabButton)}
           </aside>
 
           {/* Tab Body */}
-          <div className="flex-1 min-w-0 overflow-y-auto p-4 md:p-5 space-y-6">
+          <div ref={bodyRef} className="flex-1 min-w-0 overflow-y-auto p-4 md:p-5 space-y-6">
           {saveFeedback && (
             <div className="p-3 rounded-lg bg-amber-100 border border-amber-400 text-[#422006] text-xs flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
@@ -1062,9 +1175,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </section>
           )}
 
-          {/* TAB 4: CLOUD SYNC & BACKUP (.sbackup + Auto-Merge + Google Drive / OneDrive) */}
-          {tab === "cloud" && (
-            <CloudBackupTab
+          {/* THE OPEN VAULT: sync, backup and protection */}
+          {isVaultTab && renderVaultNotice()}
+
+          {tab === "sync" && activeVault && (
+            <VaultSyncTab
+              key={activeVault.id}
+              vault={activeVault}
+              vaults={vaults}
+              isMobile={isMobile}
+              onVaultsChanged={onVaultsChanged}
+              onOpenAccounts={() => setTab("accounts")}
+            />
+          )}
+
+          {tab === "backup" && activeVault && (
+            <VaultBackupTab
+              key={activeVault.id}
+              vault={activeVault}
+              onOpenImportBackupModal={onOpenImportBackupModal}
+            />
+          )}
+
+          {tab === "protection" && (
+            <ProtectionTab
+              vault={activeVault}
+              isMobile={isMobile}
+              autoLockMinutes={draft.autoLockMinutes}
+              onAutoLockChange={handleAutoLockChange}
+              onEncryptionEnabled={onEncryptionEnabled}
+              onRecoveryKeyRegenerated={onRecoveryKeyRegenerated}
+              onVaultsChanged={() => onVaultsChanged(activeVault?.id)}
+            />
+          )}
+
+          {/* APP: cloud accounts, paired devices and Client IDs */}
+          {tab === "accounts" && (
+            <AccountsTab
+              savedSettings={settings}
               draft={draft}
               setDraft={setDraft}
               activeVault={activeVault}
@@ -1072,19 +1220,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               isMobile={isMobile}
               onSaveSettings={onSaveSettings}
               onVaultsChanged={onVaultsChanged}
-              onOpenImportBackupModal={onOpenImportBackupModal}
-            />
-          )}
-
-          {/* TAB 5: SECURITY & ADVANCED KEY SLOTS */}
-          {tab === "security" && (
-            <SecurityKeysTab
-              draft={draft}
-              setDraft={setDraft}
-              activeVault={activeVault}
-              isMobile={isMobile}
-              onEncryptionEnabled={onEncryptionEnabled}
-              onVaultsChanged={() => onVaultsChanged(activeVault?.id)}
             />
           )}
 
@@ -1093,7 +1228,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Footer */}
+        {/* Footer: only on the tabs whose changes wait for "Save Settings" */}
+        {showFooter && (
         <div className="px-5 py-3 border-t border-[#e5dfd3] bg-[#f5f0e6] flex justify-end gap-2 shrink-0">
           <button
             onClick={handleClose}
@@ -1109,6 +1245,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {saving ? t("Aplicando...", "Applying...") : t("Salvar Preferências", "Save Settings")}
           </button>
         </div>
+        )}
       </div>
     </div>
   );

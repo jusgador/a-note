@@ -1352,3 +1352,74 @@ fn the_last_method_left_is_never_one_tied_to_this_device() {
     v.mgr.remove_key_slot(&v.id, "hello").unwrap();
     assert_eq!(v.envelope().key_slots.len(), 1);
 }
+
+#[test]
+fn an_open_vault_can_be_encrypted_without_a_password() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let blob = v.attach(&mut note, b"anexo em claro");
+    let recovery = v
+        .mgr
+        .enable_encryption_protected(&v.id, NewVaultProtection::RecoveryKeyOnly)
+        .unwrap();
+
+    let env = v.envelope();
+    assert!(env.encrypted && env.plaintext_payload.is_none());
+    let kinds: Vec<KeySlotKind> = env.key_slots.iter().map(|s| s.kind.clone()).collect();
+    assert_eq!(kinds, [KeySlotKind::RecoveryKey]);
+    assert_ne!(fs::read(&blob).unwrap(), b"anexo em claro", "attachments are encrypted too");
+    assert!(v.mgr.registry.vaults[0].encrypted);
+    assert!(v.opens_with(&recovery));
+    assert!(!v.opens_with(""));
+}
+
+#[test]
+fn encrypting_needs_a_way_in_and_a_long_enough_password() {
+    let mut v = TestVault::new(None);
+    assert!(v.mgr.enable_encryption_protected(&v.id, NewVaultProtection::Open).is_err());
+    assert!(v.mgr.enable_encryption(&v.id, "abc".into()).is_err());
+    assert!(!v.envelope().encrypted);
+}
+
+// ---------------------------------------------------------------------------
+// 11. A new Recovery Key replaces the old one everywhere
+// ---------------------------------------------------------------------------
+
+#[test]
+fn new_recovery_key_revokes_the_old_one_and_keeps_the_other_methods() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let first = v.mgr.regenerate_recovery_key(&v.id).unwrap();
+    let copy_with_first = v.file();
+    let second = v.mgr.regenerate_recovery_key(&v.id).unwrap();
+    assert_ne!(first, second);
+
+    let kinds: Vec<KeySlotKind> = v.envelope().key_slots.iter().map(|s| s.kind.clone()).collect();
+    assert_eq!(kinds, [KeySlotKind::Password, KeySlotKind::RecoveryKey]);
+    assert!(!v.opens_with(&first));
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert!(v.opens_with(&second));
+
+    // An older copy from the cloud does not bring the old key back
+    v.merge(&copy_with_first).unwrap();
+    assert!(!v.opens_with(&first));
+    assert!(v.opens_with(&second));
+}
+
+#[test]
+fn new_recovery_key_reaches_other_devices() {
+    let mut a = TestVault::new(Some(OLD_PASSWORD));
+    let mut b = a.clone_to_other_device(Some(OLD_PASSWORD));
+    let old = a.mgr.regenerate_recovery_key(&a.id).unwrap();
+    let new = a.mgr.regenerate_recovery_key(&a.id).unwrap();
+
+    b.merge(&a.file()).unwrap();
+    assert!(b.opens_with(&new));
+    assert!(!b.opens_with(&old));
+    assert!(!a.merge(&b.file()).unwrap().should_upload, "must not ping-pong");
+}
+
+#[test]
+fn an_open_vault_has_no_recovery_key_to_replace() {
+    let mut v = TestVault::new(None);
+    assert!(v.mgr.regenerate_recovery_key(&v.id).is_err());
+}

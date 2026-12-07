@@ -145,8 +145,8 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
             // code cannot open). The vault stays in the app's internal storage.
             <p className="text-[11px] text-[#78716c]">
               {t(
-                "O cofre fica no armazenamento interno do app, neste aparelho. Para tê-lo em outros aparelhos, ligue a sincronização em Configurações > Nuvem & Backup.",
-                "The vault is kept in the app's internal storage, on this device. To have it on other devices, turn on sync in Settings > Cloud & Backup."
+                "O cofre fica no armazenamento interno do app, neste aparelho. Para tê-lo em outros aparelhos, ligue a sincronização em Configurações > Sincronização.",
+                "The vault is kept in the app's internal storage, on this device. To have it on other devices, turn on sync in Settings > Sync."
               )}
             </p>
           ) : (
@@ -338,6 +338,8 @@ interface RecoveryKeyModalProps {
   recoveryKey: string;
   /** The vault has no password: the key is the only way in besides the methods added next. */
   passwordless?: boolean;
+  /** A new key that replaced the one the vault had. */
+  replaced?: boolean;
   isMobile?: boolean;
   onConfirm: () => void;
 }
@@ -346,6 +348,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
   vaultName,
   recoveryKey,
   passwordless = false,
+  replaced = false,
   isMobile = false,
   onConfirm,
 }) => {
@@ -365,11 +368,22 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
         <div className="flex items-center gap-2 px-5 py-3.5 bg-amber-200 border-b border-amber-400/50 text-[#422006] font-bold">
           <ShieldAlert className="w-5 h-5" />
           <span>
-            {t("Guarde sua Chave de Recuperação", "Save your Recovery Key")} — {vaultName}
+            {replaced
+              ? t("Guarde sua nova Chave de Recuperação", "Save your new Recovery Key")
+              : t("Guarde sua Chave de Recuperação", "Save your Recovery Key")}{" "}
+            — {vaultName}
           </span>
         </div>
 
         <div className="p-5 space-y-4">
+          {replaced && (
+            <p className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-[#422006] leading-relaxed">
+              {t(
+                "A chave anterior deixou de abrir o cofre neste aparelho, e deixa de abrir nos outros assim que eles sincronizarem. Descarte as cópias dela.",
+                "The previous key no longer opens the vault on this device, and stops opening it on the others once they sync. Discard its copies."
+              )}
+            </p>
+          )}
           <p className={`text-sm text-[#44403c] leading-relaxed ${passwordless ? "hidden" : ""}`}>
             {locale === "pt-BR" ? (
               <>
@@ -434,7 +448,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
               disabled={!savedCheck}
               className="px-5 py-2 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] disabled:opacity-40"
             >
-              {passwordless
+              {passwordless && !replaced
                 ? t("Continuar", "Continue")
                 : t("Continuar para o Cofre", "Continue to Vault")}
             </button>
@@ -502,8 +516,8 @@ export const PasswordlessSetupModal: React.FC<PasswordlessSetupModalProps> = ({
         <div className="p-5 space-y-3.5">
           <p className="text-xs text-[#44403c] leading-relaxed">
             {t(
-              "Cadastre pelo menos um método. Você pode cadastrar mais de um agora e outros depois (inclusive arquivo-chave ou uma senha) em Configurações, na aba de segurança.",
-              "Add at least one method. You can add more than one now and others later (including a keyfile or a password) in Settings, on the security tab."
+              "Cadastre pelo menos um método. Você pode cadastrar mais de um agora e outros depois (inclusive arquivo-chave ou uma senha) em Configurações > Proteção.",
+              "Add at least one method. You can add more than one now and others later (including a keyfile or a password) in Settings > Protection."
             )}
           </p>
 
@@ -653,7 +667,7 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#fef08a] border-b border-[#eab308]/50">
           <div className="flex items-center gap-2 font-bold text-[#422006]">
             <FolderOpen className="w-5 h-5" />
-            <span>{t("Abrir Cofre Existente", "Open Existing Vault")}</span>
+            <span>{t("Abrir pasta de cofre neste computador", "Open a vault folder on this computer")}</span>
           </div>
           <button
             onClick={onClose}
@@ -1389,13 +1403,13 @@ export const DeleteVaultModal: React.FC<DeleteVaultModalProps> = ({
               <>
                 Por padrão, esta ação apenas <strong>remove o cofre da lista</strong> do aplicativo
                 e fecha seus Post-its flutuantes. Seus arquivos permanecem intactos e podem ser
-                reabertos depois em <em>Abrir Cofre Existente</em>.
+                reabertos depois em <em>Adicionar cofre &gt; Abrir pasta de cofre neste computador</em>.
               </>
             ) : (
               <>
                 By default, this action only <strong>removes the vault from the app list</strong>{" "}
                 and closes its floating sticky notes. Your files remain intact and can be reopened
-                later via <em>Open Existing Vault</em>.
+                later via <em>Add vault &gt; Open a vault folder on this computer</em>.
               </>
             )}
           </p>

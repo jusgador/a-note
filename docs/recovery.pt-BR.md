@@ -20,7 +20,7 @@ A recuperação só funciona se você tiver, fora do aparelho, estas três coisa
 1. **Uma cópia do cofre.** Pode ser qualquer uma destas:
    * a pasta do cofre (`vault.snote` + a pasta `blobs/`, se houver anexos). No Windows ela
      fica, por padrão, em `Documentos\A Note\<nome do cofre>`;
-   * um backup `.sbackup` (*Configurações > Nuvem & Backup > Backup em arquivo*);
+   * um backup `.sbackup` (*Configurações > Backup*);
    * a pasta na nuvem, se o cofre sincroniza com Google Drive, OneDrive, Syncthing, Nextcloud etc.
 
    No Android o cofre fica na área privada do app: se o telefone se perder e o cofre não
@@ -43,7 +43,7 @@ seu cofre.
 ### Caminho 1: instalar o A Note de novo
 
 O mais simples, se for possível: instale o A Note (a mesma versão ou uma mais nova) em qualquer
-computador com Windows, escolha *Abrir Cofre Existente* e aponte para a pasta do cofre, ou
+computador com Windows, escolha *Adicionar cofre > Abrir pasta de cofre neste computador* e aponte para a pasta do cofre, ou
 restaure o `.sbackup`. O código é livre (GPL-3.0), então também dá para compilá-lo a partir do
 código-fonte, seguindo o [README](../README.pt-BR.md).
 

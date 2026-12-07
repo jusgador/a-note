@@ -4,14 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { splitError } from "../cloud";
-import {
-  DEFAULT_SETTINGS,
-  type CloudFolderInfo,
-  type CloudProvider,
-  type CloudSyncConfig,
-  type VaultSummary,
-} from "../types";
-import { CloudBackupTab } from "./CloudBackupTab";
+import type { CloudFolderInfo, CloudProvider, CloudSyncConfig, VaultSummary } from "../types";
+import { VaultSyncTab } from "./VaultSyncTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,7 +43,7 @@ let pending: { provider: CloudProvider; answer: (f: CloudFolderInfo[]) => void; 
 let root: Root;
 let el: HTMLDivElement;
 
-const render = async (vault: VaultSummary | null, connected: CloudProvider[] = ["googleDrive", "oneDrive"]) => {
+const render = async (vault: VaultSummary, connected: CloudProvider[] = ["googleDrive", "oneDrive"]) => {
   vi.spyOn(api, "cloudGetAccountStatuses").mockResolvedValue(
     (["googleDrive", "oneDrive"] as const).map((provider) => ({
       provider,
@@ -61,14 +55,11 @@ const render = async (vault: VaultSummary | null, connected: CloudProvider[] = [
   );
   await act(async () =>
     root.render(
-      <CloudBackupTab
-        draft={DEFAULT_SETTINGS}
-        setDraft={() => {}}
-        activeVault={vault}
-        vaults={vault ? [vault] : []}
-        onSaveSettings={async (settings) => ({ settings }) as never}
+      <VaultSyncTab
+        vault={vault}
+        vaults={[vault]}
         onVaultsChanged={() => {}}
-        onOpenImportBackupModal={() => {}}
+        onOpenAccounts={() => {}}
       />
     )
   );
@@ -97,6 +88,7 @@ beforeEach(() => {
       new Promise((resolve, reject) => pending.push({ provider, answer: resolve, fail: reject }))
   );
   vi.spyOn(api, "cloudLinkVault").mockResolvedValue(vaultWith(null));
+  vi.spyOn(api, "lanGetStatus").mockRejectedValue("outside the app");
   el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -189,22 +181,6 @@ describe("choosing the cloud of a vault", () => {
     expect(picker().textContent).toContain("Não foi possível falar com o Google Drive.");
     expect(picker().textContent).not.toContain("Ainda não há nenhuma pasta");
   });
-
-  it("imports with the provider the folder came from", async () => {
-    const importVault = vi
-      .spyOn(api, "cloudImportVault")
-      .mockResolvedValue({ ...vaultWith(null), id: "v2" });
-    await render(null);
-    await click(/^Trazer para este aparelho/);
-    await answer("googleDrive", [GOOGLE_FOLDER, { ...GOOGLE_FOLDER, id: "vazia", hasVaultFile: false }]);
-    expect(picker().querySelectorAll("li")).toHaveLength(1);
-    await click("Trazer este cofre");
-    expect(importVault).toHaveBeenCalledWith({
-      provider: "googleDrive",
-      folderId: "google-id",
-      folderName: "Teste",
-    });
-  });
 });
 
 describe("state of the vault's cloud", () => {
@@ -251,16 +227,6 @@ describe("state of the vault's cloud", () => {
     await render(vaultWith(linkTo(GOOGLE_FOLDER, { lastSyncedAt: "2026-12-04T12:44:13Z" })), ["oneDrive"]);
     expect(panel().getAttribute("data-sync-state")).toBe("failed");
     expect(panel().textContent).toContain("desconectada");
-  });
-
-  it("warns which vaults stop syncing before disconnecting an account", async () => {
-    const disconnect = vi.spyOn(api, "cloudDisconnectAccount").mockResolvedValue(true);
-    await render(vaultWith(linkTo(GOOGLE_FOLDER)));
-    await click("Desconectar"); // the Google Drive card comes first
-    expect(disconnect).not.toHaveBeenCalled();
-    expect(dialog()!.textContent).toContain("Teste");
-    await click("Desconectar", dialog()!);
-    expect(disconnect).toHaveBeenCalledExactlyOnceWith("googleDrive");
   });
 });
 

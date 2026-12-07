@@ -1,7 +1,7 @@
 import React from "react";
 import { useI18n } from "../i18n";
 import { openExternalLink } from "../links";
-import type { AppSettings } from "../types";
+import type { AppSettings, CloudProvider } from "../types";
 
 interface ClientIdGuideProps {
   draft: AppSettings;
@@ -9,6 +9,8 @@ interface ClientIdGuideProps {
   busy: boolean;
   saving: boolean;
   onSave: () => void;
+  /** Shows only this provider's steps and fields. */
+  provider?: CloudProvider;
 }
 
 /** How to create the Client ID of each provider, and the fields to paste it in. */
@@ -18,6 +20,7 @@ export const ClientIdGuide: React.FC<ClientIdGuideProps> = ({
   busy,
   saving,
   onSave,
+  provider,
 }) => {
   const { t } = useI18n();
   return (
@@ -50,6 +53,7 @@ export const ClientIdGuide: React.FC<ClientIdGuideProps> = ({
       </button>
 
       <div className="grid grid-cols-1 gap-2.5">
+        {(!provider || provider === "googleDrive") && (
         <div className="p-2.5 rounded-md bg-white border border-amber-200 space-y-2">
           <div className="font-bold text-[#422006]">Google Drive (Google Cloud Console)</div>
           <ol className="list-decimal list-inside text-[11px] text-[#57534e] space-y-0.5">
@@ -119,6 +123,9 @@ export const ClientIdGuide: React.FC<ClientIdGuideProps> = ({
           </div>
         </div>
 
+        )}
+
+        {(!provider || provider === "oneDrive") && (
         <div className="p-2.5 rounded-md bg-white border border-amber-200 space-y-2">
           <div className="font-bold text-[#422006]">OneDrive (Microsoft Entra / Azure)</div>
           <ol className="list-decimal list-inside text-[11px] text-[#57534e] space-y-0.5">
@@ -163,6 +170,7 @@ export const ClientIdGuide: React.FC<ClientIdGuideProps> = ({
             className="w-full px-2.5 py-1.5 rounded border border-[#d6cfc2] font-mono text-[11px]"
           />
         </div>
+        )}
       </div>
 
       <div className="flex justify-end">
@@ -174,6 +182,8 @@ export const ClientIdGuide: React.FC<ClientIdGuideProps> = ({
         >
           {saving
             ? t("Salvando...", "Saving...")
+            : provider
+            ? t("Salvar Client ID", "Save Client ID")
             : t("Salvar Client IDs", "Save Client IDs")}
         </button>
       </div>

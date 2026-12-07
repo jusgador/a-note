@@ -523,8 +523,15 @@ pub fn enable_vault_encryption(
     app: AppHandle,
     state: State<AppState>,
     vault_id: String,
-    password: String,
+    password: Option<String>,
+    passwordless: Option<bool>,
 ) -> Result<String, String> {
+    // Asked for explicitly, never inferred from a missing password
+    let protection = if passwordless.unwrap_or(false) {
+        NewVaultProtection::RecoveryKeyOnly
+    } else {
+        NewVaultProtection::Password(password.unwrap_or_default())
+    };
     let recovery_key = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         // Checked while holding the vault lock: a sync decides how to treat attachments under
@@ -537,7 +544,8 @@ pub fn enable_vault_encryption(
             )
             .into());
         }
-        mgr.enable_encryption(&vault_id, password).map_err(err_str)?
+        mgr.enable_encryption_protected(&vault_id, protection)
+            .map_err(err_str)?
     };
     // Replace the unencrypted copies in the cloud right away instead of at the next edit
     background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
@@ -560,6 +568,21 @@ pub fn change_vault_password(
     }
     background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
     Ok(())
+}
+
+/// Creates a new Recovery Key and revokes the old one. The new key is returned to be shown once.
+#[tauri::command(async)]
+pub fn regenerate_recovery_key(
+    app: AppHandle,
+    state: State<AppState>,
+    vault_id: String,
+) -> Result<String, String> {
+    let recovery_key = {
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        mgr.regenerate_recovery_key(&vault_id).map_err(err_str)?
+    };
+    background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
+    Ok(recovery_key)
 }
 
 #[tauri::command]

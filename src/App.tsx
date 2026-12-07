@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Archive,
   Cloud,
+  CloudDownload,
   CloudUpload,
   Copy,
   ExternalLink,
@@ -28,6 +29,7 @@ import { ContextMenu, type ContextMenuEntry } from "./components/ContextMenu";
 import { NoteCard } from "./components/NoteCard";
 import { NoteEditorModal } from "./components/NoteEditorModal";
 import { PROVIDER_LABELS, splitError } from "./cloud";
+import { CloudImportModal, LanImportModal } from "./components/ImportVaultModals";
 import { LanPairPrompt } from "./components/LanSyncSection";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import {
@@ -130,7 +132,10 @@ export default function App() {
     entries: ContextMenuEntry[];
   } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  /** The tab Settings opens on: the last one used in this session. */
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("sync");
+  const [showCloudImport, setShowCloudImport] = useState(false);
+  const [showLanImport, setShowLanImport] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   /** Pairing link waiting for the user's yes. */
   const [pairLink, setPairLink] = useState<string | null>(null);
@@ -141,6 +146,10 @@ export default function App() {
     recoveryKey: string;
     /** Set for a vault created without a password: its unlock methods come next. */
     setupVaultId?: string;
+    /** The vault has no password (it may already have its other methods). */
+    passwordless?: boolean;
+    /** A new key replacing the one the vault had. */
+    replaced?: boolean;
   } | null>(null);
   const [pendingSetup, setPendingSetup] = useState<{
     vaultId: string;
@@ -682,6 +691,64 @@ export default function App() {
         ];
 
     setContextMenu({ x: e.clientX, y: e.clientY, entries });
+  };
+
+  /** The ways to add a vault: create, bring from a cloud or computer, open a folder, restore. */
+  const addVaultEntries = (): ContextMenuEntry[] => {
+    const open = (show: () => void) => () => {
+      setMobileSidebarOpen(false);
+      show();
+    };
+    return [
+      {
+        type: "item",
+        id: "create",
+        label: t("Criar novo cofre", "Create new vault"),
+        icon: <Plus className="w-3.5 h-3.5" />,
+        onSelect: open(() => setShowCreateVault(true)),
+      },
+      { type: "divider", id: "d1" },
+      {
+        type: "item",
+        id: "cloud",
+        label: t("Trazer da nuvem", "Bring from the cloud"),
+        icon: <CloudDownload className="w-3.5 h-3.5" />,
+        onSelect: open(() => setShowCloudImport(true)),
+      },
+      {
+        type: "item",
+        id: "lan",
+        label: t("Trazer de um computador pareado", "Bring from a paired computer"),
+        icon: <Wifi className="w-3.5 h-3.5" />,
+        onSelect: open(() => setShowLanImport(true)),
+      },
+      ...(isMobile
+        ? []
+        : [
+            {
+              type: "item" as const,
+              id: "folder",
+              label: t("Abrir pasta de cofre neste computador", "Open a vault folder on this computer"),
+              icon: <FolderOpen className="w-3.5 h-3.5" />,
+              onSelect: open(() => setShowOpenVault(true)),
+            },
+          ]),
+      {
+        type: "item",
+        id: "backup",
+        label: t("Restaurar de um .sbackup", "Restore from a .sbackup"),
+        icon: <HardDriveDownload className="w-3.5 h-3.5" />,
+        onSelect: open(() => setShowImportBackup(true)),
+      },
+    ];
+  };
+
+  /** Opens Settings on a tab, closing what led there. */
+  const openSettingsOn = (tab: SettingsTab) => {
+    setShowCloudImport(false);
+    setShowLanImport(false);
+    setSettingsTab(tab);
+    setShowSettings(true);
   };
 
   const openVaultContextMenu = (e: React.MouseEvent, v: VaultSummary) => {
@@ -1388,10 +1455,9 @@ export default function App() {
             <button
               onClick={() => {
                 setMobileSidebarOpen(false);
-                setSettingsTab("appearance");
                 setShowSettings(true);
               }}
-              title={t("Configurações, Nuvem, Backup e Chaves", "Settings, Cloud, Backup & Keys")}
+              title={t("Configurações", "Settings")}
               className="p-1.5 rounded-lg hover:bg-black/10 opacity-75 hover:opacity-100"
             >
               <Settings className="w-4 h-4" />
@@ -1412,40 +1478,17 @@ export default function App() {
             <span className="text-[11px] font-bold uppercase tracking-wider opacity-60">
               {t("Cofres", "Vaults")} ({vaults.length})
             </span>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => {
-                  setMobileSidebarOpen(false);
-                  setShowImportBackup(true);
-                }}
-                title={t("Restaurar backup único (.sbackup)", "Restore backup archive (.sbackup)")}
-                className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
-              >
-                <HardDriveDownload className="w-3.5 h-3.5" />
-              </button>
-              {!isMobile && (
-                <button
-                  onClick={() => setShowOpenVault(true)}
-                  title={t(
-                    "Abrir cofre existente (Drive/OneDrive/Local)",
-                    "Open existing vault (Drive/OneDrive/Local)"
-                  )}
-                  className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                onClick={() => {
-                  setMobileSidebarOpen(false);
-                  setShowCreateVault(true);
-                }}
-                title={t("Criar novo cofre", "Create new vault")}
-                className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setContextMenu({ x: rect.left, y: rect.bottom + 4, entries: addVaultEntries() });
+              }}
+              title={t("Adicionar cofre", "Add vault")}
+              aria-label={t("Adicionar cofre", "Add vault")}
+              className="p-1 rounded hover:bg-black/10 opacity-75 hover:opacity-100"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           <div className="space-y-1 max-h-40 overflow-y-auto">
@@ -1859,24 +1902,20 @@ export default function App() {
                   <Plus className="w-4 h-4" />
                   {t("Criar Primeiro Cofre", "Create First Vault")}
                 </button>
-                {!isMobile ? (
+                <button
+                  onClick={() => setShowCloudImport(true)}
+                  className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <CloudDownload className="w-4 h-4" />
+                  {t("Trazer da nuvem", "Bring from the cloud")}
+                </button>
+                {!isMobile && (
                   <button
                     onClick={() => setShowOpenVault(true)}
                     className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
                   >
                     <FolderOpen className="w-4 h-4" />
-                    {t("Abrir Cofre Existente", "Open Existing Vault")}
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => {
-                      setSettingsTab("cloud");
-                      setShowSettings(true);
-                    }}
-                    className="px-4 py-2 rounded-lg bg-black/10 hover:bg-black/15 text-xs font-semibold flex items-center gap-1.5"
-                  >
-                    <Cloud className="w-4 h-4" />
-                    {t("Conectar Nuvem", "Connect Cloud")}
+                    {t("Abrir pasta de cofre neste computador", "Open a vault folder on this computer")}
                   </button>
                 )}
                 <button
@@ -2126,7 +2165,8 @@ export default function App() {
         <RecoveryKeyModal
           vaultName={pendingRecovery.vaultName}
           recoveryKey={pendingRecovery.recoveryKey}
-          passwordless={Boolean(pendingRecovery.setupVaultId)}
+          passwordless={pendingRecovery.passwordless ?? Boolean(pendingRecovery.setupVaultId)}
+          replaced={pendingRecovery.replaced}
           isMobile={isMobile}
           onConfirm={() => {
             if (pendingRecovery.setupVaultId) {
@@ -2224,6 +2264,33 @@ export default function App() {
         />
       )}
 
+      {showCloudImport && (
+        <CloudImportModal
+          vaults={vaults}
+          onClose={() => setShowCloudImport(false)}
+          onImported={(summary, message) => {
+            setShowCloudImport(false);
+            void refreshVaults(summary.id);
+            setSelectedTag(null);
+            setSection("notes");
+            setToastMsg(message);
+          }}
+          onOpenAccounts={() => openSettingsOn("accounts")}
+        />
+      )}
+
+      {showLanImport && (
+        <LanImportModal
+          vaults={vaults}
+          activeVaultId={activeVaultId}
+          onClose={() => setShowLanImport(false)}
+          onVaultsChanged={(preferredId) => {
+            void refreshVaults(preferredId);
+          }}
+          onOpenAccounts={() => openSettingsOn("accounts")}
+        />
+      )}
+
       {showSettings && (
         <SettingsModal
           settings={settings}
@@ -2231,16 +2298,36 @@ export default function App() {
           vaults={vaults}
           initialTab={settingsTab}
           isMobile={isMobile}
+          onTabChange={setSettingsTab}
+          onSelectVault={(vaultId) => {
+            setActiveVaultId(vaultId);
+            setSelectedTag(null);
+            setSection("notes");
+          }}
           onSaveSettings={async (next): Promise<SaveSettingsResponse> => {
             const res = await api.saveSettings(next);
             setSettings(res.settings);
             applyGlobalTypography(res.settings);
             return res;
           }}
-          onEncryptionEnabled={(vaultName, recoveryKey) => {
+          onEncryptionEnabled={(vault, recoveryKey, passwordless) => {
             setShowSettings(false);
-            if (activeVault) void refreshVaults(activeVault.id);
-            setPendingRecovery({ vaultName, recoveryKey });
+            void refreshVaults(vault.id);
+            setPendingRecovery({
+              vaultName: vault.name,
+              recoveryKey,
+              setupVaultId: passwordless ? vault.id : undefined,
+            });
+          }}
+          onRecoveryKeyRegenerated={(vault, recoveryKey) => {
+            setShowSettings(false);
+            void refreshVaults(vault.id);
+            setPendingRecovery({
+              vaultName: vault.name,
+              recoveryKey,
+              passwordless: !vault.keySlotKinds.includes("password"),
+              replaced: true,
+            });
           }}
           onVaultsChanged={(preferredId) => {
             void refreshVaults(preferredId);

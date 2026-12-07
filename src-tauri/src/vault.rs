@@ -246,8 +246,8 @@ impl VaultManager {
         if vault_file.exists() {
             return Err(VaultError::Invalid(
                 crate::i18n::tr(
-                    "Já existe um arquivo vault.snote nesta pasta. Use 'Abrir Cofre Existente'.",
-                    "A vault.snote file already exists in this folder. Use 'Open Existing Vault'.",
+                    "Já existe um arquivo vault.snote nesta pasta. Use 'Adicionar cofre' > 'Abrir pasta de cofre neste computador'.",
+                    "A vault.snote file already exists in this folder. Use 'Add vault' > 'Open a vault folder on this computer'.",
                 )
                 .into(),
             ));
@@ -1595,11 +1595,30 @@ impl VaultManager {
         vault_id: &str,
         password: String,
     ) -> Result<String, VaultError> {
-        if password.len() < 4 {
-            return Err(VaultError::Invalid(
-                "A senha-mestra deve ter pelo menos 4 caracteres.".into(),
-            ));
-        }
+        self.enable_encryption_protected(vault_id, NewVaultProtection::Password(password))
+    }
+
+    /// Encrypts an open vault. With `RecoveryKeyOnly` it gets no password: the user then adds
+    /// a security key, Windows Hello or a keyfile, as after creating a vault that way.
+    pub fn enable_encryption_protected(
+        &mut self,
+        vault_id: &str,
+        protection: NewVaultProtection,
+    ) -> Result<String, VaultError> {
+        let password = match protection {
+            NewVaultProtection::Open => {
+                return Err(VaultError::Invalid("Escolha como proteger o cofre.".into()))
+            }
+            NewVaultProtection::Password(pwd) => {
+                if pwd.len() < 4 {
+                    return Err(VaultError::Invalid(
+                        "A senha-mestra deve ter pelo menos 4 caracteres.".into(),
+                    ));
+                }
+                Some(pwd)
+            }
+            NewVaultProtection::RecoveryKeyOnly => None,
+        };
         let vault_path = self.get_vault_path(vault_id)?;
         // Last chance to merge pending unencrypted edits: after this point they are refused.
         self.sync_external_disk_change(vault_id)?;
@@ -1609,12 +1628,11 @@ impl VaultManager {
         }
 
         let dek = Dek::generate();
-        let pass_slot = create_key_slot(
-            &dek,
-            &password,
-            KeySlotKind::Password,
-            "Senha Mestra".to_string(),
-        )?;
+        let pass_slot = password
+            .map(|pwd| {
+                create_key_slot(&dek, &pwd, KeySlotKind::Password, "Senha Mestra".to_string())
+            })
+            .transpose()?;
         let rec_key = generate_recovery_key();
         let rec_slot = create_key_slot(
             &dek,
@@ -1638,7 +1656,7 @@ impl VaultManager {
         }
 
         uv.envelope.encrypted = true;
-        uv.envelope.key_slots = vec![pass_slot, rec_slot];
+        uv.envelope.key_slots = pass_slot.into_iter().chain([rec_slot]).collect();
         uv.envelope.plaintext_payload = None;
         uv.dek = Some(dek);
         persist_unlocked_vault(&vault_path, uv)?;
@@ -1690,6 +1708,36 @@ impl VaultManager {
 
         persist_unlocked_vault(&vault_path, uv)?;
         Ok(())
+    }
+
+    /// Replaces the Recovery Key: the new one is returned to be shown once, and the old one
+    /// is revoked, so a copy of it found later no longer opens the vault.
+    pub fn regenerate_recovery_key(&mut self, vault_id: &str) -> Result<String, VaultError> {
+        let vault_path = self.get_vault_path(vault_id)?;
+        let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        let dek = uv
+            .dek
+            .as_ref()
+            .ok_or_else(|| VaultError::Invalid("Cofre não é criptografado.".into()))?;
+
+        let rec_key = generate_recovery_key();
+        let new_slot = create_key_slot(
+            dek,
+            &rec_key,
+            KeySlotKind::RecoveryKey,
+            "Chave de Recuperação".to_string(),
+        )?;
+
+        let (old, mut kept): (Vec<KeySlot>, Vec<KeySlot>) =
+            std::mem::take(&mut uv.envelope.key_slots)
+                .into_iter()
+                .partition(|s| s.kind == KeySlotKind::RecoveryKey);
+        revoke_key_slots(&mut uv.payload, old.iter().map(|s| s.id.as_str()));
+        kept.push(new_slot);
+        uv.envelope.key_slots = kept;
+
+        persist_unlocked_vault(&vault_path, uv)?;
+        Ok(rec_key)
     }
 
     pub fn update_settings(&mut self, settings: AppSettings) -> Result<AppSettings, VaultError> {

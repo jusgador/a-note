@@ -31,8 +31,9 @@ Before you start:
    production**. Without this, sync stops every 7 days (see below).
 5. Under **Credentials → Create credentials → OAuth client ID**, choose the type **Desktop app**.
 6. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret**.
-7. In A Note, open **Settings → Cloud & Backup → Advanced**, paste both values under **Configure
-   Client ID** and save. Then, under **Connected accounts**, click **Connect Google Drive**. The
+7. In A Note, open **Settings → Accounts & devices**. While Google Drive has no Client ID, its
+   card shows the form: paste both values and click **Save Client ID** (later, to change them, use
+   **Advanced: Client IDs** at the end of the tab). Then click **Connect Google Drive**. The
    browser opens Google's sign-in page.
 
 Good to know:
@@ -76,8 +77,9 @@ Azure account is enough).
    Save. The portal's redirect URI text box does not accept `http` addresses with `127.0.0.1`,
    which is why this goes through the manifest.
 5. On the **Overview** page, copy the **Application (client) ID**.
-6. In A Note, open **Settings → Cloud & Backup → Advanced**, paste the value under **Configure Client
-   ID** and save. Then, under **Connected accounts**, click **Connect OneDrive**.
+6. In A Note, open **Settings → Accounts & devices**. While OneDrive has no Client ID, its card
+   shows the form: paste the value and click **Save Client ID** (later, to change it, use
+   **Advanced: Client IDs** at the end of the tab). Then click **Connect OneDrive**.
 
 Good to know:
 
@@ -92,8 +94,12 @@ Good to know:
 
 ## Choosing where each vault is kept
 
-Connecting an account does not move any vault. Open the vault and, under **Cloud & Backup**, click
+Connecting an account does not move any vault. Open the vault and, under **Settings → Sync**, click
 **Also keep it in a cloud**, choose the cloud and the folder, and click **Sync now**.
+
+On another device, to bring a vault that is already in the cloud, use **Add vault → Bring from the
+cloud** (the **+** button of the vault list), or **See vaults** in the account's card under
+**Settings → Accounts & devices**.
 
 Each vault uses one cloud at a time. With **Switch cloud**, the old copy stops where it is, without
 being deleted, and your other devices keep using the old place until you make the same switch on each.

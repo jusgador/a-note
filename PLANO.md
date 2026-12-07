@@ -64,9 +64,10 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * `components/VaultModals.tsx` — Modais de criar cofre, exibir **Recovery Key**, abrir cofre existente, **Restaurar Backup (`.sbackup`)** com prévia de manifesto e tela de desbloqueio multi-método (Senha/Recovery Key, Arquivo-Chave solo ou 2FA, Windows Hello e Chave FIDO2 / YubiKey).
 * `components/NoteCard.tsx` — Cartão Post-it Clássico / Minimalista / Moderno com suporte a cores HEX, miniatura de imagem cifrada, tags, badges de anexo/flutuante e ações rápidas.
 * `components/NoteEditorModal.tsx` — Editor TipTap rico com checklists interativas, colagem de prints (`Ctrl+V`), anexos cifrados, tags, cores padrão + HEX, botão de destacar em post-it e sync em tempo real.
-* `components/SettingsModal.tsx` — Modal em 5 abas: Aparência & Cores, Post-its & Borda, Atalhos Globais, **Nuvem & Backup** (`CloudBackupTab.tsx`) e **Segurança & Chaves** (`SecurityKeysTab.tsx`).
+* `components/SettingsModal.tsx` — Modal em dois grupos. **Cofre** (o cofre aberto, com seletor): Sincronização (`VaultSyncTab.tsx`: nuvem, rede local e pasta sincronizada por outro programa), Backup (`VaultBackupTab.tsx`) e Proteção (`ProtectionTab.tsx`); tudo vale na hora, sem rodapé de salvar. **Aplicativo**: Aparência & Idioma, Post-its & Borda, Inicialização & Bandeja, Atalhos Globais, Contas e aparelhos (`AccountsTab.tsx`: contas de nuvem, aparelhos pareados e Client IDs) e Sobre. Reabre na última aba usada.
 * `components/CloudBackupTab.tsx` — Exportação/Restauração `.sbackup`, status e gatilho manual do merge automático em pastas sincronizadas e conector OAuth Google Drive / OneDrive (com guia passo a passo de Client ID embutido, gestão de pastas, vinculação, sync bidirecional e importação da nuvem).
-* `components/SecurityKeysTab.tsx` — Bloqueio automático, troca de senha/ativação de criptografia e gerenciador completo de *Key Slots* (gerar/vincular `.skey` solo ou 2FA, ativar Windows Hello, cadastrar FIDO2/YubiKey e revogar chaves).
+* `components/ProtectionTab.tsx` — Criptografar o cofre (com senha ou só com chave física/biometria), formas de abrir (*Key Slots*: senha, nova Chave de Recuperação, `.skey` solo ou com senha, Windows Hello/biometria, FIDO2/YubiKey, renomear e remover) e, para todos os cofres, o bloqueio automático.
+* `components/ImportVaultModals.tsx` — Janelas "Trazer da nuvem" e "Trazer de um computador pareado", abertas pelo menu **+ Adicionar cofre** da lista de cofres.
 
 ---
 

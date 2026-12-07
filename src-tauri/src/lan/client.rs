@@ -171,8 +171,8 @@ impl Reached {
         let p = &self.peer_name;
         let pt = is_pt();
         let message = match refusal.code.as_str() {
-            refusal::UNAUTHORIZED if pt => format!("O computador \"{p}\" não reconhece mais este aparelho. Pareie de novo em Nuvem & Backup > Rede local."),
-            refusal::UNAUTHORIZED => format!("The computer \"{p}\" no longer recognizes this device. Pair again under Cloud & Backup > Local network."),
+            refusal::UNAUTHORIZED if pt => format!("O computador \"{p}\" não reconhece mais este aparelho. Pareie de novo em Configurações > Contas e aparelhos > Rede local."),
+            refusal::UNAUTHORIZED => format!("The computer \"{p}\" no longer recognizes this device. Pair again under Settings > Accounts & devices > Local network."),
             refusal::VAULT_NOT_FOUND if pt => format!("Este cofre não está no computador \"{p}\". Suas notas neste aparelho estão intactas."),
             refusal::VAULT_NOT_FOUND => format!("This vault is not on the computer \"{p}\". Your notes on this device are intact."),
             refusal::CHANGED if pt => format!("O cofre mudou no computador \"{p}\" durante a sincronização. Nada se perdeu; a próxima sincronização junta as duas versões."),
@@ -357,9 +357,9 @@ impl RemoteFiles for LanFiles {
     fn folder_not_found(&self) -> String {
         let p = &self.link.peer_name;
         if is_pt() {
-            format!("Este cofre não está mais no computador \"{p}\". Suas notas neste aparelho estão intactas. Em Nuvem & Backup > Rede local, deixe de sincronizar com ele ou traga o cofre de volta para lá.")
+            format!("Este cofre não está mais no computador \"{p}\". Suas notas neste aparelho estão intactas. Em Configurações > Sincronização, deixe de sincronizar com ele ou traga o cofre de volta para lá.")
         } else {
-            format!("This vault is no longer on the computer \"{p}\". Your notes on this device are intact. Under Cloud & Backup > Local network, stop syncing with it or put the vault back there.")
+            format!("This vault is no longer on the computer \"{p}\". Your notes on this device are intact. Under Settings > Sync, stop syncing with it or put the vault back there.")
         }
     }
 

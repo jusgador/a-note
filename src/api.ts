@@ -144,10 +144,19 @@ export const api = {
   saveAttachmentToDownloads: (vaultId: string, hash: string, filename: string, mimeType: string) =>
     invoke<string>("save_attachment_to_downloads", { vaultId, hash, filename, mimeType }),
 
-  enableVaultEncryption: (vaultId: string, password: string) =>
-    invoke<string>("enable_vault_encryption", { vaultId, password }),
+  /** `password: null` encrypts with no password: the Recovery Key returned is then the only
+   *  way in until a security key, Windows Hello or a keyfile is added. */
+  enableVaultEncryption: (vaultId: string, password: string | null) =>
+    invoke<string>("enable_vault_encryption", {
+      vaultId,
+      password,
+      passwordless: password === null,
+    }),
   changeVaultPassword: (vaultId: string, newPassword: string) =>
     invoke<void>("change_vault_password", { vaultId, newPassword }),
+  /** New Recovery Key, to show once; the old one stops working. */
+  regenerateRecoveryKey: (vaultId: string) =>
+    invoke<string>("regenerate_recovery_key", { vaultId }),
 
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>

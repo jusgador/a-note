@@ -346,6 +346,7 @@ pub fn run() {
             commands::save_attachment_to_downloads,
             commands::enable_vault_encryption,
             commands::change_vault_password,
+            commands::regenerate_recovery_key,
             commands::get_settings,
             commands::save_settings,
             commands::get_shortcut_statuses,
