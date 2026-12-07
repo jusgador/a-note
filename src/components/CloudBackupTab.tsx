@@ -26,6 +26,7 @@ import type {
 import { ClientIdGuide } from "./ClientIdGuide";
 import { CloudFolderPicker } from "./CloudFolderPicker";
 import { ConfirmBox, MessageText } from "./CloudMessages";
+import { LanSyncSection } from "./LanSyncSection";
 import { SyncSchedule } from "./SyncSchedule";
 
 interface CloudBackupTabProps {
@@ -637,6 +638,13 @@ export const CloudBackupTab: React.FC<CloudBackupTabProps> = ({
         {confirm?.kind === "switch" && renderSwitchConfirm(confirm.folder)}
         {picker === "link" && activeVault && renderPicker("link")}
       </section>
+
+      {/* Sync with a paired computer on the local network, with or without a cloud */}
+      <LanSyncSection
+        activeVault={activeVault}
+        vaults={vaults}
+        onVaultsChanged={onVaultsChanged}
+      />
 
       {/* 2. Accounts */}
       <section className="space-y-2.5 pt-3 border-t border-[#e5dfd3]">

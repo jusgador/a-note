@@ -20,6 +20,7 @@ import {
   StickyNote,
   Tag,
   Trash2,
+  Wifi,
   X,
 } from "lucide-react";
 import { api, clearAllBlobCache, clearBlobCacheForVault } from "./api";
@@ -27,6 +28,7 @@ import { ContextMenu, type ContextMenuEntry } from "./components/ContextMenu";
 import { NoteCard } from "./components/NoteCard";
 import { NoteEditorModal } from "./components/NoteEditorModal";
 import { PROVIDER_LABELS, splitError } from "./cloud";
+import { LanPairPrompt } from "./components/LanSyncSection";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import {
   CreateVaultModal,
@@ -130,6 +132,8 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  /** Pairing link waiting for the user's yes. */
+  const [pairLink, setPairLink] = useState<string | null>(null);
   const cloudSyncInFlightRef = useRef(false);
   const bootstrappedRef = useRef(false);
   const [pendingRecovery, setPendingRecovery] = useState<{
@@ -232,6 +236,27 @@ export default function App() {
         console.error("Erro ao inicializar app:", err);
       }
     })();
+  }, []);
+
+  // A pairing link that opened the app (the phone's camera reading the computer's QR code):
+  // looked for at startup and each time the app comes back to the screen.
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState !== "visible") return;
+      void api
+        .lanTakePendingPairLink()
+        .then((link) => {
+          if (link) setPairLink(link);
+        })
+        .catch(() => {});
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
   }, []);
 
   // Persist active vault selection so waking from Tray Hibernate restores the same vault
@@ -396,6 +421,8 @@ export default function App() {
             ? "Google Drive"
             : ev.source === "onedrive"
             ? "OneDrive"
+            : ev.source === "rede-local"
+            ? tRef.current("Rede local", "Local network")
             : tRef.current("Pasta sincronizada", "Synced folder");
         const parts: string[] = [];
         if (ev.notesAdded > 0)
@@ -696,11 +723,13 @@ export default function App() {
       });
     }
 
-    if (v.unlocked && v.cloudSync) {
+    if (v.unlocked && (v.cloudSync || v.lanSync)) {
       entries.push({
         type: "item",
         id: "sync",
-        label: t("Sincronizar com a nuvem", "Sync with cloud"),
+        label: v.cloudSync
+          ? t("Sincronizar com a nuvem", "Sync with cloud")
+          : t("Sincronizar com o computador", "Sync with the computer"),
         icon: <RefreshCw className="w-3.5 h-3.5" />,
         disabled: cloudSyncing,
         onSelect: () => {
@@ -712,7 +741,9 @@ export default function App() {
               const rep = await api.cloudSyncVault(v.id);
               await refreshVaults(activeVaultId);
               if (activeVaultId === v.id) await loadNotes(v.id);
-              setToastMsg(`${t("Nuvem", "Cloud")} (${v.name}): ${rep.message}`);
+              setToastMsg(
+                `${v.cloudSync ? t("Nuvem", "Cloud") : t("Rede local", "Local network")} (${v.name}): ${rep.message}`
+              );
             } catch (err) {
               setToastMsg(splitError(err).message);
             } finally {
@@ -787,7 +818,7 @@ export default function App() {
     if (
       !activeVault ||
       !activeVault.unlocked ||
-      !activeVault.cloudSync ||
+      !(activeVault.cloudSync || activeVault.lanSync) ||
       cloudSyncInFlightRef.current
     ) {
       return;
@@ -1491,6 +1522,36 @@ export default function App() {
                           )}
                         </span>
                       )}
+                      {v.lanSync && (
+                        <span
+                          title={
+                            v.lanSync.lastSyncFailed
+                              ? t(
+                                  `A última sincronização com o computador "${v.lanSync.peerName}" falhou`,
+                                  `The last sync with the computer "${v.lanSync.peerName}" failed`
+                                )
+                              : v.lanSync.hasUnsentChanges
+                              ? t(
+                                  `Alterações ainda não recebidas pelo computador "${v.lanSync.peerName}"`,
+                                  `Changes not yet received by the computer "${v.lanSync.peerName}"`
+                                )
+                              : t(
+                                  `Sincroniza com o computador "${v.lanSync.peerName}" pela rede local`,
+                                  `Syncs with the computer "${v.lanSync.peerName}" over the local network`
+                                )
+                          }
+                        >
+                          <Wifi
+                            className={`w-3 h-3 ${
+                              v.lanSync.lastSyncFailed
+                                ? "text-rose-600"
+                                : v.lanSync.hasUnsentChanges
+                                ? "text-amber-600"
+                                : "text-sky-600"
+                            }`}
+                          />
+                        </span>
+                      )}
                       {v.noteCount !== null && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/10">
                           {v.noteCount}
@@ -1693,13 +1754,23 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
-            {activeVault?.unlocked && activeVault.cloudSync && (
+            {activeVault?.unlocked && (activeVault.cloudSync || activeVault.lanSync) && (
               <button
                 onClick={() => void handleCloudSyncNow()}
                 disabled={cloudSyncing}
-                title={`${t("Sincronizar agora com", "Sync now with")} ${
-                  activeVault.cloudSync.provider === "googleDrive" ? "Google Drive" : "OneDrive"
-                } (${activeVault.cloudSync.remoteFolderName})`}
+                title={`${t("Sincronizar agora com", "Sync now with")} ${[
+                  activeVault.lanSync
+                    ? t(
+                        `o computador "${activeVault.lanSync.peerName}"`,
+                        `the computer "${activeVault.lanSync.peerName}"`
+                      )
+                    : null,
+                  activeVault.cloudSync
+                    ? `${PROVIDER_LABELS[activeVault.cloudSync.provider]} (${activeVault.cloudSync.remoteFolderName})`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(t(" e ", " and "))}`}
                 className={`px-2.5 md:px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50 ${
                   isModern
                     ? "bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/25"
@@ -1708,7 +1779,11 @@ export default function App() {
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? "animate-spin" : ""}`} />
                 <span className="hidden sm:inline">
-                  {cloudSyncing ? t("Sincronizando...", "Syncing...") : t("Nuvem", "Cloud")}
+                  {cloudSyncing
+                    ? t("Sincronizando...", "Syncing...")
+                    : activeVault.cloudSync
+                    ? t("Nuvem", "Cloud")
+                    : t("Rede local", "Local network")}
                 </span>
               </button>
             )}
@@ -2237,6 +2312,19 @@ export default function App() {
             />
           </div>
         </div>
+      )}
+
+      {pairLink && (
+        <LanPairPrompt
+          link={pairLink}
+          onDone={(message) => {
+            setPairLink(null);
+            if (message) {
+              setToastMsg(message);
+              void refreshVaults(activeVaultId);
+            }
+          }}
+        />
       )}
 
       {toastMsg && (

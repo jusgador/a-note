@@ -13,6 +13,10 @@ import type {
   CloudProvider,
   CloudSyncReport,
   CloudSyncStatusEvent,
+  LanPairingOffer,
+  LanPairResult,
+  LanRemoteVaultInfo,
+  LanStatus,
   CreateVaultResponse,
   KeySlotInfo,
   Note,
@@ -274,6 +278,32 @@ export const api = {
       localFolder: params.localFolder ?? null,
       customName: params.customName ?? null,
     }),
+
+  // Local network sync with a paired computer
+  lanGetStatus: () => invoke<LanStatus>("lan_get_status"),
+  lanSetServerEnabled: (enabled: boolean) =>
+    invoke<LanStatus>("lan_set_server_enabled", { enabled }),
+  lanStartPairing: () => invoke<LanPairingOffer>("lan_start_pairing"),
+  lanCancelPairing: () => invoke<void>("lan_cancel_pairing"),
+  lanRemoveDevice: (deviceId: string) => invoke<LanStatus>("lan_remove_device", { deviceId }),
+  /** Name of the computer a pairing code is from. */
+  lanReadPairingCode: (code: string) => invoke<string>("lan_read_pairing_code", { code }),
+  lanPair: (code: string) => invoke<LanPairResult>("lan_pair", { code }),
+  lanRemovePeer: (peerId: string) => invoke<LanStatus>("lan_remove_peer", { peerId }),
+  lanListPeerVaults: (peerId: string) =>
+    invoke<LanRemoteVaultInfo[]>("lan_list_peer_vaults", { peerId }),
+  lanLinkVault: (vaultId: string, peerId: string) =>
+    invoke<VaultSummary>("lan_link_vault", { vaultId, peerId }),
+  lanUnlinkVault: (vaultId: string) => invoke<VaultSummary>("lan_unlink_vault", { vaultId }),
+  lanImportVault: (params: { peerId: string; remoteVaultId: string; name: string }) =>
+    invoke<VaultSummary>("lan_import_vault", params),
+  /** A pairing link that opened the app (Android), handed over once. */
+  lanTakePendingPairLink: () => invoke<string | null>("lan_take_pending_pair_link"),
+  /** A device has just paired with this computer (payload: its name). */
+  onLanDevicePaired: async (handler: (deviceName: string) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<string>("lan:device-paired", (e) => handler(e.payload));
+  },
 
   onTrayEvent: async (
     eventName: "tray:new-note" | "tray:locked-all" | "shortcut:need-unlock",

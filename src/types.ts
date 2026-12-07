@@ -87,6 +87,68 @@ export interface CloudSyncConfig {
   remoteVaultFileId: string | null;
 }
 
+/** Link of a vault to a paired computer on the local network. */
+export interface LanSyncConfig {
+  peerId: string;
+  peerName: string;
+  lastSyncedAt?: string | null;
+  lastSyncStatus?: string | null;
+  /** Whether `lastSyncStatus` describes a sync that failed (not finding the computer is not one). */
+  lastSyncFailed?: boolean;
+  /** Whether this device has changes the computer has not received yet. */
+  hasUnsentChanges?: boolean;
+}
+
+export interface LanDeviceInfo {
+  id: string;
+  name: string;
+  pairedAt: string;
+}
+
+export interface LanPeerInfo {
+  id: string;
+  name: string;
+  address: string | null;
+  pairedAt: string;
+}
+
+export interface LanStatus {
+  /** Whether this device can be the computer other devices sync with. */
+  canServe: boolean;
+  serverEnabled: boolean;
+  serverRunning: boolean;
+  serverError: string | null;
+  deviceName: string;
+  addresses: string[];
+  port: number;
+  /** Devices allowed to sync with this computer. */
+  devices: LanDeviceInfo[];
+  /** Computers this device syncs with. */
+  peers: LanPeerInfo[];
+}
+
+export interface LanPairingOffer {
+  /** The pairing link, to copy when the QR code cannot be read. */
+  code: string;
+  /** The same link as a QR code: one string per row, "1" for a dark module. */
+  qr: string[];
+  expiresInSeconds: number;
+}
+
+export interface LanPairResult {
+  peer: LanPeerInfo;
+  linkedVaults: string[];
+  otherVaults: number;
+}
+
+export interface LanRemoteVaultInfo {
+  id: string;
+  name: string;
+  encrypted: boolean;
+  localVaultId: string | null;
+  linked: boolean;
+}
+
 export interface OAuthClientSettings {
   googleClientId: string;
   googleClientSecret: string;
@@ -111,7 +173,8 @@ export interface CloudFolderInfo {
 
 export interface CloudSyncReport {
   vaultId: string;
-  provider: CloudProvider;
+  /** `null` when the vault synced only with a computer on the local network. */
+  provider: CloudProvider | null;
   mergedNotesAdded: number;
   mergedNotesUpdated: number;
   conflictsCreated: number;
@@ -194,6 +257,7 @@ export interface VaultSummary {
   keySlots?: KeySlotInfo[];
   hasLocalBiometricSlot?: boolean;
   cloudSync?: CloudSyncConfig | null;
+  lanSync?: LanSyncConfig | null;
 }
 
 export interface CreateVaultResponse {
