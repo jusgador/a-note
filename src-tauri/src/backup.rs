@@ -143,7 +143,11 @@ pub fn restore_sbackup_to_dir(
 ) -> Result<(BackupManifest, usize), VaultError> {
     if target_dir.join(VAULT_FILENAME).exists() {
         return Err(VaultError::Invalid(
-            "A pasta de destino já contém um vault.snote. Escolha uma pasta vazia.".into(),
+            crate::i18n::tr(
+                "A pasta de destino já contém um vault.snote. Escolha uma pasta vazia.",
+                "The destination folder already holds a vault.snote. Choose an empty folder.",
+            )
+            .into(),
         ));
     }
 
