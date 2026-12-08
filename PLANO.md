@@ -166,6 +166,17 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Falta:** troca de rede (Wi-Fi para dados móveis e volta) e computador desligado de fato, em vez de só o servidor parado; descoberta do computador quando o IP muda (hoje: endereços do pareamento e `nome.local`); escolher, no computador, quais cofres cada aparelho vê (hoje: todos).
 * **Achado (08/12/2026):** dois computadores pareados com o mesmo nome (aqui, o app instalado e a cópia de teste no mesmo PC) aparecem iguais em "Trazer de um computador pareado" e em Contas e aparelhos; só a data do pareamento os distingue.
 
+### ✅ Achados dos testes manuais de 05/12/2026 revistos um a um (08/12/2026)
+* **Corrigidos:**
+  * **Fixar e editar em aparelhos diferentes criava cópia de conflito:** o botão de fixar do cartão salva a nota inteira, e `save_note` contava isso como edição de conteúdo. Um salvamento que não muda o conteúdo agora só registra a posição (`layoutAt`), como o arrastar já fazia. Teste em `sync_tests.rs`.
+  * **Colar imagem numa nota nova vazia não funcionava:** a nota abre com o foco ainda no botão do mural, e o Ctrl+V caía fora dela. Enquanto a nota está aberta, um arquivo colado fora dela também vai para ela. Testes em `NoteEditorModal.test.tsx`; conferido no `pnpm tauri dev`.
+  * **Troca de nuvem:** a pergunta "Passar para o ...?" fecha quando a pasta é recusada ("guarda outro cofre"), e "Criar e usar" pergunta antes de criar a pasta quando o cofre já está numa nuvem (cancelar não deixa pasta vazia). Testes em `VaultSyncTab.test.tsx`.
+  * **"Criptografando e salvando anexo em blobs/..."** aparecia também em cofre aberto; agora "Salvando anexo..." nele.
+  * **Restaurar backup por cima de um cofre:** já era recusado; a mensagem ganhou versão em inglês.
+* **Conferido sem defeito:** post-it de cofre trancado some ao trancar (bloqueio automático, cadeado e "trancar todos") e volta recolhido ao destravar; restaurar backup com o nome sugerido não sobrescreve o cofre original.
+* **Decidido deixar como está:** excluir nota da Lixeira sem confirmação; a senha digitada em Proteção some ao trocar de aba (nada salvo se perde).
+* **Observar no uso:** post-it ancorado que às vezes não se recolhe depois de reabrir o app; janela "Abrir" do Anexar arquivo que abriu recolhida uma vez.
+
 ### ✅ Decidido — sem ML Kit no leitor de QR code (07/12/2026)
 * **Por quê:** a página de divulgação de dados do ML Kit para Android (developers.google.com/ml-kit/android-data-disclosure) diz que os SDKs enviam ao Google informações do aparelho, do app e métricas de uso, sem opção para desligar; a licença (Termos de Serviço do ML Kit) não é livre; o leitor dependia do Google Play Services; e as bibliotecas traziam cerca de 3,3 MB de textos de licença (o `third-party-notices.json` foi de 1 MB para 4,4 MB).
 * **No lugar:** zxing-cpp (Apache-2.0), que decodifica no aparelho, com CameraX numa tela própria (`QrScanner.kt`). Testado no Galaxy S23 em 07/12/2026: a tela abre, o Cancelar volta sem erro e a leitura do QR do computador pareou de novo.
