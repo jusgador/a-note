@@ -1957,3 +1957,114 @@ fn a_file_cut_short_in_the_folder_is_still_just_replaced() {
     assert!(v.mgr.refused_copies(&v.id).is_empty(), "nothing in it to keep");
     assert!(v.opens_with(OLD_PASSWORD));
 }
+
+/// Makes every save of the vault file fail, as with a full disk or a file held by another
+/// program. The file itself stays as it was.
+fn block_saving(v: &TestVault) {
+    fs::create_dir(v.dir.join(VAULT_FILENAME).with_extension("tmp")).unwrap();
+}
+
+fn allow_saving(v: &TestVault) {
+    fs::remove_dir(v.dir.join(VAULT_FILENAME).with_extension("tmp")).unwrap();
+}
+
+#[test]
+fn a_note_change_that_was_not_saved_does_not_stay_in_memory() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let notes = v.mgr.get_notes(&v.id).unwrap();
+    let on_disk = v.file();
+    let mut edited = v.first_note();
+    edited.plain_text = "edited".into();
+    edited.content_html = "<p>edited</p>".into();
+    let mut pinned = v.first_note();
+    pinned.pinned = !pinned.pinned;
+
+    block_saving(&v);
+    assert!(v.mgr.save_note(&v.id, edited).is_err());
+    assert!(v.mgr.save_note(&v.id, pinned).is_err());
+    assert!(v.mgr.create_quick_note(&v.id).is_err());
+    assert!(v
+        .mgr
+        .reorder_notes(&v.id, vec![notes[0].id.clone()], Some((notes[0].id.clone(), !notes[0].pinned)))
+        .is_err());
+    assert_eq!(v.mgr.get_notes(&v.id).unwrap(), notes, "the user was told nothing changed");
+    assert_eq!(v.file(), on_disk);
+
+    // A save that works later writes its own change, and none of the refused ones
+    allow_saving(&v);
+    let added = v.mgr.create_quick_note(&v.id).unwrap();
+    assert!(v.opens_with(OLD_PASSWORD));
+    let after = v.mgr.get_notes(&v.id).unwrap();
+    assert_eq!(after.len(), notes.len() + 1);
+    for old in &notes {
+        assert!(after.contains(old), "note {} came back as it was", old.id);
+    }
+    assert!(after.iter().any(|n| n.id == added.id));
+}
+
+#[test]
+fn a_deletion_that_was_not_saved_does_not_stay_in_memory() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let mut trashed = v.first_note();
+    trashed.deleted_at = Some(Utc::now().to_rfc3339());
+    let trashed = v.mgr.save_note(&v.id, trashed).unwrap();
+
+    block_saving(&v);
+    assert!(v.mgr.delete_note_permanently(&v.id, &trashed.id).is_err());
+    assert!(v.mgr.empty_trash(&v.id).is_err());
+    assert_eq!(v.mgr.get_notes(&v.id).unwrap(), vec![trashed.clone()]);
+
+    allow_saving(&v);
+    v.mgr.create_quick_note(&v.id).unwrap();
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert!(v.mgr.get_notes(&v.id).unwrap().contains(&trashed), "still in the trash");
+    assert!(v.mgr.unlocked[&v.id].payload.deleted_notes.is_empty());
+}
+
+#[test]
+fn a_password_change_that_was_not_saved_is_not_written_by_a_later_save() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+
+    block_saving(&v);
+    assert!(v.mgr.change_password(&v.id, NEW_PASSWORD.into()).is_err());
+
+    allow_saving(&v);
+    v.mgr.create_quick_note(&v.id).unwrap();
+    assert!(v.opens_with(OLD_PASSWORD), "the user was told the password did not change");
+    assert!(!v.opens_with(NEW_PASSWORD));
+}
+
+#[test]
+fn ways_to_open_changed_without_being_saved_go_back_to_what_the_file_has() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let slots = |v: &TestVault| -> Vec<(String, String)> {
+        v.mgr
+            .list_key_slots(&v.id)
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.id, s.label))
+            .collect()
+    };
+    let before = slots(&v);
+    let recovery = v
+        .envelope()
+        .key_slots
+        .into_iter()
+        .find(|s| s.kind == KeySlotKind::RecoveryKey)
+        .unwrap();
+
+    block_saving(&v);
+    assert!(v.mgr.regenerate_recovery_key(&v.id).is_err());
+    assert!(v.mgr.remove_key_slot(&v.id, &recovery.id).is_err());
+    assert!(v.mgr.rename_key_slot(&v.id, &recovery.id, "other name").is_err());
+    assert_eq!(slots(&v), before);
+
+    allow_saving(&v);
+    v.mgr.create_quick_note(&v.id).unwrap();
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert_eq!(slots(&v), before, "what a later save wrote");
+    assert!(
+        v.mgr.unlocked[&v.id].payload.revoked_key_slots.is_empty(),
+        "the Recovery Key the user still has was not revoked"
+    );
+}

@@ -813,8 +813,9 @@ impl VaultManager {
             ));
         }
         let info = KeySlotInfo::from(&slot);
+        let before = uv.before_change();
         uv.envelope.key_slots.push(slot);
-        persist_unlocked_vault(&vault_path, uv)?;
+        persist_or_undo(&vault_path, uv, before)?;
         Ok(info)
     }
 
@@ -835,6 +836,7 @@ impl VaultManager {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         ensure_not_retired(uv)?;
+        let before = uv.before_change();
         let slot = uv
             .envelope
             .key_slots
@@ -843,7 +845,7 @@ impl VaultManager {
             .ok_or_else(|| VaultError::NotFound(format!("KeySlot {}", slot_id)))?;
         slot.label = label;
         let info = KeySlotInfo::from(&*slot);
-        persist_unlocked_vault(&vault_path, uv)?;
+        persist_or_undo(&vault_path, uv, before)?;
         Ok(info)
     }
 
@@ -893,9 +895,10 @@ impl VaultManager {
                 .into(),
             ));
         }
+        let before = uv.before_change();
         let removed = uv.envelope.key_slots.remove(pos);
         revoke_key_slots(&mut uv.payload, [removed.id.as_str()]);
-        persist_unlocked_vault(&vault_path, uv)?;
+        persist_or_undo(&vault_path, uv, before)?;
         Ok(removed.kind)
     }
 
@@ -1473,6 +1476,7 @@ impl VaultManager {
         let device = self.device_id();
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         ensure_not_retired(uv)?;
+        let before = uv.before_change();
 
         let now = Utc::now().to_rfc3339();
         // Attachments taken out of the note: their files go once no note uses them
@@ -1545,7 +1549,7 @@ impl VaultManager {
                 merge_removed_attachments(&uv.payload.removed_attachments, &removed);
         }
         uv.payload.updated_at = now;
-        persist_unlocked_vault(&vault_path, uv)?;
+        persist_or_undo(&vault_path, uv, before)?;
         remove_dead_blobs(&vault_path, &uv.payload, &removed_hashes);
         Ok(note)
     }
@@ -1559,6 +1563,7 @@ impl VaultManager {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         ensure_not_retired(uv)?;
+        let before = uv.before_change();
 
         let mut changed = false;
         // Pinning and ordering are layout: they get their own timestamp and leave the content
@@ -1621,7 +1626,7 @@ impl VaultManager {
                 }
             }
             uv.payload.updated_at = now;
-            persist_unlocked_vault(&vault_path, uv)?;
+            persist_or_undo(&vault_path, uv, before)?;
         }
 
         Ok(uv.payload.notes.clone())
@@ -1636,8 +1641,9 @@ impl VaultManager {
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         ensure_not_retired(uv)?;
 
+        let before = uv.before_change();
         let freed = bury_notes(&mut uv.payload, |n| n.id == note_id);
-        persist_unlocked_vault(&vault_path, uv)?;
+        persist_or_undo(&vault_path, uv, before)?;
         remove_dead_blobs(&vault_path, &uv.payload, &freed);
         Ok(())
     }
@@ -1647,8 +1653,9 @@ impl VaultManager {
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         ensure_not_retired(uv)?;
 
+        let before = uv.before_change();
         let freed = bury_notes(&mut uv.payload, |n| n.deleted_at.is_some());
-        persist_unlocked_vault(&vault_path, uv)?;
+        persist_or_undo(&vault_path, uv, before)?;
         remove_dead_blobs(&vault_path, &uv.payload, &freed);
         Ok(())
     }
@@ -1835,6 +1842,7 @@ impl VaultManager {
             crate::i18n::tr("Senha Mestra", "Master password").to_string(),
         )?;
 
+        let before = uv.before_change();
         // Replace existing password slot(s) while preserving RecoveryKey and future hardware slots
         let (old, mut kept): (Vec<KeySlot>, Vec<KeySlot>) =
             std::mem::take(&mut uv.envelope.key_slots)
@@ -1844,7 +1852,7 @@ impl VaultManager {
         kept.insert(0, new_slot);
         uv.envelope.key_slots = kept;
 
-        persist_unlocked_vault(&vault_path, uv)?;
+        persist_or_undo(&vault_path, uv, before)?;
         Ok(())
     }
 
@@ -1867,6 +1875,7 @@ impl VaultManager {
             crate::i18n::tr("Chave de Recuperação", "Recovery Key").to_string(),
         )?;
 
+        let before = uv.before_change();
         let (old, mut kept): (Vec<KeySlot>, Vec<KeySlot>) =
             std::mem::take(&mut uv.envelope.key_slots)
                 .into_iter()
@@ -1875,7 +1884,7 @@ impl VaultManager {
         kept.push(new_slot);
         uv.envelope.key_slots = kept;
 
-        persist_unlocked_vault(&vault_path, uv)?;
+        persist_or_undo(&vault_path, uv, before)?;
         Ok(rec_key)
     }
 
@@ -3292,6 +3301,41 @@ fn decrypt_envelope_payload(
         return Err(too_new_error());
     }
     Ok(payload)
+}
+
+/// What a change may alter in an unlocked vault, taken before the change so it can be undone.
+struct VaultBefore {
+    key_slots: Vec<KeySlot>,
+    payload: VaultPayload,
+}
+
+impl UnlockedVault {
+    fn before_change(&self) -> VaultBefore {
+        VaultBefore {
+            key_slots: self.envelope.key_slots.clone(),
+            payload: self.payload.clone(),
+        }
+    }
+}
+
+/// Saves a change just made to the vault. If the save fails, the change is undone in memory:
+/// the user is told it failed, so nothing of it may reach the file with a later save (a
+/// password thought unchanged, a note thought not deleted).
+fn persist_or_undo(
+    vault_dir: &Path,
+    uv: &mut UnlockedVault,
+    before: VaultBefore,
+) -> Result<(), VaultError> {
+    let saved = persist_unlocked_vault(vault_dir, uv);
+    if saved.is_err() {
+        uv.envelope.key_slots = before.key_slots;
+        uv.payload = before.payload;
+        // The content prepared for the file that was not written: built again by the next save
+        uv.envelope.nonce_b64 = None;
+        uv.envelope.ciphertext_b64 = None;
+        uv.envelope.plaintext_payload = None;
+    }
+    saved
 }
 
 /// Persists an unlocked vault, first checking if `vault.snote` on disk changed externally
