@@ -76,7 +76,7 @@ object LocalSecretCipher {
         return "ERR:Dado cifrado local corrompido."
       }
       val key = existingKey()
-        ?: return "ERR:A chave do Android Keystore que protegia este dado não existe mais."
+        ?: return "ERR:" + AppText.t("A chave do Android Keystore que protegia este dado não existe mais.", "The Android Keystore key that protected this data no longer exists.")
       val cipher = Cipher.getInstance(TRANSFORMATION)
       cipher.init(
         Cipher.DECRYPT_MODE,

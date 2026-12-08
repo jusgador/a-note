@@ -18,10 +18,10 @@ object PickedFile {
   /** Copies the picked document into [destPath], replacing it. Replies "OK:<bytes copied>". */
   @JvmStatic
   fun copyToFile(uri: String, destPath: String): String {
-    val activity = MainActivity.current() ?: return "ERR:O aplicativo não está aberto."
+    val activity = MainActivity.current() ?: return "ERR:" + AppText.t("O aplicativo não está aberto.", "The app is not open.")
     return try {
       val input = activity.applicationContext.contentResolver.openInputStream(Uri.parse(uri))
-        ?: return "ERR:O Android não abriu o arquivo escolhido."
+        ?: return "ERR:" + AppText.t("O Android não abriu o arquivo escolhido.", "Android did not open the chosen file.")
       val copied = input.use { src -> FileOutputStream(destPath).use { dst -> src.copyTo(dst) } }
       "OK:$copied"
     } catch (e: Exception) {
@@ -33,7 +33,7 @@ object PickedFile {
   /** Writes the content of [srcPath] into the picked document, replacing what was there. */
   @JvmStatic
   fun copyFromFile(srcPath: String, uri: String): String {
-    val activity = MainActivity.current() ?: return "ERR:O aplicativo não está aberto."
+    val activity = MainActivity.current() ?: return "ERR:" + AppText.t("O aplicativo não está aberto.", "The app is not open.")
     val resolver = activity.applicationContext.contentResolver
     val target = Uri.parse(uri)
     return try {
@@ -42,7 +42,7 @@ object PickedFile {
         resolver.openOutputStream(target, "wt")
       } catch (e: IllegalArgumentException) {
         resolver.openOutputStream(target, "w")
-      } ?: return "ERR:O Android não abriu o arquivo escolhido para gravação."
+      } ?: return "ERR:" + AppText.t("O Android não abriu o arquivo escolhido para gravação.", "Android did not open the chosen file for writing.")
       val copied = FileInputStream(srcPath).use { src -> output.use { dst -> src.copyTo(dst) } }
       "OK:$copied"
     } catch (e: Exception) {

@@ -115,10 +115,10 @@ object BiometricHelper {
           override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
             try {
               val authedCipher = result.cryptoObject?.cipher
-                ?: throw IllegalStateException("Objeto criptográfico biométrico indisponível.")
+                ?: throw IllegalStateException(AppText.t("Objeto criptográfico biométrico indisponível.", "The biometric crypto object is unavailable."))
               resultRef.set(onCipherAuthenticated(authedCipher))
             } catch (e: Throwable) {
-              resultRef.set("ERR:Falha na operação criptográfica do Keystore: ${e.message ?: e.javaClass.simpleName}")
+              resultRef.set("ERR:" + AppText.t("Falha na operação criptográfica do Keystore: ", "Keystore crypto operation failed: ") + (e.message ?: e.javaClass.simpleName))
             } finally {
               latch.countDown()
             }
@@ -130,9 +130,9 @@ object BiometricHelper {
               errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
               errorCode == BiometricPrompt.ERROR_CANCELED
             ) {
-              "Verificação biométrica cancelada pelo usuário."
+              AppText.t("Verificação biométrica cancelada pelo usuário.", "Biometric verification canceled.")
             } else {
-              "Erro na biometria ($errorCode): $errString"
+              AppText.t("Erro na biometria", "Biometrics error") + " ($errorCode): $errString"
             }
             resultRef.set("ERR:$msg")
             latch.countDown()
@@ -171,9 +171,9 @@ object BiometricHelper {
     cancelLabel: String
   ): String {
     val activity = MainActivity.current()
-      ?: return "ERR:Tela principal do aplicativo indisponível."
+      ?: return "ERR:" + AppText.t("Tela principal do aplicativo indisponível.", "The app's main screen is unavailable.")
     if (!isAvailable()) {
-      return "ERR:Biometria forte (impressão digital) não está configurada neste aparelho."
+      return "ERR:" + AppText.t("Biometria forte (impressão digital) não está configurada neste aparelho.", "Strong biometrics (fingerprint) is not set up on this device.")
     }
 
     return try {
@@ -210,29 +210,29 @@ object BiometricHelper {
     cancelLabel: String
   ): String {
     val activity = MainActivity.current()
-      ?: return "ERR:Tela principal do aplicativo indisponível."
+      ?: return "ERR:" + AppText.t("Tela principal do aplicativo indisponível.", "The app's main screen is unavailable.")
     if (!isAvailable()) {
-      return "ERR:Biometria forte não está disponível neste aparelho."
+      return "ERR:" + AppText.t("Biometria forte não está disponível neste aparelho.", "Strong biometrics is not available on this device.")
     }
 
     return try {
       val combined = Base64.decode(sealedB64.trim(), Base64.DEFAULT)
       if (combined.size <= GCM_IV_LEN + 16) {
-        return "ERR:Dados biométricos locais corrompidos."
+        return "ERR:" + AppText.t("Dados biométricos locais corrompidos.", "The local biometric data is corrupted.")
       }
       val iv = combined.copyOfRange(0, GCM_IV_LEN)
       val ciphertext = combined.copyOfRange(GCM_IV_LEN, combined.size)
 
       val alias = keyAlias(slotId)
       val secretKey = loadBiometricKey(alias)
-        ?: return "GONE:A chave da biometria não existe mais neste aparelho. Destrave com a senha-mestra ou a Chave de Recuperação e cadastre a biometria de novo."
+        ?: return "GONE:" + AppText.t("A chave da biometria não existe mais neste aparelho. Destrave com a senha-mestra ou a Chave de Recuperação e cadastre a biometria de novo.", "The biometrics key no longer exists on this device. Unlock with the master password or the Recovery Key and set up biometrics again.")
 
       val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
       try {
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
       } catch (_: KeyPermanentlyInvalidatedException) {
         deleteKey(slotId)
-        return "GONE:Uma digital nova foi cadastrada neste aparelho (ou todas foram apagadas), e por segurança a chave da biometria foi invalidada. Destrave com a senha-mestra ou a Chave de Recuperação e cadastre a biometria de novo."
+        return "GONE:" + AppText.t("Uma digital nova foi cadastrada neste aparelho (ou todas foram apagadas), e por segurança a chave da biometria foi invalidada. Destrave com a senha-mestra ou a Chave de Recuperação e cadastre a biometria de novo.", "A new fingerprint was added on this device (or all were removed), so for security the biometrics key was invalidated. Unlock with the master password or the Recovery Key and set up biometrics again.")
       }
 
       authenticateWithCrypto(activity, cipher, title, subtitle, cancelLabel) { authed ->
@@ -240,7 +240,7 @@ object BiometricHelper {
         "OK:" + Base64.encodeToString(plaintext, Base64.NO_WRAP)
       }
     } catch (e: Throwable) {
-      "ERR:Erro ao decifrar chave biométrica: ${e.message ?: e.javaClass.simpleName}"
+      "ERR:" + AppText.t("Erro ao decifrar chave biométrica: ", "Error decrypting the biometrics key: ") + (e.message ?: e.javaClass.simpleName)
     }
   }
 }

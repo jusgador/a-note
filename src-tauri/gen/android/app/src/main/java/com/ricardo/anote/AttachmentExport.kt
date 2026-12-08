@@ -20,7 +20,7 @@ import java.io.File
 object AttachmentExport {
   @JvmStatic
   fun saveToDownloads(fileName: String, mimeType: String, data: ByteArray): String {
-    val activity = MainActivity.current() ?: return "ERR:O aplicativo não está aberto."
+    val activity = MainActivity.current() ?: return "ERR:" + AppText.t("O aplicativo não está aberto.", "The app is not open.")
     val context = activity.applicationContext
     val name = safeName(fileName)
     val mime = mimeType.ifBlank { "application/octet-stream" }
@@ -35,10 +35,10 @@ object AttachmentExport {
           put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-          ?: return "ERR:O Android não criou o arquivo em Download."
+          ?: return "ERR:" + AppText.t("O Android não criou o arquivo em Download.", "Android did not create the file in Download.")
         try {
           val out = resolver.openOutputStream(uri)
-            ?: throw IllegalStateException("O Android não abriu o arquivo para gravação.")
+            ?: throw IllegalStateException(AppText.t("O Android não abriu o arquivo para gravação.", "Android did not open the file for writing."))
           out.use { it.write(data) }
           resolver.update(
             uri,
@@ -56,7 +56,7 @@ object AttachmentExport {
         "OK:${Environment.DIRECTORY_DOWNLOADS}/$saved"
       } else {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-          ?: return "ERR:O armazenamento do aparelho não está disponível."
+          ?: return "ERR:" + AppText.t("O armazenamento do aparelho não está disponível.", "The device storage is not available.")
         dir.mkdirs()
         val target = uniqueFile(dir, name)
         target.writeBytes(data)
