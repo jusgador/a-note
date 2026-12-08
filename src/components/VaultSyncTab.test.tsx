@@ -358,3 +358,23 @@ describe("copies of the vault the app refused", () => {
     expect(el.textContent).toContain("Este arquivo não está mais na pasta do cofre.");
   });
 });
+
+describe("the cloud of a vault that was replaced by a new one", () => {
+  const labels = () => [...el.querySelectorAll("button")].map((b) => b.textContent?.trim());
+
+  it("is not offered a cloud: that belongs to the new vault", async () => {
+    await render({ ...vaultWith(null), retired: true });
+
+    expect(labels()).not.toContain("Guardar também numa nuvem");
+    expect(el.textContent).toContain("ligue a sincronização no cofre novo");
+  });
+
+  it("keeps syncing where it already was, so the other devices learn of it, but does not move", async () => {
+    await render({ ...vaultWith(linkTo(GOOGLE_FOLDER)), retired: true });
+
+    expect(labels()).toContain("Sincronizar agora");
+    expect(labels()).toContain("Parar de sincronizar");
+    expect(labels()).not.toContain("Trocar de nuvem");
+    expect(el.textContent).toContain("ligue a sincronização no cofre novo");
+  });
+});

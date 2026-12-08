@@ -501,14 +501,21 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
         <input
           type="password"
           value={newPassword}
-          onChange={(e) => setNewPassword(e.target.value)}
+          onChange={(e) => {
+            setNewPassword(e.target.value);
+            // What was wrong with the last attempt no longer describes what is being typed
+            setSecErr(null);
+          }}
           placeholder={t("Nova senha-mestra", "New master password")}
           className="px-3 py-1.5 rounded-lg border border-[#d6cfc2] text-xs"
         />
         <input
           type="password"
           value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
+          onChange={(e) => {
+            setConfirmPassword(e.target.value);
+            setSecErr(null);
+          }}
           placeholder={t("Confirmar senha", "Confirm password")}
           className="px-3 py-1.5 rounded-lg border border-[#d6cfc2] text-xs"
         />

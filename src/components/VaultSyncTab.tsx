@@ -313,6 +313,23 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
   };
 
   const renderCloudHome = () => {
+    if (!link && vault.retired) {
+      // A vault replaced by a new one is not offered a cloud: that would send out the old key's copy
+      return (
+        <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-2.5 text-xs">
+          <div className="flex items-center gap-2 font-bold text-[#292524]">
+            <HardDrive className="w-4 h-4 text-[#57534e]" />
+            {t("Só neste aparelho", "Only on this device")}
+          </div>
+          <p className="text-[#57534e]">
+            {t(
+              "Este cofre foi substituído por outro com chave nova e fica só para conferência. Para guardar as notas numa nuvem, ligue a sincronização no cofre novo.",
+              "This vault was replaced by a new one with a new key and stays only to be checked. To keep the notes in a cloud, turn sync on in the new vault."
+            )}
+          </p>
+        </div>
+      );
+    }
     if (!link) {
       return (
         <div className="p-3.5 rounded-lg bg-white border border-[#d6cfc2] space-y-2.5 text-xs">
@@ -388,6 +405,14 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
             {formatDate(link.lastSyncedAt)}
           </p>
         )}
+        {vault.retired && (
+          <p>
+            {t(
+              "Este cofre foi substituído por outro com chave nova. A sincronização dele continua para que os outros aparelhos saibam da troca; para guardar as notas numa nuvem, ligue a sincronização no cofre novo.",
+              "This vault was replaced by a new one with a new key. Its sync goes on so that the other devices learn of the replacement; to keep the notes in a cloud, turn sync on in the new vault."
+            )}
+          </p>
+        )}
         {link.hasUnsentChanges && (
           <p data-unsent-changes className="font-bold text-amber-800">
             {t(
@@ -420,15 +445,17 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
               {busyAction === "sync-now" ? t("Sincronizando...", "Syncing...") : t("Sincronizar agora", "Sync now")}
             </button>
           )}
-          <button
-            type="button"
-            disabled={busy || picking}
-            onClick={() => setPicking(true)}
-            className={PLAIN_BUTTON}
-          >
-            <Cloud className="w-3.5 h-3.5" />
-            {t("Trocar de nuvem", "Switch cloud")}
-          </button>
+          {!vault.retired && (
+            <button
+              type="button"
+              disabled={busy || picking}
+              onClick={() => setPicking(true)}
+              className={PLAIN_BUTTON}
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              {t("Trocar de nuvem", "Switch cloud")}
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}

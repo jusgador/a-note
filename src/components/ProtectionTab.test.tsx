@@ -250,6 +250,16 @@ describe("ProtectionTab", () => {
     expect(keyReplaced).not.toHaveBeenCalled();
   });
 
+  it("drops the complaint about the password once another one is typed", async () => {
+    await render(vaultWith({ keySlotKinds: ["password", "recoveryKey"] }));
+    await click("Trocar senha");
+    expect(el.textContent).toContain("A senha deve ter pelo menos 4 caracteres.");
+
+    await type("Nova senha-mestra", "uma senha bem longa");
+
+    expect(el.textContent).not.toContain("A senha deve ter pelo menos 4 caracteres.");
+  });
+
   it("offers nothing to change in a vault that was replaced", async () => {
     await render(vaultWith({ retired: true }));
     expect(el.textContent).toContain("Cofre substituído");
