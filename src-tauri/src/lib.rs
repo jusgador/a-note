@@ -348,6 +348,7 @@ pub fn run() {
             commands::enable_vault_encryption,
             commands::change_vault_password,
             commands::regenerate_recovery_key,
+            commands::replace_vault_key,
             commands::get_settings,
             commands::save_settings,
             commands::get_shortcut_statuses,

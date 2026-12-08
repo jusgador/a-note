@@ -78,6 +78,11 @@ interface SettingsModalProps {
   onSelectVault: (vaultId: string) => void;
   onEncryptionEnabled: (vault: VaultSummary, recoveryKey: string, passwordless: boolean) => void;
   onRecoveryKeyRegenerated: (vault: VaultSummary, recoveryKey: string) => void;
+  onVaultKeyReplaced: (
+    newVault: VaultSummary,
+    recoveryKey: string,
+    info: { passwordless: boolean; oldVaultName: string }
+  ) => void;
   onVaultsChanged: (preferredVaultId?: string) => void;
   onOpenImportBackupModal: () => void;
   onClose: () => void;
@@ -148,6 +153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSelectVault,
   onEncryptionEnabled,
   onRecoveryKeyRegenerated,
+  onVaultKeyReplaced,
   onVaultsChanged,
   onOpenImportBackupModal,
   onClose,
@@ -1309,6 +1315,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onAutoLockChange={handleAutoLockChange}
               onEncryptionEnabled={onEncryptionEnabled}
               onRecoveryKeyRegenerated={onRecoveryKeyRegenerated}
+              onVaultKeyReplaced={onVaultKeyReplaced}
               onVaultsChanged={() => onVaultsChanged(activeVault?.id)}
             />
           )}

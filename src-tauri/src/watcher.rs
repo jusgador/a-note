@@ -192,6 +192,7 @@ pub fn trigger_external_merge(app: &AppHandle, vault_id: &str) {
 
     if let Some(report) = report_opt {
         background::notify_removed_notes(app, vault_id, &report.removed_note_ids);
+        background::notify_vault_retired(app, vault_id, &report);
         let _ = app.emit(
             "vault:notes-reloaded",
             VaultNotesReloadedEvent {

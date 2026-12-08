@@ -172,6 +172,8 @@ export default function App() {
     passwordless?: boolean;
     /** A new key replacing the one the vault had. */
     replaced?: boolean;
+    /** The key of a new vault that has just taken the place of `oldVaultName`. */
+    keyReplaced?: { oldVaultName: string };
   } | null>(null);
   const [pendingSetup, setPendingSetup] = useState<{
     vaultId: string;
@@ -199,6 +201,15 @@ export default function App() {
   const activeVault = useMemo(
     () => vaults.find((v) => v.id === activeVaultId) ?? null,
     [vaults, activeVaultId]
+  );
+
+  /** The vault that took the place of the open one, when it is on this device. */
+  const replacementVault = useMemo(
+    () =>
+      activeVault?.retired && activeVault.replacedBy
+        ? vaults.find((v) => v.id === activeVault.replacedBy) ?? null
+        : null,
+    [vaults, activeVault]
   );
 
   const refreshVaults = useCallback(async (preferredId?: string | null) => {
@@ -362,6 +373,7 @@ export default function App() {
     let unlistenCloudStatus: (() => void) | undefined;
     let unlistenUnsent: (() => void) | undefined;
     let unlistenRefused: (() => void) | undefined;
+    let unlistenRetired: (() => void) | undefined;
 
     api
       .onTrayEvent("tray:new-note", () => {
@@ -518,6 +530,18 @@ export default function App() {
       })
       .then((fn) => (unlistenRefused = fn));
 
+    api
+      .onVaultRetired(() => {
+        void refreshVaults();
+        setToastMsg(
+          tRef.current(
+            "Um cofre foi substituído por outro com chave nova em outro aparelho. Ele não aceita mais alterações: traga o cofre novo.",
+            "A vault was replaced by a new one with a new key on another device. It takes no more changes: bring the new vault."
+          )
+        );
+      })
+      .then((fn) => (unlistenRetired = fn));
+
     return () => {
       unlistenNew?.();
       unlistenLock?.();
@@ -532,6 +556,7 @@ export default function App() {
       unlistenCloudStatus?.();
       unlistenUnsent?.();
       unlistenRefused?.();
+      unlistenRetired?.();
     };
   }, [createNewNote, refreshVaults, loadNotes, activeVaultId]);
 
@@ -1650,6 +1675,16 @@ export default function App() {
                       <span className="truncate">{v.name}</span>
                     </span>
                     <span className="flex items-center gap-1 shrink-0">
+                      {v.retired && (
+                        <span
+                          title={t(
+                            "Cofre substituído por outro com chave nova: só para conferência",
+                            "Vault replaced by a new one with a new key: only to be checked"
+                          )}
+                        >
+                          <Archive className="w-3 h-3 opacity-70" />
+                        </span>
+                      )}
                       {(v.refusedCopies?.length ?? 0) > 0 && (
                         <span
                           title={t(
@@ -1977,7 +2012,7 @@ export default function App() {
               </button>
             )}
 
-            {activeVault?.unlocked && section !== "trash" && (
+            {activeVault?.unlocked && !activeVault.retired && section !== "trash" && (
               <>
                 {!isMobile && (
                   <button
@@ -2011,6 +2046,26 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {activeVault?.retired && (
+          <div
+            role="status"
+            className="px-4 py-2 bg-amber-100 border-b border-amber-300 text-xs text-[#422006] flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+            <span>
+              {replacementVault
+                ? t(
+                    `Este cofre foi substituído por "${replacementVault.name}", que tem chave nova. Ele fica só para conferência e não aceita alterações. Depois de conferir o novo, apague este.`,
+                    `This vault was replaced by "${replacementVault.name}", which has a new key. It stays only to be checked and takes no changes. Once you have checked the new one, delete this one.`
+                  )
+                : t(
+                    "Este cofre foi substituído por outro com chave nova e não aceita mais alterações. O cofre novo ainda não está neste aparelho: traga-o por + Adicionar cofre (da nuvem, de um computador pareado ou de um backup) e abra-o com a senha nova.",
+                    "This vault was replaced by a new one with a new key and takes no more changes. The new vault is not on this device yet: bring it with + Add vault (from the cloud, a paired computer or a backup) and open it with the new password."
+                  )}
+            </span>
+          </div>
+        )}
 
         {/* Workspace Body */}
         {!activeVault ? (
@@ -2102,7 +2157,7 @@ export default function App() {
             )}
 
             {/* Quick composer bar in Notes view */}
-            {section === "notes" && (
+            {section === "notes" && !activeVault.retired && (
               <button
                 onClick={createNewNote}
                 className={`w-full max-w-xl mx-auto flex items-center justify-between px-4 py-3 rounded-lg border text-xs transition ${
@@ -2228,7 +2283,7 @@ export default function App() {
       </main>
 
       {/* Mobile Floating Action Button (+) for thumb-friendly quick note capture */}
-      {activeVault?.unlocked && section !== "trash" && !editingNote && !showSettings && (
+      {activeVault?.unlocked && !activeVault.retired && section !== "trash" && !editingNote && !showSettings && (
         <button
           type="button"
           onClick={createNewNote}
@@ -2298,6 +2353,7 @@ export default function App() {
           recoveryKey={pendingRecovery.recoveryKey}
           passwordless={pendingRecovery.passwordless ?? Boolean(pendingRecovery.setupVaultId)}
           replaced={pendingRecovery.replaced}
+          keyReplaced={pendingRecovery.keyReplaced}
           isMobile={isMobile}
           onConfirm={() => {
             if (pendingRecovery.setupVaultId) {
@@ -2460,6 +2516,21 @@ export default function App() {
               recoveryKey,
               passwordless: !vault.keySlotKinds.includes("password"),
               replaced: true,
+            });
+          }}
+          onVaultKeyReplaced={(newVault, recoveryKey, info) => {
+            setShowSettings(false);
+            setEditingNote(null);
+            setSelectedTag(null);
+            setSection("notes");
+            void refreshVaults(newVault.id);
+            void loadNotes(newVault.id);
+            setPendingRecovery({
+              vaultName: newVault.name,
+              recoveryKey,
+              setupVaultId: info.passwordless ? newVault.id : undefined,
+              passwordless: info.passwordless,
+              keyReplaced: { oldVaultName: info.oldVaultName },
             });
           }}
           onVaultsChanged={(preferredId) => {

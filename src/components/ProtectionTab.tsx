@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Timer,
   Trash2,
@@ -32,6 +33,13 @@ interface ProtectionTabProps {
   onEncryptionEnabled: (vault: VaultSummary, recoveryKey: string, passwordless: boolean) => void;
   /** A new Recovery Key was made: it must be shown once. */
   onRecoveryKeyRegenerated: (vault: VaultSummary, recoveryKey: string) => void;
+  /** The vault's key was replaced: `newVault` took its place and its Recovery Key must be
+   *  shown once. With no password, the user goes on to add the method used day to day. */
+  onVaultKeyReplaced: (
+    newVault: VaultSummary,
+    recoveryKey: string,
+    info: { passwordless: boolean; oldVaultName: string }
+  ) => void;
   onVaultsChanged: () => void;
 }
 
@@ -65,6 +73,7 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
   onAutoLockChange,
   onEncryptionEnabled,
   onRecoveryKeyRegenerated,
+  onVaultKeyReplaced,
   onVaultsChanged,
 }) => {
   const { t, locale } = useI18n();
@@ -183,6 +192,103 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
       setConfirmPassword("");
       onVaultsChanged();
       await reloadSlots();
+    } catch (err) {
+      setSecErr(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Replaces the key that locks the notes, which changing the password alone does not do:
+   *  a new vault with a new key takes this one's place. */
+  const handleReplaceKey = async (passwordless: boolean) => {
+    if (!open) return;
+    setSecErr(null);
+    setSecMsg(null);
+    if (!passwordless && !checkNewPassword()) return;
+    const others = slots.some((s) => s.kind !== "password" && s.kind !== "recoveryKey");
+    const confirmed = await confirmDialog(
+      t,
+      [
+        passwordless
+          ? t(`Trocar a chave do cofre "${open.name}"?`, `Replace the key of the vault "${open.name}"?`)
+          : t(
+              `Trocar a senha e a chave do cofre "${open.name}"?`,
+              `Change the password and replace the key of the vault "${open.name}"?`
+            ),
+        "",
+        passwordless
+          ? t(
+              "O A Note cria um cofre novo com as mesmas notas e anexos, que só abre com uma nova Chave de Recuperação.",
+              "A Note creates a new vault with the same notes and attachments, which only opens with a new Recovery Key."
+            )
+          : t(
+              "O A Note cria um cofre novo com as mesmas notas e anexos, que só abre com a senha nova e com uma nova Chave de Recuperação.",
+              "A Note creates a new vault with the same notes and attachments, which only opens with the new password and a new Recovery Key."
+            ),
+        others
+          ? t(
+              "As outras formas de abrir (arquivo-chave, chave física, biometria) não passam para o cofre novo: cadastre-as de novo nele.",
+              "The other ways to open (keyfile, security key, biometrics) do not go to the new vault: add them to it again."
+            )
+          : null,
+        t(
+          "A sincronização precisa ser ligada de novo no cofre novo, e os outros aparelhos precisam trazê-lo.",
+          "Sync has to be turned on again in the new vault, and the other devices have to bring it."
+        ),
+        t(
+          "Este cofre fica na lista, só para conferência, e não aceita mais alterações. Nada é apagado.",
+          "This vault stays in the list, only to be checked, and takes no more changes. Nothing is deleted."
+        ),
+        "",
+        t(
+          "Antes de continuar, sincronize os outros aparelhos: o que estiver só neles não vai para o cofre novo.",
+          "Before going on, sync the other devices: what is only on them does not go to the new vault."
+        ),
+      ]
+        .filter((line) => line !== null)
+        .join("\n"),
+      t("Trocar a chave", "Replace the key")
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const password = passwordless ? null : newPassword;
+      let res = await api.replaceVaultKey(open.id, password);
+      if (!res.summary && res.brokenAttachments.length > 0) {
+        const shown = res.brokenAttachments
+          .slice(0, 8)
+          .map((b) => `- ${b.filename} (${b.noteTitle || t("nota sem título", "untitled note")})`);
+        if (res.brokenAttachments.length > shown.length) shown.push("- ...");
+        const goOn = await confirmDialog(
+          t,
+          [
+            t(
+              `${res.brokenAttachments.length} anexo(s) não puderam ser copiados: o arquivo falta neste aparelho ou está danificado.`,
+              `${res.brokenAttachments.length} attachment(s) could not be copied: the file is missing on this device or is damaged.`
+            ),
+            ...shown,
+            "",
+            t(
+              "Nada foi alterado. Se eles estiverem na nuvem ou em outro aparelho, cancele e sincronize primeiro. Continuar sem esses anexos?",
+              "Nothing was changed. If they are in the cloud or on another device, cancel and sync first. Go on without these attachments?"
+            ),
+          ].join("\n"),
+          t("Continuar sem eles", "Go on without them")
+        );
+        if (!goOn) return;
+        res = await api.replaceVaultKey(open.id, password, true);
+      }
+      if (!res.summary || !res.recoveryKey) {
+        setSecErr(t("O cofre novo não foi criado.", "The new vault was not created."));
+        return;
+      }
+      setNewPassword("");
+      setConfirmPassword("");
+      onVaultKeyReplaced(res.summary, res.recoveryKey, {
+        passwordless,
+        oldVaultName: res.oldVaultName ?? open.name,
+      });
     } catch (err) {
       setSecErr(String(err));
     } finally {
@@ -498,8 +604,24 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
         </section>
       )}
 
+      {/* A vault replaced by a new one: nothing to change in it */}
+      {open && open.encrypted && open.retired && (
+        <section className="space-y-3">
+          <h3 className={SECTION_TITLE}>
+            <ShieldAlert className="w-4 h-4 text-amber-700" />
+            {t("Cofre substituído", "Replaced vault")}
+          </h3>
+          <p className={`${CARD} text-xs text-[#57534e]`}>
+            {t(
+              "Este cofre foi substituído por outro com chave nova. Ele fica só para conferência: não aceita alterações, e as formas de abri-lo não mudam mais. Depois de conferir o cofre novo, apague este.",
+              "This vault was replaced by a new one with a new key. It stays only to be checked: it takes no changes, and its ways to open no longer change. Once you have checked the new vault, delete this one."
+            )}
+          </p>
+        </section>
+      )}
+
       {/* 2. An encrypted vault: the ways to open it */}
-      {open && open.encrypted && (
+      {open && open.encrypted && !open.retired && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className={SECTION_TITLE}>
@@ -684,6 +806,39 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
                 ? t("Trocar senha", "Change password")
                 : t("Adicionar senha", "Add password")}
             </button>
+
+            {/* The other option: the password alone does not shut out who already had it */}
+            <div className="pt-3 border-t border-[#e7e0d3] space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                <ShieldAlert className="w-4 h-4 text-rose-600" />
+                {hasPassword
+                  ? t("Alguém pode ter descoberto a senha?", "Could someone have found out the password?")
+                  : t("Alguém pode ter uma das formas de abrir?", "Could someone have one of the ways to open?")}
+              </div>
+              <p className="text-[11px] text-[#57534e]">
+                {hasPassword
+                  ? t(
+                      "Trocar só a senha não protege contra quem já tinha a senha antiga e uma cópia do cofre. Para isso é preciso trocar também a chave que tranca as notas: o A Note cria um cofre novo com chave nova, copia as notas e os anexos conferindo um a um, e aposenta este. Digite a senha nova acima.",
+                      "Changing only the password does not protect against someone who already had the old password and a copy of the vault. That takes replacing the key that locks the notes too: A Note creates a new vault with a new key, copies the notes and attachments checking each one, and retires this one. Type the new password above."
+                    )
+                  : t(
+                      "Remover uma forma de abrir não protege contra quem já a tinha e uma cópia do cofre. Para isso é preciso trocar a chave que tranca as notas: o A Note cria um cofre novo com chave nova, copia as notas e os anexos conferindo um a um, e aposenta este. O cofre novo nasce só com uma nova Chave de Recuperação.",
+                      "Removing a way to open does not protect against someone who already had it and a copy of the vault. That takes replacing the key that locks the notes: A Note creates a new vault with a new key, copies the notes and attachments checking each one, and retires this one. The new vault starts with a new Recovery Key alone."
+                    )}
+              </p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleReplaceKey(!hasPassword)}
+                className="px-3.5 py-1.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-900 text-xs font-bold disabled:opacity-50"
+              >
+                {busy
+                  ? t("Aguarde...", "Please wait...")
+                  : hasPassword
+                  ? t("Trocar a senha e a chave do cofre", "Change the password and the vault key")
+                  : t("Trocar a chave do cofre", "Replace the vault key")}
+              </button>
+            </div>
           </form>
 
           {/* Keyfile */}

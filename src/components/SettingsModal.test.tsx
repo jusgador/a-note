@@ -38,6 +38,7 @@ const render = async (
         onSelectVault={selected as never}
         onEncryptionEnabled={() => {}}
         onRecoveryKeyRegenerated={() => {}}
+        onVaultKeyReplaced={() => {}}
         onVaultsChanged={() => {}}
         onOpenImportBackupModal={() => {}}
         onClose={closed as never}

@@ -260,6 +260,26 @@ export interface VaultSummary {
   lanSync?: LanSyncConfig | null;
   /** Unencrypted copies of this vault the app refused, left in its folder. */
   refusedCopies?: string[];
+  /** The vault was replaced by a new one with a new key and no longer takes changes. */
+  retired?: boolean;
+  /** Id of the vault that replaced it, when known. */
+  replacedBy?: string | null;
+}
+
+/** An attachment that could not be taken to the new vault (missing here, or damaged). */
+export interface BrokenAttachment {
+  noteTitle: string;
+  filename: string;
+}
+
+/** Answer of `replaceVaultKey`. Without `summary`, nothing was created: `brokenAttachments`
+ *  lists the attachments that stopped it. */
+export interface ReplaceVaultKeyResponse {
+  summary: VaultSummary | null;
+  recoveryKey: string | null;
+  oldVaultName: string | null;
+  attachmentsCopied: number;
+  brokenAttachments: BrokenAttachment[];
 }
 
 export interface CreateVaultResponse {

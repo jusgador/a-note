@@ -581,6 +581,7 @@ impl SyncDone {
     /// Notify main board (if awake) & floating stickies if anything changed.
     fn announce(&self, app: &AppHandle, vault_id: &str, source_label: &str) {
         let report = &self.report;
+        notify_vault_retired(app, vault_id, report);
         let removed = report.removed_note_ids.len();
         if report.notes_added == 0
             && report.notes_updated == 0
@@ -817,6 +818,7 @@ async fn find_computer(app: AppHandle, vault_id: String, cfg: LanSyncConfig) -> 
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn announce_remote_merge(app: &AppHandle, vault_id: &str, report: &SyncMergeReport) {
     notify_removed_notes(app, vault_id, &report.removed_note_ids);
+    notify_vault_retired(app, vault_id, report);
     let removed = report.removed_note_ids.len();
     if report.notes_added == 0
         && report.notes_updated == 0
@@ -942,6 +944,14 @@ pub fn notify_removed_notes(app: &AppHandle, vault_id: &str, note_ids: &[String]
 }
 
 /// Reacts to a vault that stopped being unlocked during a merge because another device encrypted it.
+/// Tells the window that a merge brought the news that this vault was replaced by a new one
+/// with a new key on another device: it no longer takes changes here either.
+pub fn notify_vault_retired(app: &AppHandle, vault_id: &str, report: &SyncMergeReport) {
+    if report.became_retired {
+        let _ = app.emit("vault:retired", vault_id.to_string());
+    }
+}
+
 pub fn notify_vault_locked_by_sync(app: &AppHandle, vault_id: &str) {
     if let Some(state) = app.try_state::<AppState>() {
         state.watcher.unwatch_vault(vault_id);

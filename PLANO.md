@@ -31,6 +31,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * **Orçamento por tentativa (06/12/2026):** uma tentativa de desbloqueio gasta no máximo o dobro do slot mais caro aceito (≈ 21 derivações no custo atual, `UNLOCK_BUDGET`); slots fora dos limites nem entram. Com 31 slots forjados no teto, uma senha errada passou de 44 s para 1,7 s no PC e de 35 s para 1,2 s no celular.
   * **Cofre criptografado sem senha (0.2.5):** modo "Chave física ou biometria" na criação. Nasce só com a Chave de Recuperação (160 bits desde a 0.2.5; as de 120 bits continuam valendo) e recebe em seguida FIDO2 ou Windows Hello. O último método que funciona fora do aparelho não pode ser removido.
   * **FIDO2 (0.2.5):** cada slot grava se o PIN da chave é exigido (`fido2RequiresPin`) e é sempre consultado do mesmo jeito; um cofre com várias chaves é destravado com um único pedido ao Windows.
+  * **Troca da chave dos dados (08/12/2026):** trocar a senha ou remover uma forma de abrir não troca a DEK. Para o caso de senha descoberta há "Trocar a senha e a chave do cofre": um cofre novo, com DEK nova, toma o lugar do antigo, que fica aposentado (`VaultPayload::retired`, gravado como schema 4). Detalhes na seção 4.
   * **Tokens OAuth:** desconectar o Google Drive revoga o *refresh token* no Google (0.2.5).
   * Metadados (títulos, tags, nomes de anexos) permanecem cifrados.
 * **Atalhos Globais:** 100% personalizáveis, desativáveis individualmente e com detecção de conflitos no Windows.
@@ -176,6 +177,20 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Conferido sem defeito:** post-it de cofre trancado some ao trancar (bloqueio automático, cadeado e "trancar todos") e volta recolhido ao destravar; restaurar backup com o nome sugerido não sobrescreve o cofre original.
 * **Decidido deixar como está:** excluir nota da Lixeira sem confirmação; a senha digitada em Proteção some ao trocar de aba (nada salvo se perde).
 * **Observar no uso:** post-it ancorado que às vezes não se recolhe depois de reabrir o app; janela "Abrir" do Anexar arquivo que abriu recolhida uma vez.
+
+### ✅ Trocar a chave do cofre (08/12/2026)
+* **Antes:** o cofre tem uma chave de dados única (DEK), e cada forma de abrir guarda essa chave cifrada com o próprio segredo. Trocar a senha, gerar outra Chave de Recuperação ou remover uma forma de abrir só mexia nessas guardas. Quem tinha a senha antiga e uma cópia antiga do `vault.snote` tirava dela a DEK e continuava lendo as versões novas e os anexos novos, e podia forjar o cofre (inclusive trancar o dono para fora).
+* **O que outras ferramentas fazem:** sem servidor central (VeraCrypt, Cryptomator, Obsidian Sync), a orientação é criar um cofre novo e mover tudo; com servidor (Bitwarden), há a opção de trocar a chave no mesmo lugar, com o aviso de que um aparelho com a chave velha corrompe os dados. O A Note não tem servidor: saída escolhida pelo dono, cofre novo.
+* **Agora:** em Configurações > Proteção, junto de "Trocar senha", há "Trocar a senha e a chave do cofre" (num cofre sem senha, "Trocar a chave do cofre"). O app (`VaultManager::replace_vault_key`):
+  * cria uma pasta ao lado da do cofre (mesmo nome mais a data e a hora) com um cofre de id novo e DEK nova;
+  * copia as notas e, de cada anexo, decifra com a chave velha, confere o SHA-256 com o nome, cifra com a chave nova, grava e relê do disco para conferir; no fim reabre o arquivo novo com a Chave de Recuperação nova e compara as notas;
+  * não leva nenhuma forma de abrir: o cofre novo nasce com a senha nova (recusada se abrir alguma guarda de senha do antigo) e uma Chave de Recuperação nova;
+  * para e não cria nada se algum anexo faltar no aparelho ou não conferir; a tela lista quais e pergunta se continua sem eles;
+  * dá ao cofre novo o nome e os post-its do antigo, que vira "Nome (antigo)" e fica **aposentado**.
+* **Cofre aposentado:** a marca `retired` fica dentro do conteúdo cifrado, com o id do cofre novo. Nenhum aparelho grava mais nele (notas, anexos, formas de abrir); ler continua possível, para conferir e apagar. A marca chega aos outros aparelhos pela sincronização (nuvem, rede local ou pasta) e nenhuma junção a desfaz, nem uma cópia sem criptografia aceita na janela logo após ativar a criptografia. Um cofre aposentado é gravado com o número de formato 4, para que versões que não conhecem a marca (até a 0.2.7) se recusem a abri-lo em vez de apagá-la e continuar escrevendo com a chave velha; os outros cofres continuam no formato 3. O que um aparelho escreveu antes de saber ainda chega ao cofre antigo, onde pode ser visto.
+* **Na tela:** aviso no topo do cofre aposentado (com o nome do novo, ou dizendo para trazê-lo), ícone na lista de cofres, sem botão de nota nova; a Chave de Recuperação do cofre novo aparece uma vez, com o que falta fazer: ligar a sincronização nele, trazê-lo nos outros aparelhos, recadastrar as outras formas de abrir, apagar o antigo e as cópias dele, e trocar as senhas que as notas guardavam.
+* **Testado:** 10 testes novos em `vault_security_tests.rs` (168 no Rust) e 9 em `ProtectionTab.test.tsx` (134 no front).
+* **Limites:** nada do antigo é apagado sozinho, nem na nuvem; a sincronização do cofre novo é ligada à mão; o que estiver só em outro aparelho na hora da troca não vai para o cofre novo (fica no antigo, visível); o que já foi copiado por outra pessoa continua legível para ela.
 
 ### ✅ Anexo removido some de verdade (08/12/2026)
 * **Antes:** tirar um anexo de uma nota que continua existindo deixava o arquivo cifrado na pasta `blobs` e na nuvem para sempre; e, se o app caísse entre gravar o cofre sem uma nota excluída e apagar os anexos dela, eles também ficavam.

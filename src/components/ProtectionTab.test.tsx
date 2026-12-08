@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
-import type { KeySlotInfo, KeySlotKind, VaultSummary } from "../types";
+import { confirmDialog } from "../dialogs";
+import type { KeySlotInfo, KeySlotKind, ReplaceVaultKeyResponse, VaultSummary } from "../types";
 import { ProtectionTab } from "./ProtectionTab";
 
 vi.mock("../dialogs", () => ({ confirmDialog: vi.fn(async () => true) }));
@@ -20,6 +21,7 @@ let root: Root;
 let el: HTMLDivElement;
 let encrypted: ReturnType<typeof vi.fn>;
 let regenerated: ReturnType<typeof vi.fn>;
+let keyReplaced: ReturnType<typeof vi.fn>;
 let autoLock: ReturnType<typeof vi.fn>;
 
 const render = async (
@@ -37,6 +39,7 @@ const render = async (
         onAutoLockChange={autoLock as never}
         onEncryptionEnabled={encrypted as never}
         onRecoveryKeyRegenerated={regenerated as never}
+        onVaultKeyReplaced={keyReplaced as never}
         onVaultsChanged={() => {}}
       />
     )
@@ -49,6 +52,27 @@ const button = (label: string) => {
   return found;
 };
 const click = (label: string) => act(async () => button(label).click());
+const type = (placeholder: string, value: string) =>
+  act(async () => {
+    const input = el.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`);
+    if (!input) throw new Error(`no field ${placeholder}`);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const typeNewPassword = async (password: string, confirmation = password) => {
+  await type("Nova senha-mestra", password);
+  await type("Confirmar senha", confirmation);
+};
+
+const NEW_VAULT = { id: "v2", name: "Pessoal", encrypted: true, unlocked: true, keySlotKinds: [] } as unknown as VaultSummary;
+const replacedBy = (extra: Partial<ReplaceVaultKeyResponse> = {}): ReplaceVaultKeyResponse => ({
+  summary: NEW_VAULT,
+  recoveryKey: "ANOTE-NEW-VAULT",
+  oldVaultName: "Pessoal (antigo)",
+  attachmentsCopied: 0,
+  brokenAttachments: [],
+  ...extra,
+});
 
 beforeEach(() => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("pt-BR");
@@ -56,7 +80,10 @@ beforeEach(() => {
   vi.spyOn(api, "getAuthCapabilities").mockRejectedValue("outside the app");
   encrypted = vi.fn();
   regenerated = vi.fn();
+  keyReplaced = vi.fn();
   autoLock = vi.fn();
+  vi.mocked(confirmDialog).mockClear();
+  vi.mocked(confirmDialog).mockResolvedValue(true);
   el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -122,5 +149,111 @@ describe("ProtectionTab", () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(autoLock).toHaveBeenCalledWith(30);
+  });
+
+  it("says that changing only the password does not shut out who already had it", async () => {
+    await render(vaultWith({}));
+    expect(el.textContent).toContain("Alguém pode ter descoberto a senha?");
+    expect(el.textContent).toContain(
+      "Trocar só a senha não protege contra quem já tinha a senha antiga e uma cópia do cofre"
+    );
+  });
+
+  it("replaces the vault key along with the password and hands over the new vault", async () => {
+    const replace = vi.spyOn(api, "replaceVaultKey").mockResolvedValue(replacedBy());
+    const change = vi.spyOn(api, "changeVaultPassword").mockResolvedValue();
+    await render(vaultWith({}), ["password", "recoveryKey", "fido2Hmac"]);
+    await typeNewPassword("senha-nova-123");
+    await click("Trocar a senha e a chave do cofre");
+
+    const asked = vi.mocked(confirmDialog).mock.calls[0][1];
+    expect(asked).toContain('Trocar a senha e a chave do cofre "Pessoal"?');
+    expect(asked).toContain("As outras formas de abrir");
+    expect(asked).toContain("sincronize os outros aparelhos");
+    expect(replace).toHaveBeenCalledExactlyOnceWith("v1", "senha-nova-123");
+    expect(change).not.toHaveBeenCalled();
+    expect(keyReplaced).toHaveBeenCalledExactlyOnceWith(NEW_VAULT, "ANOTE-NEW-VAULT", {
+      passwordless: false,
+      oldVaultName: "Pessoal (antigo)",
+    });
+  });
+
+  it("does not replace the key without a new password typed twice", async () => {
+    const replace = vi.spyOn(api, "replaceVaultKey").mockResolvedValue(replacedBy());
+    await render(vaultWith({}));
+    await typeNewPassword("senha-nova-123", "outra-coisa");
+    await click("Trocar a senha e a chave do cofre");
+    expect(el.textContent).toContain("As senhas não conferem.");
+    expect(confirmDialog).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the replacement is not confirmed", async () => {
+    vi.mocked(confirmDialog).mockResolvedValue(false);
+    const replace = vi.spyOn(api, "replaceVaultKey").mockResolvedValue(replacedBy());
+    await render(vaultWith({}));
+    await typeNewPassword("senha-nova-123");
+    await click("Trocar a senha e a chave do cofre");
+    expect(replace).not.toHaveBeenCalled();
+    expect(keyReplaced).not.toHaveBeenCalled();
+  });
+
+  it("replaces the key of a vault without a password, which stays without one", async () => {
+    const replace = vi.spyOn(api, "replaceVaultKey").mockResolvedValue(replacedBy());
+    await render(vaultWith({}), ["fido2Hmac", "recoveryKey"]);
+    expect(el.textContent).toContain("Alguém pode ter uma das formas de abrir?");
+    await click("Trocar a chave do cofre");
+    expect(replace).toHaveBeenCalledExactlyOnceWith("v1", null);
+    expect(keyReplaced).toHaveBeenCalledWith(NEW_VAULT, "ANOTE-NEW-VAULT", {
+      passwordless: true,
+      oldVaultName: "Pessoal (antigo)",
+    });
+  });
+
+  it("names the attachments that cannot be copied and goes on only if allowed", async () => {
+    const broken = [{ noteTitle: "Recibos", filename: "nota-fiscal.pdf" }];
+    const replace = vi
+      .spyOn(api, "replaceVaultKey")
+      .mockResolvedValueOnce(replacedBy({ summary: null, recoveryKey: null, oldVaultName: null, brokenAttachments: broken }))
+      .mockResolvedValueOnce(replacedBy({ brokenAttachments: broken }));
+    await render(vaultWith({}));
+    await typeNewPassword("senha-nova-123");
+    await click("Trocar a senha e a chave do cofre");
+
+    const asked = vi.mocked(confirmDialog).mock.calls[1][1];
+    expect(asked).toContain("1 anexo(s) não puderam ser copiados");
+    expect(asked).toContain("- nota-fiscal.pdf (Recibos)");
+    expect(replace).toHaveBeenNthCalledWith(1, "v1", "senha-nova-123");
+    expect(replace).toHaveBeenNthCalledWith(2, "v1", "senha-nova-123", true);
+    expect(keyReplaced).toHaveBeenCalledOnce();
+  });
+
+  it("leaves everything as it was when the missing attachments are not accepted", async () => {
+    vi.mocked(confirmDialog).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const replace = vi.spyOn(api, "replaceVaultKey").mockResolvedValue(
+      replacedBy({ summary: null, recoveryKey: null, brokenAttachments: [{ noteTitle: "", filename: "foto.png" }] })
+    );
+    await render(vaultWith({}));
+    await typeNewPassword("senha-nova-123");
+    await click("Trocar a senha e a chave do cofre");
+    expect(vi.mocked(confirmDialog).mock.calls[1][1]).toContain("- foto.png (nota sem título)");
+    expect(replace).toHaveBeenCalledOnce();
+    expect(keyReplaced).not.toHaveBeenCalled();
+  });
+
+  it("shows the reason when the key cannot be replaced", async () => {
+    vi.spyOn(api, "replaceVaultKey").mockRejectedValue("A senha nova é igual à atual.");
+    await render(vaultWith({}));
+    await typeNewPassword("senha-nova-123");
+    await click("Trocar a senha e a chave do cofre");
+    expect(el.textContent).toContain("A senha nova é igual à atual.");
+    expect(keyReplaced).not.toHaveBeenCalled();
+  });
+
+  it("offers nothing to change in a vault that was replaced", async () => {
+    await render(vaultWith({ retired: true }));
+    expect(el.textContent).toContain("Cofre substituído");
+    expect(el.textContent).not.toContain("Formas de abrir este cofre");
+    expect(el.textContent).not.toContain("Trocar a senha-mestra");
   });
 });

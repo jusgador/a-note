@@ -11,6 +11,12 @@ pub const VAULT_MAGIC_V1: &str = "ANOTE_VAULT_V1";
 /// 3: key slots record their Argon2id cost (`KeySlot::kdf`). Versions that read only 2 would
 /// derive with the old cost, fail, and drop the field when saving, so they must refuse the file.
 pub const VAULT_SCHEMA_VERSION: u32 = 3;
+/// 4: the vault was replaced by a new one with a new key (`VaultPayload::retired`). Written only
+/// for such vaults, so that versions that do not know the mark refuse the file instead of
+/// dropping the mark and going on writing notes under the old key.
+pub const VAULT_SCHEMA_RETIRED: u32 = 4;
+/// Highest schema this version reads.
+pub const VAULT_SCHEMA_MAX: u32 = VAULT_SCHEMA_RETIRED;
 
 /// Whether this version of the app may read and write a given `vault.snote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +30,7 @@ pub enum VaultFormat {
 pub fn vault_format(magic: &str, version: u32) -> VaultFormat {
     if magic != VAULT_MAGIC && magic != VAULT_MAGIC_V1 {
         VaultFormat::NotAVault
-    } else if version > VAULT_SCHEMA_VERSION {
+    } else if version > VAULT_SCHEMA_MAX {
         VaultFormat::TooNew
     } else {
         VaultFormat::Supported
@@ -145,6 +151,32 @@ pub struct VaultPayload {
     /// them. Ignored by versions before it existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_attachments: Vec<RemovedAttachment>,
+    /// Set when the vault was replaced by a new one with a new key (`replace_vault_key`). It is
+    /// kept only to be checked and deleted: no device adds or changes anything in it any more.
+    /// Inside the encrypted payload, so only a holder of the vault key can set it, and a merge
+    /// never clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<RetiredVault>,
+}
+
+impl VaultPayload {
+    /// The schema this payload is written as: see `VAULT_SCHEMA_RETIRED`.
+    pub fn schema_version(&self) -> u32 {
+        if self.retired.is_some() {
+            VAULT_SCHEMA_RETIRED
+        } else {
+            VAULT_SCHEMA_VERSION
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetiredVault {
+    pub retired_at: String,
+    /// Id of the vault that took its place (the one written in that vault's own file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -435,6 +467,9 @@ pub struct SyncMergeReport {
     pub conflicts_created: usize,
     #[serde(default)]
     pub removed_note_ids: Vec<String>,
+    /// This merge is how this device learned that the vault was replaced by a new one.
+    #[serde(default)]
+    pub became_retired: bool,
     pub synced_at: String,
 }
 
@@ -518,9 +553,33 @@ pub struct VaultRegistryEntry {
     pub accept_open_remote: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_sync: Option<LanSyncConfig>,
+    /// What this device last saw of `VaultPayload::retired`, so that the list can say the vault
+    /// was replaced while it is locked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
 }
 
 impl VaultRegistryEntry {
+    /// A vault that has just entered the list: opened now, linked to nothing.
+    pub fn new(id: String, name: String, path: String, encrypted: bool) -> Self {
+        let now = chrono::Utc::now().to_rfc3339();
+        Self {
+            id,
+            name,
+            path,
+            encrypted,
+            created_at: now.clone(),
+            last_opened_at: now,
+            cloud_sync: None,
+            accept_open_remote: false,
+            lan_sync: None,
+            retired: false,
+            replaced_by: None,
+        }
+    }
+
     pub fn has_sync_link(&self) -> bool {
         self.cloud_sync.is_some() || self.lan_sync.is_some()
     }
@@ -583,6 +642,12 @@ pub struct VaultSummary {
     /// `vault::refused_copies_in`). The user is told: their edits did not reach the vault.
     #[serde(default)]
     pub refused_copies: Vec<String>,
+    /// The vault was replaced by a new one with a new key and no longer takes changes.
+    #[serde(default)]
+    pub retired: bool,
+    /// Id of the vault that replaced it, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -590,6 +655,31 @@ pub struct VaultSummary {
 pub struct CreateVaultResponse {
     pub summary: VaultSummary,
     pub recovery_key: Option<String>,
+}
+
+/// An attachment that could not be taken to the new vault: its file is missing here, does not
+/// decrypt, or is not the content its name says.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenAttachment {
+    pub note_title: String,
+    pub filename: String,
+}
+
+/// Result of `replace_vault_key`. When attachments could not be copied and the caller did not
+/// allow leaving them behind, nothing was created: `summary` is `None` and `broken_attachments`
+/// says which ones.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceVaultKeyResponse {
+    /// The new vault, already open.
+    pub summary: Option<VaultSummary>,
+    /// Its Recovery Key, to be shown once.
+    pub recovery_key: Option<String>,
+    /// Name the replaced vault now has in the list.
+    pub old_vault_name: Option<String>,
+    pub attachments_copied: usize,
+    pub broken_attachments: Vec<BrokenAttachment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -979,6 +1069,8 @@ mod tests {
             cloud_sync: None,
             accept_open_remote: false,
             lan_sync: None,
+            retired: false,
+            replaced_by: None,
         };
         assert!(!entry.has_sync_link() && !entry.syncs_automatically());
         assert_eq!(entry.periodic_sync_seconds(), 0);

@@ -464,12 +464,18 @@ fn open_cloud_copy_can_add_notes_but_never_delete_them_or_revoke_keys() {
             revoked_at: "2099-01-01T00:00:00+00:00".into(),
         })
         .collect();
+    payload.retired = Some(RetiredVault {
+        retired_at: "2099-01-01T00:00:00+00:00".into(),
+        replaced_by: Some("forjado".into()),
+    });
     let mut foreign_slot = env.key_slots[0].clone();
     foreign_slot.id = "forjado".into();
     forged.key_slots.push(foreign_slot);
 
     let outcome = a.merge(&serde_json::to_vec(&forged).unwrap()).unwrap();
     assert!(outcome.replace_remote);
+    assert!(!outcome.report.became_retired, "nor is the vault taken out of use");
+    assert!(a.mgr.create_quick_note(&a.id).is_ok());
     assert!(a.mgr.get_note(&a.id, "evil").is_ok(), "notes are still rescued");
     assert!(a.mgr.get_note(&a.id, &note.id).is_ok(), "nothing is deleted");
     assert!(blob.exists());
@@ -1073,7 +1079,7 @@ fn vault_saved_by_a_newer_version_is_never_opened_merged_or_overwritten() {
     let mut v = TestVault::new(Some(OLD_PASSWORD));
     let ours = v.file();
     let mut newer_env = v.envelope();
-    newer_env.version = VAULT_SCHEMA_VERSION + 1;
+    newer_env.version = VAULT_SCHEMA_MAX + 1;
     let newer = serde_json::to_vec(&newer_env).unwrap();
 
     // Cloud
@@ -1102,7 +1108,7 @@ fn newer_version_is_detected_even_if_the_file_header_claims_otherwise() {
         (uv.envelope.clone(), uv.dek.clone().unwrap())
     };
     let payload = VaultPayload {
-        version: VAULT_SCHEMA_VERSION + 1,
+        version: VAULT_SCHEMA_MAX + 1,
         vault_id: env.vault_id.clone(),
         updated_at: Utc::now().to_rfc3339(),
         ..Default::default()
@@ -1121,7 +1127,7 @@ fn newer_version_is_detected_even_if_the_file_header_claims_otherwise() {
 fn backup_made_by_a_newer_version_is_not_restored() {
     let v = TestVault::new(None);
     let mut env = v.envelope();
-    env.version = VAULT_SCHEMA_VERSION + 1;
+    env.version = VAULT_SCHEMA_MAX + 1;
     v.write_file(&env);
     let base = std::env::temp_dir().join(format!("anote_fmt_test_{}", Uuid::new_v4()));
     let archive = base.join("novo.sbackup");
@@ -1139,8 +1145,10 @@ fn unknown_files_are_not_taken_for_vaults() {
     assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V1\",\"version\":1}"), VaultFormat::Supported);
     assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":2}"), VaultFormat::Supported);
     assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":3}"), VaultFormat::Supported);
+    // A vault replaced by a new one (`VaultPayload::retired`)
+    assert_eq!(peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":4}"), VaultFormat::Supported);
     assert_eq!(
-        peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":4,\"futuro\":[1,2]}"),
+        peek_vault_format(b"{\"magic\":\"ANOTE_VAULT_V2\",\"version\":5,\"futuro\":[1,2]}"),
         VaultFormat::TooNew
     );
 }
@@ -1546,4 +1554,291 @@ fn new_recovery_key_reaches_other_devices() {
 fn an_open_vault_has_no_recovery_key_to_replace() {
     let mut v = TestVault::new(None);
     assert!(v.mgr.regenerate_recovery_key(&v.id).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// 12. Replacing the vault key: a new vault with a new key, the old one retired
+// ---------------------------------------------------------------------------
+
+/// A vault with a note and an attachment, replaced by a new one opened by `NEW_PASSWORD`.
+/// Returns the old vault (whose manager also holds the new one), the answer, the note and the
+/// attachment's content.
+fn replaced_vault() -> (TestVault, ReplaceVaultKeyResponse, Note, Vec<u8>) {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let mut note = v.first_note();
+    let content = b"anexo que precisa chegar ao cofre novo".to_vec();
+    v.attach(&mut note, &content);
+    let response = v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::Password(NEW_PASSWORD.into()), false)
+        .unwrap();
+    (v, response, note, content)
+}
+
+fn new_vault_of(response: &ReplaceVaultKeyResponse) -> VaultSummary {
+    response.summary.clone().expect("a new vault was created")
+}
+
+fn remove_new_vault(response: &ReplaceVaultKeyResponse) {
+    if let Some(new) = &response.summary {
+        let _ = fs::remove_dir_all(&new.path);
+    }
+}
+
+#[test]
+fn replacing_the_key_gives_a_new_vault_that_the_old_key_and_password_cannot_open() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let mut note = v.first_note();
+    let content = b"anexo que precisa chegar ao cofre novo".to_vec();
+    let old_blob = v.attach(&mut note, &content);
+    let old_dek = v.mgr.get_vault_dek_clone(&v.id).unwrap();
+    v.mgr
+        .upsert_sticky_state(StickyWindowState {
+            vault_id: v.id.clone(),
+            ..serde_json::from_value(serde_json::json!({ "vaultId": "", "noteId": note.id })).unwrap()
+        })
+        .unwrap();
+
+    let response = v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::Password(NEW_PASSWORD.into()), false)
+        .unwrap();
+    let new = new_vault_of(&response);
+    let recovery_key = response.recovery_key.clone().unwrap();
+    assert_eq!(response.attachments_copied, 1);
+    assert!(response.broken_attachments.is_empty());
+
+    // Another vault, in another folder, already open and holding the same notes
+    assert_ne!(new.id, v.id);
+    assert_ne!(PathBuf::from(&new.path), v.dir);
+    assert!(new.unlocked && new.encrypted && !new.retired);
+    assert_eq!(new.name, "Teste");
+    assert_eq!(v.mgr.registry.active_vault_id.as_deref(), Some(new.id.as_str()));
+    let copied = v.mgr.get_note(&new.id, &note.id).unwrap();
+    assert_eq!(copied, v.mgr.get_note(&v.id, &note.id).unwrap());
+    assert_eq!(v.mgr.read_blob_bytes(&new.id, &note.attachments[0].hash).unwrap(), content);
+    assert_eq!(v.mgr.get_sticky_state(&note.id).unwrap().vault_id, new.id, "post-its follow");
+
+    // The old key reads neither the notes nor the attachments of the new vault
+    let new_dir = PathBuf::from(&new.path);
+    let new_env: VaultFileEnvelope =
+        serde_json::from_slice(&fs::read(new_dir.join(VAULT_FILENAME)).unwrap()).unwrap();
+    assert_ne!(new_env.vault_id, v.envelope().vault_id);
+    assert!(decrypt_envelope_payload(&new_env, &old_dek).is_err());
+    let new_blob = new_dir.join(BLOBS_DIRNAME).join(old_blob.file_name().unwrap());
+    assert!(decrypt_blob(&old_dek, &fs::read(&new_blob).unwrap()).is_err());
+    assert!(decrypt_blob(&old_dek, &fs::read(&old_blob).unwrap()).is_ok(), "the old file is untouched");
+
+    // None of the old ways in was carried over
+    assert_eq!(
+        new_env.key_slots.iter().map(|s| s.kind.clone()).collect::<Vec<_>>(),
+        vec![KeySlotKind::Password, KeySlotKind::RecoveryKey]
+    );
+    v.mgr.lock_vault(&new.id);
+    assert!(v.mgr.unlock_vault(&new.id, Some(OLD_PASSWORD.into())).is_err());
+    assert!(v.mgr.unlock_vault(&new.id, Some(recovery_key)).is_ok());
+    v.mgr.lock_vault(&new.id);
+    assert!(v.mgr.unlock_vault(&new.id, Some(NEW_PASSWORD.into())).is_ok());
+    assert!(v.mgr.create_quick_note(&new.id).is_ok(), "the new vault is an ordinary vault");
+    remove_new_vault(&response);
+}
+
+#[test]
+fn the_replaced_vault_is_kept_to_be_read_but_takes_no_more_changes() {
+    let (mut v, response, note, content) = replaced_vault();
+    let new = new_vault_of(&response);
+
+    let old = v.mgr.list_vaults().into_iter().find(|s| s.id == v.id).unwrap();
+    assert!(old.retired);
+    assert_eq!(old.replaced_by.as_deref(), Some(new.id.as_str()));
+    assert_eq!(Some(old.name.clone()), response.old_vault_name);
+    assert!(old.name.starts_with("Teste ("), "{}", old.name);
+
+    // Still there to be checked
+    assert_eq!(v.mgr.get_note(&v.id, &note.id).unwrap().title, note.title);
+    assert_eq!(v.mgr.read_blob_bytes(&v.id, &note.attachments[0].hash).unwrap(), content);
+
+    // Nothing more goes into it
+    assert!(v.mgr.save_note(&v.id, note.clone()).is_err());
+    assert!(v.mgr.create_quick_note(&v.id).is_err());
+    assert!(v.mgr.save_blob(&v.id, "b.txt".into(), "text/plain".into(), B64.encode(b"x")).is_err());
+    assert!(v.mgr.delete_note_permanently(&v.id, &note.id).is_err());
+    assert!(v.mgr.empty_trash(&v.id).is_err());
+    assert!(v.mgr.change_password(&v.id, "mais-uma-senha".into()).is_err());
+    assert!(v.mgr.regenerate_recovery_key(&v.id).is_err());
+    assert!(v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::Password("ainda-outra".into()), false)
+        .is_err());
+
+    // Versions that do not know the mark refuse the file instead of dropping the mark
+    assert_eq!(v.envelope().version, crate::models::VAULT_SCHEMA_RETIRED);
+    assert!(v.envelope().version > VAULT_SCHEMA_VERSION);
+
+    // Locked, the list still says so; opened again with the old password, it is still retired
+    v.mgr.lock_vault(&v.id);
+    assert!(v.mgr.list_vaults().into_iter().any(|s| s.id == v.id && s.retired));
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert!(v.mgr.create_quick_note(&v.id).is_err());
+    remove_new_vault(&response);
+}
+
+#[test]
+fn the_password_in_use_is_refused_for_the_new_vault() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let before = v.file();
+    let err = v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::Password(OLD_PASSWORD.into()), false)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("igual") || err.contains("same"), "{err}");
+    assert!(v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::Password("abc".into()), false)
+        .is_err());
+    assert_eq!(v.file(), before, "nothing was changed");
+    assert_eq!(v.mgr.registry.vaults.len(), 1);
+    assert!(v.mgr.create_quick_note(&v.id).is_ok());
+}
+
+#[test]
+fn a_vault_without_encryption_has_no_key_to_replace() {
+    let mut v = TestVault::new(None);
+    assert!(v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::Password(NEW_PASSWORD.into()), false)
+        .is_err());
+    assert_eq!(v.mgr.registry.vaults.len(), 1);
+}
+
+#[test]
+fn a_new_vault_without_password_starts_with_its_recovery_key_alone() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let response = v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::RecoveryKeyOnly, false)
+        .unwrap();
+    let new = new_vault_of(&response);
+    assert_eq!(new.key_slot_kinds, vec![KeySlotKind::RecoveryKey]);
+    v.mgr.lock_vault(&new.id);
+    assert!(v.mgr.unlock_vault(&new.id, Some(OLD_PASSWORD.into())).is_err());
+    assert!(v.mgr.unlock_vault(&new.id, response.recovery_key.clone()).is_ok());
+    remove_new_vault(&response);
+}
+
+#[test]
+fn a_damaged_or_missing_attachment_stops_the_replacement_unless_allowed() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let mut note = v.first_note();
+    let good = v.attach(&mut note, b"anexo bom");
+    let swapped = v.attach(&mut note, b"anexo trocado por outro");
+    let missing = v.attach(&mut note, b"anexo que sumiu");
+    // Another attachment's file under this one's name, and a file that is gone
+    fs::write(&swapped, fs::read(&good).unwrap()).unwrap();
+    fs::remove_file(&missing).unwrap();
+    // Folders the replacement would have made next to the vault's own
+    let prefix = format!("{} ", v.dir.file_name().unwrap().to_string_lossy());
+    let parent = v.dir.parent().unwrap().to_path_buf();
+    let left_behind = || {
+        fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .count()
+    };
+
+    let refused = v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::Password(NEW_PASSWORD.into()), false)
+        .unwrap();
+    assert!(refused.summary.is_none() && refused.recovery_key.is_none());
+    assert_eq!(refused.broken_attachments.len(), 2);
+    assert!(refused.broken_attachments.iter().all(|b| b.filename == "a.txt" && b.note_title == note.title));
+    // Nothing was created and the vault goes on as before
+    assert_eq!(v.mgr.registry.vaults.len(), 1);
+    assert_eq!(left_behind(), 0, "no folder left behind");
+    assert!(!v.mgr.list_vaults()[0].retired);
+    assert!(v.mgr.create_quick_note(&v.id).is_ok());
+
+    let allowed = v
+        .mgr
+        .replace_vault_key(&v.id, NewVaultProtection::Password(NEW_PASSWORD.into()), true)
+        .unwrap();
+    let new = new_vault_of(&allowed);
+    assert_eq!(allowed.attachments_copied, 1);
+    assert_eq!(allowed.broken_attachments.len(), 2);
+    assert_eq!(v.mgr.read_blob_bytes(&new.id, &note.attachments[0].hash).unwrap(), b"anexo bom");
+    assert!(v.mgr.read_blob_bytes(&new.id, &note.attachments[1].hash).is_err());
+    remove_new_vault(&allowed);
+}
+
+#[test]
+fn other_devices_learn_that_the_vault_was_replaced_and_stop_writing_to_it() {
+    let mut a = TestVault::new(Some(OLD_PASSWORD));
+    let mut b = a.clone_to_other_device(Some(OLD_PASSWORD));
+    let before_replacing = a.file();
+    let response = a
+        .mgr
+        .replace_vault_key(&a.id, NewVaultProtection::Password(NEW_PASSWORD.into()), false)
+        .unwrap();
+
+    // Something written on B before it knew still reaches the old vault, where it can be seen
+    let late = b.mgr.create_quick_note(&b.id).unwrap();
+    let outcome = b.merge(&a.file()).unwrap();
+    assert!(outcome.report.became_retired);
+    assert!(outcome.should_upload, "B's late note has to reach the other copies");
+    assert!(b.mgr.list_vaults()[0].retired);
+    assert_eq!(b.mgr.list_vaults()[0].replaced_by, response.summary.as_ref().map(|s| s.id.clone()));
+    assert!(b.mgr.create_quick_note(&b.id).is_err(), "from now on nothing is written here");
+    assert_eq!(b.envelope().version, crate::models::VAULT_SCHEMA_RETIRED);
+    assert!(a.merge(&b.file()).is_ok());
+    assert!(a.mgr.get_note(&a.id, &late.id).is_ok());
+
+    // No older copy brings the vault back into use
+    let outcome = b.merge(&before_replacing).unwrap();
+    assert!(!outcome.report.became_retired && outcome.should_upload);
+    assert!(b.mgr.create_quick_note(&b.id).is_err());
+    assert!(b.opens_with(OLD_PASSWORD));
+    assert!(b.mgr.list_vaults()[0].retired);
+    remove_new_vault(&response);
+}
+
+#[test]
+fn a_replaced_vault_in_a_synced_folder_is_noticed_by_the_folder_watcher() {
+    let mut a = TestVault::new(Some(OLD_PASSWORD));
+    let mut b = a.clone_to_other_device(Some(OLD_PASSWORD));
+    let response = a
+        .mgr
+        .replace_vault_key(&a.id, NewVaultProtection::Password(NEW_PASSWORD.into()), false)
+        .unwrap();
+
+    fs::write(b.dir.join(VAULT_FILENAME), a.file()).unwrap();
+    let report = b.mgr.sync_external_disk_change(&b.id).unwrap().expect("the change is reported");
+    assert!(report.became_retired);
+    assert!(b.mgr.create_quick_note(&b.id).is_err());
+    assert!(b.mgr.registry.vaults[0].retired, "remembered for when the vault is locked");
+    remove_new_vault(&response);
+}
+
+#[test]
+fn a_vault_can_be_replaced_again_and_its_folders_do_not_pile_up_names() {
+    let (mut v, first, note, content) = replaced_vault();
+    let new = new_vault_of(&first);
+    let second = v
+        .mgr
+        .replace_vault_key(&new.id, NewVaultProtection::Password("terceira-senha".into()), false)
+        .unwrap();
+    let newest = new_vault_of(&second);
+    assert_eq!(v.mgr.read_blob_bytes(&newest.id, &note.attachments[0].hash).unwrap(), content);
+    assert!(v.mgr.list_vaults().into_iter().any(|s| s.id == new.id && s.retired));
+
+    let folder = |path: &str| PathBuf::from(path).file_name().unwrap().to_string_lossy().to_string();
+    let original = folder(&v.dir.to_string_lossy());
+    for name in [folder(&new.path), folder(&newest.path)] {
+        let stamp = name.strip_prefix(&format!("{original} ")).expect("same name plus a moment");
+        assert!(is_replacement_stamp(&stamp[..15]), "{name}");
+    }
+    remove_new_vault(&first);
+    remove_new_vault(&second);
 }

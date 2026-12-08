@@ -13,17 +13,18 @@ import type {
   CloudProvider,
   CloudSyncReport,
   CloudSyncStatusEvent,
-  LanPairingOffer,
-  LanPairResult,
-  LanRemoteVaultInfo,
-  LanStatus,
   CreateVaultResponse,
   KeySlotInfo,
+  LanPairResult,
+  LanPairingOffer,
+  LanRemoteVaultInfo,
+  LanStatus,
   Note,
   NoteDeletedEvent,
   NoteUpdatedEvent,
   PendingMainAction,
   RemoveVaultReport,
+  ReplaceVaultKeyResponse,
   SaveSettingsResponse,
   ShortcutActionStatus,
   StickyWindowState,
@@ -157,6 +158,15 @@ export const api = {
   /** New Recovery Key, to show once; the old one stops working. */
   regenerateRecoveryKey: (vaultId: string) =>
     invoke<string>("regenerate_recovery_key", { vaultId }),
+  /** Replaces the key that locks the notes: a new vault with a new key takes this one's place
+   *  and this one is retired. `password: null` makes the new vault without a password. */
+  replaceVaultKey: (vaultId: string, password: string | null, allowMissingAttachments = false) =>
+    invoke<ReplaceVaultKeyResponse>("replace_vault_key", {
+      vaultId,
+      password,
+      passwordless: password === null,
+      allowMissingAttachments,
+    }),
 
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
@@ -390,6 +400,11 @@ export const api = {
   onRefusedCopiesChanged: async (handler: (vaultId: string) => void): Promise<UnlistenFn> => {
     if (!isTauriRuntime()) return () => {};
     return listen<string>("vault:refused-copies", (e) => handler(e.payload));
+  },
+  /** A sync brought the news that a vault was replaced on another device (payload: vault id). */
+  onVaultRetired: async (handler: (vaultId: string) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<string>("vault:retired", (e) => handler(e.payload));
   },
 };
 

@@ -343,6 +343,8 @@ interface RecoveryKeyModalProps {
   passwordless?: boolean;
   /** A new key that replaced the one the vault had. */
   replaced?: boolean;
+  /** The key belongs to a new vault that has just taken the place of `oldVaultName`. */
+  keyReplaced?: { oldVaultName: string };
   isMobile?: boolean;
   onConfirm: () => void;
 }
@@ -352,6 +354,7 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
   recoveryKey,
   passwordless = false,
   replaced = false,
+  keyReplaced,
   isMobile = false,
   onConfirm,
 }) => {
@@ -373,7 +376,9 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
         <div className="flex items-center gap-2 px-5 py-3.5 bg-amber-200 border-b border-amber-400/50 text-[#422006] font-bold">
           <ShieldAlert className="w-5 h-5" />
           <span>
-            {replaced
+            {keyReplaced
+              ? t("Guarde a Chave de Recuperação do cofre novo", "Save the new vault's Recovery Key")
+              : replaced
               ? t("Guarde sua nova Chave de Recuperação", "Save your new Recovery Key")
               : t("Guarde sua Chave de Recuperação", "Save your Recovery Key")}{" "}
             — {vaultName}
@@ -381,6 +386,43 @@ export const RecoveryKeyModal: React.FC<RecoveryKeyModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4">
+          {keyReplaced && (
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-[#422006] leading-relaxed space-y-1.5">
+              <p>
+                {t(
+                  `O cofre novo já está aberto, com chave nova. O anterior ficou na lista como "${keyReplaced.oldVaultName}", só para conferência: ele não aceita mais alterações.`,
+                  `The new vault is already open, with a new key. The previous one stays in the list as "${keyReplaced.oldVaultName}", only to be checked: it takes no more changes.`
+                )}
+              </p>
+              <p className="font-semibold">{t("O que falta fazer:", "What is left to do:")}</p>
+              <ul className="list-disc pl-4 space-y-0.5">
+                <li>
+                  {t(
+                    "ligar a sincronização no cofre novo e trazê-lo nos outros aparelhos;",
+                    "turn on sync in the new vault and bring it to the other devices;"
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "cadastrar de novo as outras formas de abrir (arquivo-chave, chave física, biometria);",
+                    "add the other ways to open again (keyfile, security key, biometrics);"
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "depois de conferir o cofre novo, apagar o antigo, as cópias dele na nuvem e os backups antigos;",
+                    "once you have checked the new vault, delete the old one, its copies in the cloud and old backups;"
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "se as notas guardavam senhas ou outros segredos, trocá-los também: o que já foi copiado continua legível.",
+                    "if the notes held passwords or other secrets, change those too: what was already copied stays readable."
+                  )}
+                </li>
+              </ul>
+            </div>
+          )}
           {replaced && (
             <p className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-[#422006] leading-relaxed">
               {t(

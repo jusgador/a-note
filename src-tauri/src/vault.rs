@@ -17,12 +17,12 @@ use crate::crypto::{
 };
 use crate::keyslots::UnwrappedKey;
 use crate::models::{
-    AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudProvider,
-    CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, KeySlotSeal,
-    LanSyncConfig, Note, NoteTombstone, RegistryFile, RemovedAttachment,
-    RevokedKeySlot, StickyWindowState, SyncMergeReport, VaultFileEnvelope, VaultPayload,
-    VaultFormat, VaultRegistryEntry, VaultSummary, LEGACY_EDITS_KEY, VAULT_MAGIC,
-    VAULT_SCHEMA_VERSION,
+    AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, BrokenAttachment,
+    CloudProvider, CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind,
+    KeySlotSeal, LanSyncConfig, Note, NoteTombstone, RegistryFile, RemovedAttachment,
+    ReplaceVaultKeyResponse, RetiredVault, RevokedKeySlot, StickyWindowState, SyncMergeReport,
+    VaultFileEnvelope, VaultPayload, VaultFormat, VaultRegistryEntry, VaultSummary,
+    LEGACY_EDITS_KEY, VAULT_MAGIC, VAULT_SCHEMA_MAX, VAULT_SCHEMA_VERSION,
 };
 
 pub const VAULT_FILENAME: &str = "vault.snote";
@@ -194,6 +194,13 @@ impl VaultManager {
                         refused_copies_in(Path::new(&entry.path), entry.encrypted)
                     } else {
                         Vec::new()
+                    },
+                    // What the open vault says; while locked, what this device last saw
+                    retired: unlocked_ref
+                        .map_or(entry.retired, |u| u.payload.retired.is_some()),
+                    replaced_by: match unlocked_ref {
+                        Some(u) => u.payload.retired.as_ref().and_then(|r| r.replaced_by.clone()),
+                        None => entry.replaced_by.clone(),
                     },
                 }
             })
@@ -377,17 +384,12 @@ impl VaultManager {
 
         let disk_hash = write_envelope(&vault_file, &envelope)?;
 
-        let entry = VaultRegistryEntry {
-            id: vault_id.clone(),
-            name: trimmed_name,
-            path: target_dir.to_string_lossy().to_string(),
+        let entry = VaultRegistryEntry::new(
+            vault_id.clone(),
+            trimmed_name,
+            target_dir.to_string_lossy().to_string(),
             encrypted,
-            created_at: now.clone(),
-            last_opened_at: now,
-            cloud_sync: None,
-            accept_open_remote: false,
-            lan_sync: None,
-        };
+        );
 
         self.registry.vaults.push(entry);
         self.registry.active_vault_id = Some(vault_id.clone());
@@ -496,18 +498,8 @@ impl VaultManager {
             name.trim().to_string()
         };
 
-        let now = Utc::now().to_rfc3339();
-        let entry = VaultRegistryEntry {
-            id: new_entry_id,
-            name: display_name,
-            path: normalized,
-            encrypted: envelope.encrypted,
-            created_at: now.clone(),
-            last_opened_at: now,
-            cloud_sync: None,
-            accept_open_remote: false,
-            lan_sync: None,
-        };
+        let entry =
+            VaultRegistryEntry::new(new_entry_id, display_name, normalized, envelope.encrypted);
         let id = entry.id.clone();
         self.registry.vaults.push(entry);
         self.registry.active_vault_id = Some(id.clone());
@@ -748,6 +740,8 @@ impl VaultManager {
 
         entry.encrypted = envelope.encrypted;
         entry.last_opened_at = Utc::now().to_rfc3339();
+        entry.retired = payload.retired.is_some();
+        entry.replaced_by = payload.retired.as_ref().and_then(|r| r.replaced_by.clone());
         remove_all_dead_blobs(Path::new(&entry.path), &payload);
 
         self.unlocked.insert(
@@ -803,6 +797,7 @@ impl VaultManager {
     ) -> Result<KeySlotInfo, VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
         if !uv.envelope.encrypted {
             return Err(VaultError::Invalid(
                 crate::i18n::tr("Ative a criptografia do cofre antes de adicionar chaves de desbloqueio.", "Encrypt the vault before adding ways to unlock it.").into(),
@@ -839,6 +834,7 @@ impl VaultManager {
         }
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
         let slot = uv
             .envelope
             .key_slots
@@ -858,6 +854,7 @@ impl VaultManager {
     ) -> Result<KeySlotKind, VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
         if !uv.envelope.encrypted {
             return Err(VaultError::Invalid(crate::i18n::tr("Cofre não é criptografado.", "The vault is not encrypted.").into()));
         }
@@ -959,7 +956,6 @@ impl VaultManager {
         // Register restored vault; if same vault_id is already registered at another path, assign a new registry entry path or re-register cleanly
         let restored_path_str = target_dir.to_string_lossy().to_string();
         let envelope = read_envelope(&target_dir.join(VAULT_FILENAME))?;
-        let now = Utc::now().to_rfc3339();
 
         // Ensure unique registry ID if user restored a copy of an already-registered vault
         let reg_id = if self
@@ -973,17 +969,12 @@ impl VaultManager {
             envelope.vault_id.clone()
         };
 
-        let entry = VaultRegistryEntry {
-            id: reg_id.clone(),
-            name: display_name,
-            path: restored_path_str.clone(),
-            encrypted: envelope.encrypted,
-            created_at: now.clone(),
-            last_opened_at: now,
-            cloud_sync: None,
-            accept_open_remote: false,
-            lan_sync: None,
-        };
+        let entry = VaultRegistryEntry::new(
+            reg_id.clone(),
+            display_name,
+            restored_path_str.clone(),
+            envelope.encrypted,
+        );
         self.registry.vaults.push(entry);
         self.registry.active_vault_id = Some(reg_id.clone());
         self.save_registry()?;
@@ -1178,17 +1169,37 @@ impl VaultManager {
             persist_unlocked_vault_raw(&vault_path, uv)?;
         }
         remove_dead_blobs(&vault_path, &uv.payload, &total.freed_blobs);
+        self.remember_retirement(vault_id);
 
         if disk_changed
             && (need_write_back
                 || total.notes_added > 0
                 || total.notes_updated > 0
                 || total.conflicts_created > 0
+                || total.became_retired
                 || !total.removed_note_ids.is_empty())
         {
             Ok(Some(total.into_report(vault_id, "folder-watcher")))
         } else {
             Ok(None)
+        }
+    }
+
+    /// Copies to the list what the open vault says about having been replaced: the list is what
+    /// is shown while the vault is locked.
+    fn remember_retirement(&mut self, vault_id: &str) {
+        let Some(uv) = self.unlocked.get(vault_id) else {
+            return;
+        };
+        let retired = uv.payload.retired.is_some();
+        let replaced_by = uv.payload.retired.as_ref().and_then(|r| r.replaced_by.clone());
+        let Some(entry) = self.registry.vaults.iter_mut().find(|v| v.id == vault_id) else {
+            return;
+        };
+        if entry.retired != retired || entry.replaced_by != replaced_by {
+            entry.retired = retired;
+            entry.replaced_by = replaced_by;
+            let _ = self.save_registry();
         }
     }
 
@@ -1268,6 +1279,7 @@ impl VaultManager {
                     revoked_key_slots: Vec::new(),
                     key_slot_seals: Vec::new(),
                     removed_attachments: Vec::new(),
+                    retired: None,
                     ..open
                 }
             }
@@ -1301,6 +1313,7 @@ impl VaultManager {
             persist_unlocked_vault_raw(&vault_path, uv)?;
         }
         remove_dead_blobs(&vault_path, &uv.payload, &stats.freed_blobs);
+        self.remember_retirement(vault_id);
 
         Ok(RemoteMergeOutcome {
             report: stats.into_report(vault_id, source),
@@ -1455,6 +1468,7 @@ impl VaultManager {
         let vault_path = self.get_vault_path(vault_id)?;
         let device = self.device_id();
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
 
         let now = Utc::now().to_rfc3339();
         // Attachments taken out of the note: their files go once no note uses them
@@ -1540,6 +1554,7 @@ impl VaultManager {
     ) -> Result<Vec<Note>, VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
 
         let mut changed = false;
         // Pinning and ordering are layout: they get their own timestamp and leave the content
@@ -1615,6 +1630,7 @@ impl VaultManager {
     ) -> Result<(), VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
 
         let freed = bury_notes(&mut uv.payload, |n| n.id == note_id);
         persist_unlocked_vault(&vault_path, uv)?;
@@ -1625,6 +1641,7 @@ impl VaultManager {
     pub fn empty_trash(&mut self, vault_id: &str) -> Result<(), VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
 
         let freed = bury_notes(&mut uv.payload, |n| n.deleted_at.is_some());
         persist_unlocked_vault(&vault_path, uv)?;
@@ -1641,6 +1658,7 @@ impl VaultManager {
     ) -> Result<AttachmentMeta, VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
 
         let raw_bytes = B64
             .decode(data_b64.trim())
@@ -1789,6 +1807,7 @@ impl VaultManager {
         }
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
         let dek = uv
             .dek
             .as_ref()
@@ -1819,6 +1838,7 @@ impl VaultManager {
     pub fn regenerate_recovery_key(&mut self, vault_id: &str) -> Result<String, VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
         let dek = uv
             .dek
             .as_ref()
@@ -1842,6 +1862,176 @@ impl VaultManager {
 
         persist_unlocked_vault(&vault_path, uv)?;
         Ok(rec_key)
+    }
+
+    /// Replaces the vault's data key in the only way that also shuts out whoever holds an old
+    /// password and an old copy of the vault: a new vault with a new key is created next to this
+    /// one, the notes and attachments are copied into it (each attachment decrypted, checked
+    /// against its name and encrypted again), and this vault is retired. Nothing of this vault
+    /// is deleted: the user checks the new one first.
+    ///
+    /// None of the ways to open this vault is carried over, because whoever held one of them
+    /// holds the old key. The new vault starts with the password given (or none) and a new
+    /// Recovery Key, returned to be shown once. The same password is refused.
+    ///
+    /// Attachments that are missing here or damaged stop everything, unless
+    /// `allow_missing_attachments`: the answer then lists them and nothing was created.
+    pub fn replace_vault_key(
+        &mut self,
+        vault_id: &str,
+        protection: NewVaultProtection,
+        allow_missing_attachments: bool,
+    ) -> Result<ReplaceVaultKeyResponse, VaultError> {
+        let password = match protection {
+            NewVaultProtection::Open => {
+                return Err(VaultError::Invalid(
+                    crate::i18n::tr("Escolha como proteger o cofre novo.", "Choose how to protect the new vault.").into(),
+                ))
+            }
+            NewVaultProtection::Password(pwd) => {
+                if pwd.len() < 4 {
+                    return Err(VaultError::Invalid(
+                        crate::i18n::tr("A senha-mestra deve ter pelo menos 4 caracteres.", "The master password must have at least 4 characters.").into(),
+                    ));
+                }
+                Some(pwd)
+            }
+            NewVaultProtection::RecoveryKeyOnly => None,
+        };
+        let old_dir = self.get_vault_path(vault_id)?;
+        // What another program left in the folder is part of what gets copied
+        self.sync_external_disk_change(vault_id)?;
+        let old_name = self
+            .get_vault_entry(vault_id)
+            .map(|v| v.name)
+            .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
+
+        let uv = self.unlocked.get(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
+        let old_dek = uv.dek.clone().ok_or_else(|| {
+            VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este cofre não é criptografado: não há chave para trocar.",
+                    "This vault is not encrypted: there is no key to replace.",
+                )
+                .into(),
+            )
+        })?;
+        if let Some(pwd) = &password {
+            let password_slots = uv
+                .envelope
+                .key_slots
+                .iter()
+                .filter(|s| s.kind == KeySlotKind::Password);
+            if unlock_order(password_slots)
+                .into_iter()
+                .any(|slot| try_unwrap_key_slot(slot, pwd).is_ok())
+            {
+                return Err(VaultError::Invalid(
+                    crate::i18n::tr(
+                        "A senha nova é igual à atual. Quem conhece a senha atual abriria também o cofre novo: escolha outra.",
+                        "The new password is the same as the current one. Whoever knows the current password would open the new vault too: choose another.",
+                    )
+                    .into(),
+                ));
+            }
+        }
+        let notes = uv.payload.notes.clone();
+
+        let new_id = Uuid::new_v4().to_string();
+        let new_dir = replacement_dir(&old_dir);
+        let written = write_replacement_vault(
+            (&old_dir, &old_dek),
+            &new_dir,
+            &new_id,
+            notes,
+            password.as_deref(),
+            allow_missing_attachments,
+        );
+        let new_vault = match written {
+            Ok(Ok(new_vault)) => new_vault,
+            Ok(Err(broken_attachments)) => {
+                let _ = delete_vault_files_on_disk(&new_dir);
+                return Ok(ReplaceVaultKeyResponse {
+                    summary: None,
+                    recovery_key: None,
+                    old_vault_name: None,
+                    attachments_copied: 0,
+                    broken_attachments,
+                });
+            }
+            Err(e) => {
+                let _ = delete_vault_files_on_disk(&new_dir);
+                return Err(e);
+            }
+        };
+        let ReplacementVault {
+            unlocked: new_unlocked,
+            recovery_key,
+            attachments_copied,
+            broken_attachments,
+        } = new_vault;
+
+        // The new vault takes the name and the post-its; the old one stays listed, marked
+        let registry_before = self.registry.clone();
+        let old_listed_name = format!("{} ({})", old_name, crate::i18n::tr("antigo", "old"));
+        self.registry.vaults.push(VaultRegistryEntry::new(
+            new_id.clone(),
+            old_name,
+            new_dir.to_string_lossy().to_string(),
+            true,
+        ));
+        for old in self.registry.vaults.iter_mut().filter(|v| v.id == vault_id) {
+            old.name = old_listed_name.clone();
+            old.retired = true;
+            old.replaced_by = Some(new_id.clone());
+        }
+        for sticky in self
+            .registry
+            .sticky_windows
+            .iter_mut()
+            .filter(|s| s.vault_id == vault_id)
+        {
+            sticky.vault_id = new_id.clone();
+        }
+        self.registry.active_vault_id = Some(new_id.clone());
+        self.unlocked.insert(new_id.clone(), new_unlocked);
+
+        // The list is saved first: should the app stop right after, both vaults are there and
+        // the old one still works. Only then is the old vault marked, on disk, as replaced.
+        let retired = self.save_registry().and_then(|_| {
+            let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+            let now = Utc::now().to_rfc3339();
+            uv.payload.retired = Some(RetiredVault {
+                retired_at: now.clone(),
+                replaced_by: Some(new_id.clone()),
+            });
+            uv.payload.updated_at = now;
+            persist_unlocked_vault(&old_dir, uv)
+        });
+        if let Err(e) = retired {
+            if let Some(uv) = self.unlocked.get_mut(vault_id) {
+                uv.payload.retired = None;
+            }
+            self.unlocked.remove(&new_id);
+            self.registry = registry_before;
+            let _ = self.save_registry();
+            let _ = delete_vault_files_on_disk(&new_dir);
+            return Err(e);
+        }
+
+        let summary = self
+            .list_vaults()
+            .into_iter()
+            .find(|v| v.id == new_id)
+            .ok_or_else(|| VaultError::NotFound(new_id.clone()))?;
+        Ok(ReplaceVaultKeyResponse {
+            summary: Some(summary),
+            recovery_key: Some(recovery_key),
+            old_vault_name: Some(old_listed_name),
+            attachments_copied,
+            broken_attachments,
+        })
     }
 
     pub fn update_settings(&mut self, settings: AppSettings) -> Result<AppSettings, VaultError> {
@@ -1962,6 +2152,8 @@ pub struct MergeStats {
     pub local_changed: bool,
     /// Attachments of deleted notes learned in this merge (candidates for removal).
     pub freed_blobs: Vec<String>,
+    /// This merge is how this device learned that the vault was replaced by a new one.
+    pub became_retired: bool,
 }
 
 impl MergeStats {
@@ -1973,6 +2165,7 @@ impl MergeStats {
         self.local_had_newer |= other.local_had_newer;
         self.local_changed |= other.local_changed;
         self.freed_blobs.extend(other.freed_blobs);
+        self.became_retired |= other.became_retired;
     }
 
     fn into_report(self, vault_id: &str, source: &str) -> SyncMergeReport {
@@ -1983,6 +2176,7 @@ impl MergeStats {
             notes_updated: self.notes_updated,
             conflicts_created: self.conflicts_created,
             removed_note_ids: self.removed_note_ids,
+            became_retired: self.became_retired,
             synced_at: Utc::now().to_rfc3339(),
         }
     }
@@ -2022,6 +2216,38 @@ fn merge_tombstones(a: &[NoteTombstone], b: &[NoteTombstone]) -> Vec<NoteTombsto
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+/// A vault replaced on either side stays replaced: no copy can bring it back into use. If two
+/// devices each replaced it, both keep the earlier mark, so that they end up with the same one.
+fn merge_retired(a: &Option<RetiredVault>, b: &Option<RetiredVault>) -> Option<RetiredVault> {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            let x_first = if x.retired_at != y.retired_at {
+                is_later(&y.retired_at, &x.retired_at)
+            } else {
+                x.replaced_by <= y.replaced_by
+            };
+            Some(if x_first { x.clone() } else { y.clone() })
+        }
+        (Some(x), None) | (None, Some(x)) => Some(x.clone()),
+        (None, None) => None,
+    }
+}
+
+/// A vault replaced by a new one with a new key (`VaultPayload::retired`) is kept only to be
+/// read: whatever was written in it would be under the key someone else may hold.
+fn ensure_not_retired(uv: &UnlockedVault) -> Result<(), VaultError> {
+    if uv.payload.retired.is_none() {
+        return Ok(());
+    }
+    Err(VaultError::Invalid(
+        crate::i18n::tr(
+            "Este cofre foi substituído por outro com chave nova e não aceita mais alterações. Use o cofre novo; se ele ainda não está neste aparelho, traga-o por Adicionar cofre.",
+            "This vault was replaced by a new one with a new key and no longer takes changes. Use the new vault; if it is not on this device yet, bring it with Add vault.",
+        )
+        .into(),
+    ))
 }
 
 /// Union of two revocation lists, in a canonical order so equal sets compare equal.
@@ -2509,12 +2735,16 @@ pub fn merge_payloads_detailed(
         .map(|n| n.id.clone())
         .collect();
 
+    let retired = merge_retired(&local.retired, &remote.retired);
+    stats.became_retired = local.retired.is_none() && retired.is_some();
+
     // Anything the local side knows and the remote copy lacks (notes, deletions, revocations)
     stats.local_had_newer |= by_id.keys().any(|id| {
         !seen_remote_ids.contains(id) && local.notes.iter().any(|n| &n.id == id)
     }) || deleted_notes != merge_tombstones(&remote.deleted_notes, &[])
         || removed_attachments != merge_removed_attachments(&remote.removed_attachments, &[])
-        || revoked_key_slots != merge_revocations(&remote.revoked_key_slots, &[]);
+        || revoked_key_slots != merge_revocations(&remote.revoked_key_slots, &[])
+        || retired != remote.retired;
 
     stats.local_changed = notes_changed
         || stats.notes_added > 0
@@ -2523,7 +2753,8 @@ pub fn merge_payloads_detailed(
         || !stats.removed_note_ids.is_empty()
         || deleted_notes != merge_tombstones(&local.deleted_notes, &[])
         || removed_attachments != merge_removed_attachments(&local.removed_attachments, &[])
-        || revoked_key_slots != merge_revocations(&local.revoked_key_slots, &[]);
+        || revoked_key_slots != merge_revocations(&local.revoked_key_slots, &[])
+        || retired != local.retired;
 
     let known_blobs: HashSet<&String> = local
         .deleted_notes
@@ -2556,7 +2787,7 @@ pub fn merge_payloads_detailed(
         // Without a last word the order of equal notes would differ from device to device
         .then_with(|| a.id.cmp(&b.id))
     });
-    let payload = VaultPayload {
+    let mut payload = VaultPayload {
         version: VAULT_SCHEMA_VERSION,
         vault_id: local.vault_id.clone(),
         updated_at: Utc::now().to_rfc3339(),
@@ -2566,7 +2797,9 @@ pub fn merge_payloads_detailed(
         // Settled together with the slots themselves, in `merge_foreign_copy`
         key_slot_seals: local.key_slot_seals.clone(),
         removed_attachments,
+        retired,
     };
+    payload.version = payload.schema_version();
     (payload, stats)
 }
 
@@ -2768,6 +3001,202 @@ fn remove_open_merged_copies(vault_dir: &Path, vault_id: &str) {
     }
 }
 
+/// A vault written by `write_replacement_vault`, open and ready to be listed.
+struct ReplacementVault {
+    unlocked: UnlockedVault,
+    recovery_key: String,
+    attachments_copied: usize,
+    /// Attachments left behind because the caller allowed it.
+    broken_attachments: Vec<BrokenAttachment>,
+}
+
+/// Folder for the vault that replaces the one in `old_dir`: next to it, with the same name
+/// followed by the moment of the replacement.
+fn replacement_dir(old_dir: &Path) -> PathBuf {
+    let name = old_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "A Note".to_string());
+    // A vault replaced before already carries a moment in its folder name
+    let base = match name.rsplit_once(' ') {
+        Some((head, tail)) if !head.is_empty() && is_replacement_stamp(tail) => head,
+        _ => name.as_str(),
+    };
+    let parent = old_dir
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(VaultManager::default_vaults_root);
+    // The user's own clock: the folder is theirs to recognize
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let mut dir = parent.join(format!("{base} {stamp}"));
+    let mut n = 2;
+    while dir.exists() {
+        dir = parent.join(format!("{base} {stamp} ({n})"));
+        n += 1;
+    }
+    dir
+}
+
+fn is_replacement_stamp(text: &str) -> bool {
+    text.len() == 15
+        && text
+            .char_indices()
+            .all(|(i, c)| if i == 8 { c == '-' } else { c.is_ascii_digit() })
+}
+
+/// The content of an attachment of an encrypted vault, only if it is what its name says. A file
+/// left unencrypted by an interrupted encryption counts too.
+fn read_attachment_plain(vault_dir: &Path, hash: &str, dek: &Dek) -> Option<Vec<u8>> {
+    let filename = format!("{}.sblob", hash);
+    if !is_safe_blob_file(&filename) {
+        return None;
+    }
+    let raw = fs::read(vault_dir.join(BLOBS_DIRNAME).join(filename)).ok()?;
+    let plain = if raw.starts_with(BLOB_MAGIC) {
+        decrypt_blob(dek, &raw).ok()?
+    } else {
+        raw
+    };
+    (sha256_hex(&plain) == hash).then_some(plain)
+}
+
+/// Writes, in `new_dir`, a new vault with a new key holding `notes` and their attachments, taken
+/// from the vault in `old_dir`. Everything is read back from disk and checked before it returns.
+///
+/// `Ok(Err(list))`: attachments could not be copied and `allow_missing_attachments` is false.
+/// Whatever this wrote in `new_dir` is for the caller to remove when it does not return a vault.
+fn write_replacement_vault(
+    (old_dir, old_dek): (&Path, &Dek),
+    new_dir: &Path,
+    new_id: &str,
+    notes: Vec<Note>,
+    password: Option<&str>,
+    allow_missing_attachments: bool,
+) -> Result<Result<ReplacementVault, Vec<BrokenAttachment>>, VaultError> {
+    let vault_file = new_dir.join(VAULT_FILENAME);
+    if vault_file.exists() {
+        return Err(VaultError::Invalid(
+            crate::i18n::tr("A pasta do cofre novo já contém um cofre.", "The new vault's folder already holds a vault.").into(),
+        ));
+    }
+    let copy_failed = || {
+        VaultError::Invalid(
+            crate::i18n::tr(
+                "A conferência do cofre novo falhou. Nada foi alterado: o cofre atual continua como estava.",
+                "Checking the new vault failed. Nothing was changed: the current vault is as it was.",
+            )
+            .into(),
+        )
+    };
+    fs::create_dir_all(new_dir)?;
+    let new_dek = Dek::generate();
+
+    // One entry per file, with the first note that uses it to name it to the user
+    let mut wanted: BTreeMap<&str, BrokenAttachment> = BTreeMap::new();
+    for note in &notes {
+        for attachment in &note.attachments {
+            wanted
+                .entry(attachment.hash.as_str())
+                .or_insert_with(|| BrokenAttachment {
+                    note_title: note.title.clone(),
+                    filename: attachment.filename.clone(),
+                });
+        }
+    }
+    let new_blobs = new_dir.join(BLOBS_DIRNAME);
+    let mut broken: Vec<BrokenAttachment> = Vec::new();
+    let mut attachments_copied = 0usize;
+    for (hash, named) in wanted {
+        let Some(plain) = read_attachment_plain(old_dir, hash, old_dek) else {
+            broken.push(named);
+            continue;
+        };
+        if !broken.is_empty() && !allow_missing_attachments {
+            // No vault will come out of this: the rest is only looked at, to list what is wrong
+            continue;
+        }
+        fs::create_dir_all(&new_blobs)?;
+        let file = new_blobs.join(format!("{}.sblob", hash));
+        atomic_write(&file, &encrypt_blob(&new_dek, &plain)?)?;
+        // From the disk, not from memory: this file is what the new vault will have
+        let reread = decrypt_blob(&new_dek, &fs::read(&file)?).map_err(|_| copy_failed())?;
+        if sha256_hex(&reread) != hash {
+            return Err(copy_failed());
+        }
+        attachments_copied += 1;
+    }
+    if !broken.is_empty() && !allow_missing_attachments {
+        return Ok(Err(broken));
+    }
+
+    let pass_slot = password
+        .map(|pwd| {
+            create_key_slot(
+                &new_dek,
+                pwd,
+                KeySlotKind::Password,
+                crate::i18n::tr("Senha Mestra", "Master password").to_string(),
+            )
+        })
+        .transpose()?;
+    let recovery_key = generate_recovery_key();
+    let rec_slot = create_key_slot(
+        &new_dek,
+        &recovery_key,
+        KeySlotKind::RecoveryKey,
+        crate::i18n::tr("Chave de Recuperação", "Recovery Key").to_string(),
+    )?;
+    let key_slots: Vec<KeySlot> = pass_slot.into_iter().chain([rec_slot]).collect();
+
+    // Deletions and revocations stay behind: they only matter against older copies of a vault,
+    // and this one has none
+    let payload = VaultPayload {
+        version: VAULT_SCHEMA_VERSION,
+        vault_id: new_id.to_string(),
+        updated_at: Utc::now().to_rfc3339(),
+        notes,
+        key_slot_seals: seal_key_slots(&key_slots, &[]),
+        ..Default::default()
+    };
+    let (nonce_b64, ciphertext_b64) =
+        encrypt_payload_bytes(&new_dek, &serde_json::to_vec(&payload)?)?;
+    let envelope = VaultFileEnvelope {
+        magic: VAULT_MAGIC.to_string(),
+        version: VAULT_SCHEMA_VERSION,
+        vault_id: new_id.to_string(),
+        encrypted: true,
+        key_slots,
+        nonce_b64: Some(nonce_b64),
+        ciphertext_b64: Some(ciphertext_b64),
+        plaintext_payload: None,
+    };
+    let disk_hash = write_envelope(&vault_file, &envelope)?;
+
+    // Open it again the way the user will have to: with the Recovery Key that is about to be shown
+    let (on_disk, _) = read_envelope_with_hash(&vault_file)?;
+    let opened = on_disk
+        .key_slots
+        .iter()
+        .find(|s| s.kind == KeySlotKind::RecoveryKey)
+        .and_then(|slot| try_unwrap_key_slot(slot, &recovery_key).ok())
+        .and_then(|dek| decrypt_envelope_payload(&on_disk, &dek).ok());
+    if opened.is_none_or(|back| back.notes != payload.notes) {
+        return Err(copy_failed());
+    }
+
+    Ok(Ok(ReplacementVault {
+        unlocked: UnlockedVault {
+            dek: Some(new_dek),
+            envelope,
+            payload,
+            last_disk_hash: disk_hash,
+        },
+        recovery_key,
+        attachments_copied,
+        broken_attachments: broken,
+    }))
+}
+
 /// Rules applied to each `blobs/*.sblob` during cloud sync.
 ///
 /// Blob names are the hash of the *plain* content, so the name alone cannot tell an encrypted
@@ -2828,7 +3257,7 @@ fn decrypt_envelope_payload(
     let plain_bytes = decrypt_payload_bytes(dek, nonce_b64, ct_b64)?;
     let payload: VaultPayload = serde_json::from_slice(&plain_bytes)?;
     // The envelope's version is not authenticated; this one is
-    if payload.version > VAULT_SCHEMA_VERSION {
+    if payload.version > VAULT_SCHEMA_MAX {
         return Err(too_new_error());
     }
     Ok(payload)
@@ -2880,8 +3309,8 @@ fn persist_unlocked_vault(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<()
 fn persist_unlocked_vault_raw(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<(), VaultError> {
     // Vaults read in an older format are upgraded the first time they are saved
     uv.envelope.magic = VAULT_MAGIC.to_string();
-    uv.envelope.version = VAULT_SCHEMA_VERSION;
-    uv.payload.version = VAULT_SCHEMA_VERSION;
+    uv.payload.version = uv.payload.schema_version();
+    uv.envelope.version = uv.payload.version;
     reseal_key_slots(uv);
     if uv.envelope.encrypted {
         let dek = uv.dek.as_ref().ok_or(VaultError::Locked)?;

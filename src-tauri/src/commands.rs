@@ -13,8 +13,9 @@ use crate::models::{
     AppSettings, AttachmentMeta, AuthCapabilities, BackupExportReport, BackupImportReport,
     BackupManifest, CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig,
     CloudSyncReport, CreateVaultResponse, KeySlotInfo, KeySlotKind, Note, NoteDeletedEvent,
-    NoteUpdatedEvent, RemoveVaultReport, SaveSettingsResponse, ShortcutActionStatus,
-    StickyWindowState, SyncMergeReport, VaultNotesReloadedEvent, VaultSummary,
+    NoteUpdatedEvent, RemoveVaultReport, ReplaceVaultKeyResponse, SaveSettingsResponse,
+    ShortcutActionStatus, StickyWindowState, SyncMergeReport, VaultNotesReloadedEvent,
+    VaultSummary,
 };
 use crate::shortcuts;
 use crate::sticky;
@@ -568,6 +569,52 @@ pub fn change_vault_password(
     }
     background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
     Ok(())
+}
+
+/// Replaces the vault's data key: a new vault with a new key takes this one's place, and this
+/// one is kept, retired, to be checked and deleted (`VaultManager::replace_vault_key`).
+/// `async`: Argon2id and the copy of every attachment run here.
+#[tauri::command(async)]
+pub fn replace_vault_key(
+    app: AppHandle,
+    state: State<AppState>,
+    vault_id: String,
+    password: Option<String>,
+    passwordless: Option<bool>,
+    allow_missing_attachments: Option<bool>,
+) -> Result<ReplaceVaultKeyResponse, String> {
+    // Asked for explicitly, never inferred from a missing password
+    let protection = if passwordless.unwrap_or(false) {
+        NewVaultProtection::RecoveryKeyOnly
+    } else {
+        NewVaultProtection::Password(password.unwrap_or_default())
+    };
+    let response = {
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        // A sync in the middle could bring notes or attachments after they were copied
+        if state.background.is_sync_in_flight(&vault_id) {
+            return Err(crate::i18n::tr(
+                "Há uma sincronização em andamento. Aguarde terminar e tente de novo.",
+                "A sync is in progress. Wait for it to finish and try again.",
+            )
+            .into());
+        }
+        mgr.replace_vault_key(
+            &vault_id,
+            protection,
+            allow_missing_attachments.unwrap_or(false),
+        )
+        .map_err(err_str)?
+    };
+    if let Some(new_vault) = &response.summary {
+        // The post-its now belong to the new vault: their windows are opened again for it
+        sticky::hide_stickies_for_vaults(&app, &[new_vault.id.clone()]);
+        start_vault_services(&app, &state, &new_vault.id);
+        sticky::restore_stickies_for_vault_async(app.clone(), new_vault.id.clone(), false);
+        // The other devices learn that the old vault was replaced through its own sync
+        background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
+    }
+    Ok(response)
 }
 
 /// Creates a new Recovery Key and revokes the old one. The new key is returned to be shown once.
