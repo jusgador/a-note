@@ -140,6 +140,18 @@ pub struct VaultPayload {
     /// before it existed: their slots are taken as found and sealed on the next save.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_slot_seals: Vec<KeySlotSeal>,
+    /// Attachments taken out of notes that still exist. Like the attachments of deleted notes,
+    /// their files are removed here, on the other devices and in the cloud once no note uses
+    /// them. Ignored by versions before it existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_attachments: Vec<RemovedAttachment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedAttachment {
+    pub hash: String,
+    pub removed_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

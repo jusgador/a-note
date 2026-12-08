@@ -19,7 +19,7 @@ use crate::keyslots::UnwrappedKey;
 use crate::models::{
     AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, CloudProvider,
     CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind, KeySlotSeal,
-    LanSyncConfig, Note, NoteTombstone, RegistryFile,
+    LanSyncConfig, Note, NoteTombstone, RegistryFile, RemovedAttachment,
     RevokedKeySlot, StickyWindowState, SyncMergeReport, VaultFileEnvelope, VaultPayload,
     VaultFormat, VaultRegistryEntry, VaultSummary, LEGACY_EDITS_KEY, VAULT_MAGIC,
     VAULT_SCHEMA_VERSION,
@@ -748,6 +748,7 @@ impl VaultManager {
 
         entry.encrypted = envelope.encrypted;
         entry.last_opened_at = Utc::now().to_rfc3339();
+        remove_all_dead_blobs(Path::new(&entry.path), &payload);
 
         self.unlocked.insert(
             vault_id.to_string(),
@@ -1266,6 +1267,7 @@ impl VaultManager {
                     deleted_notes: Vec::new(),
                     revoked_key_slots: Vec::new(),
                     key_slot_seals: Vec::new(),
+                    removed_attachments: Vec::new(),
                     ..open
                 }
             }
@@ -1455,6 +1457,8 @@ impl VaultManager {
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
 
         let now = Utc::now().to_rfc3339();
+        // Attachments taken out of the note: their files go once no note uses them
+        let mut removed_hashes: Vec<String> = Vec::new();
         note.updated_at = now.clone();
         if note.id.trim().is_empty() {
             note.id = Uuid::new_v4().to_string();
@@ -1476,6 +1480,12 @@ impl VaultManager {
                 existing.layout_at.clone()
             };
             note.edits = edit_vector(existing);
+            removed_hashes = existing
+                .attachments
+                .iter()
+                .filter(|old| !note.attachments.iter().any(|a| a.hash == old.hash))
+                .map(|old| old.hash.clone())
+                .collect();
             if same_content(existing, &note) {
                 // Pinning from the card, or a save with nothing new in it: layout only, like
                 // dragging. Counting it as an edit of the content would make it clash with a
@@ -1505,8 +1515,20 @@ impl VaultManager {
             uv.payload.notes.insert(0, note.clone());
         }
 
+        if !removed_hashes.is_empty() {
+            let removed: Vec<RemovedAttachment> = removed_hashes
+                .iter()
+                .map(|hash| RemovedAttachment {
+                    hash: hash.clone(),
+                    removed_at: now.clone(),
+                })
+                .collect();
+            uv.payload.removed_attachments =
+                merge_removed_attachments(&uv.payload.removed_attachments, &removed);
+        }
         uv.payload.updated_at = now;
         persist_unlocked_vault(&vault_path, uv)?;
+        remove_dead_blobs(&vault_path, &uv.payload, &removed_hashes);
         Ok(note)
     }
 
@@ -2160,9 +2182,40 @@ fn dead_blob_hashes(payload: &VaultPayload) -> HashSet<String> {
         .deleted_notes
         .iter()
         .flat_map(|t| t.blob_hashes.iter())
+        .chain(payload.removed_attachments.iter().map(|r| &r.hash))
         .filter(|h| !in_use.contains(h.as_str()))
         .cloned()
         .collect()
+}
+
+/// Union of two lists of removed attachments, one entry per file (the latest removal), in a
+/// canonical order so equal sets compare equal.
+fn merge_removed_attachments(
+    a: &[RemovedAttachment],
+    b: &[RemovedAttachment],
+) -> Vec<RemovedAttachment> {
+    let mut by_hash: BTreeMap<&str, RemovedAttachment> = BTreeMap::new();
+    for r in a.iter().chain(b) {
+        match by_hash.get_mut(r.hash.as_str()) {
+            None => {
+                by_hash.insert(&r.hash, r.clone());
+            }
+            Some(known) => {
+                if is_later(&r.removed_at, &known.removed_at) {
+                    known.removed_at = r.removed_at.clone();
+                }
+            }
+        }
+    }
+    by_hash.into_values().collect()
+}
+
+/// Removes from disk every attachment no note uses any more, whatever freed it. Run when the
+/// vault is unlocked, before any attachment can be in the middle of being added: it catches
+/// those left behind when the app closed between saving the vault and removing them.
+fn remove_all_dead_blobs(vault_dir: &Path, payload: &VaultPayload) {
+    let dead: Vec<String> = dead_blob_hashes(payload).into_iter().collect();
+    remove_dead_blobs(vault_dir, payload, &dead);
 }
 
 /// Removes from disk those `candidates` that are really dead. Limited to hashes freed by the
@@ -2172,12 +2225,46 @@ fn remove_dead_blobs(vault_dir: &Path, payload: &VaultPayload, candidates: &[Str
         return;
     }
     let dead = dead_blob_hashes(payload);
+    let removed_at = removal_times(payload);
     for hash in candidates {
         let filename = format!("{}.sblob", hash);
-        if dead.contains(hash) && is_safe_blob_file(&filename) {
-            let _ = fs::remove_file(vault_dir.join(BLOBS_DIRNAME).join(filename));
+        if !dead.contains(hash) || !is_safe_blob_file(&filename) {
+            continue;
+        }
+        let path = vault_dir.join(BLOBS_DIRNAME).join(filename);
+        // A file written after its removal is the same attachment added again, here or on a
+        // device whose notes have not arrived yet: it stays
+        let written = fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .map(chrono::DateTime::<Utc>::from);
+        let removed = removed_at
+            .get(hash)
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+        if let (Some(written), Some(removed)) = (written, removed) {
+            if written > removed {
+                continue;
+            }
+        }
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// When each freed attachment was last let go of: its note deleted or itself taken out.
+fn removal_times(payload: &VaultPayload) -> HashMap<String, String> {
+    let mut times: HashMap<String, String> = HashMap::new();
+    let freed = payload
+        .deleted_notes
+        .iter()
+        .flat_map(|t| t.blob_hashes.iter().map(move |h| (h, &t.deleted_at)))
+        .chain(payload.removed_attachments.iter().map(|r| (&r.hash, &r.removed_at)));
+    for (hash, at) in freed {
+        let later = times.get(hash).is_none_or(|known| is_later(at, known));
+        if later {
+            times.insert(hash.clone(), at.clone());
         }
     }
+    times
 }
 
 /// The note's version vector. Notes last saved before vectors existed count as `revision`
@@ -2339,6 +2426,8 @@ pub fn merge_payloads_detailed(
     let mut stats = MergeStats::default();
 
     let mut deleted_notes = merge_tombstones(&local.deleted_notes, &remote.deleted_notes);
+    let removed_attachments =
+        merge_removed_attachments(&local.removed_attachments, &remote.removed_attachments);
     let deleted_at: HashMap<String, String> = deleted_notes
         .iter()
         .map(|t| (t.id.clone(), t.deleted_at.clone()))
@@ -2424,6 +2513,7 @@ pub fn merge_payloads_detailed(
     stats.local_had_newer |= by_id.keys().any(|id| {
         !seen_remote_ids.contains(id) && local.notes.iter().any(|n| &n.id == id)
     }) || deleted_notes != merge_tombstones(&remote.deleted_notes, &[])
+        || removed_attachments != merge_removed_attachments(&remote.removed_attachments, &[])
         || revoked_key_slots != merge_revocations(&remote.revoked_key_slots, &[]);
 
     stats.local_changed = notes_changed
@@ -2432,6 +2522,7 @@ pub fn merge_payloads_detailed(
         || stats.conflicts_created > 0
         || !stats.removed_note_ids.is_empty()
         || deleted_notes != merge_tombstones(&local.deleted_notes, &[])
+        || removed_attachments != merge_removed_attachments(&local.removed_attachments, &[])
         || revoked_key_slots != merge_revocations(&local.revoked_key_slots, &[]);
 
     let known_blobs: HashSet<&String> = local
@@ -2439,10 +2530,18 @@ pub fn merge_payloads_detailed(
         .iter()
         .flat_map(|t| &t.blob_hashes)
         .collect();
+    let known_removed: HashSet<&String> =
+        local.removed_attachments.iter().map(|r| &r.hash).collect();
     stats.freed_blobs = deleted_notes
         .iter()
         .flat_map(|t| &t.blob_hashes)
         .filter(|h| !known_blobs.contains(h))
+        .chain(
+            removed_attachments
+                .iter()
+                .map(|r| &r.hash)
+                .filter(|h| !known_removed.contains(h)),
+        )
         .cloned()
         .collect();
 
@@ -2466,6 +2565,7 @@ pub fn merge_payloads_detailed(
         revoked_key_slots,
         // Settled together with the slots themselves, in `merge_foreign_copy`
         key_slot_seals: local.key_slot_seals.clone(),
+        removed_attachments,
     };
     (payload, stats)
 }

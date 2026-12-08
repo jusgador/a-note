@@ -702,6 +702,106 @@ fn attachment_shared_with_a_living_note_is_kept() {
 }
 
 #[test]
+fn attachment_taken_out_of_a_note_is_deleted_everywhere() {
+    let mut a = TestVault::new(None);
+    let mut note = a.first_note();
+    let blob = a.attach(&mut note, b"anexo");
+    let hash = note.attachments[0].hash.clone();
+    let mut b = a.clone_to_other_device(None);
+    let b_blob = b.dir.join(BLOBS_DIRNAME).join(format!("{}.sblob", hash));
+    fs::create_dir_all(b_blob.parent().unwrap()).unwrap();
+    fs::copy(&blob, &b_blob).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    note.attachments.clear();
+    let note = a.mgr.save_note(&a.id, note).unwrap();
+    assert!(note.attachments.is_empty());
+    assert!(!blob.exists(), "the file goes with the attachment");
+    assert!(
+        a.mgr.blob_sync_policy(&a.id).unwrap().dead.contains(&hash),
+        "and so does the cloud's copy"
+    );
+
+    // The other device learns about it
+    let outcome = b.merge(&a.file()).unwrap();
+    assert!(!outcome.should_upload);
+    assert!(!b_blob.exists());
+    assert!(b.mgr.get_note(&b.id, &note.id).unwrap().attachments.is_empty());
+    assert!(!a.merge(&b.file()).unwrap().should_upload, "must not ping-pong");
+}
+
+#[test]
+fn attachment_taken_out_but_used_by_another_note_is_kept() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let blob = v.attach(&mut note, b"anexo");
+    let mut other = v.mgr.create_quick_note(&v.id).unwrap();
+    v.attach(&mut other, b"anexo");
+
+    note.attachments.clear();
+    v.mgr.save_note(&v.id, note).unwrap();
+    assert!(blob.exists());
+    assert!(v.mgr.blob_sync_policy(&v.id).unwrap().dead.is_empty());
+}
+
+#[test]
+fn attachment_added_again_after_being_taken_out_stays() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let blob = v.attach(&mut note, b"anexo");
+    note.attachments.clear();
+    let mut note = v.mgr.save_note(&v.id, note).unwrap();
+    assert!(!blob.exists());
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    v.attach(&mut note, b"anexo");
+    assert!(blob.exists());
+    assert!(v.mgr.blob_sync_policy(&v.id).unwrap().dead.is_empty());
+    v.mgr.lock_vault(&v.id);
+    v.mgr.unlock_vault(&v.id, None).unwrap();
+    assert!(blob.exists());
+}
+
+#[test]
+fn attachment_file_written_after_its_removal_is_kept() {
+    // Another device added the same file again and its notes have not arrived yet
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let blob = v.attach(&mut note, b"anexo");
+    note.attachments.clear();
+    v.mgr.save_note(&v.id, note).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    fs::write(&blob, b"de outro aparelho").unwrap();
+
+    v.mgr.lock_vault(&v.id);
+    v.mgr.unlock_vault(&v.id, None).unwrap();
+    assert!(blob.exists());
+}
+
+#[test]
+fn attachment_left_behind_by_a_crash_is_removed_on_unlock() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let blob = v.attach(&mut note, b"anexo");
+    let hash = note.attachments[0].hash.clone();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    // The vault was saved without the attachment, and the app closed before removing the file
+    let uv = v.mgr.unlocked.get_mut(&v.id).unwrap();
+    let saved = uv.payload.notes.iter_mut().find(|n| n.id == note.id).unwrap();
+    saved.attachments.clear();
+    uv.payload.removed_attachments.push(RemovedAttachment {
+        hash,
+        removed_at: Utc::now().to_rfc3339(),
+    });
+    persist_unlocked_vault_raw(&v.dir, uv).unwrap();
+    assert!(blob.exists());
+
+    v.mgr.lock_vault(&v.id);
+    v.mgr.unlock_vault(&v.id, None).unwrap();
+    assert!(!blob.exists());
+}
+
+#[test]
 fn edit_made_elsewhere_after_the_deletion_survives() {
     let mut a = TestVault::new(None);
     let mut b = a.clone_to_other_device(None);
