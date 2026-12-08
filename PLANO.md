@@ -177,6 +177,12 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Decidido deixar como está:** excluir nota da Lixeira sem confirmação; a senha digitada em Proteção some ao trocar de aba (nada salvo se perde).
 * **Observar no uso:** post-it ancorado que às vezes não se recolhe depois de reabrir o app; janela "Abrir" do Anexar arquivo que abriu recolhida uma vez.
 
+### ✅ Anexo removido some de verdade (08/12/2026)
+* **Antes:** tirar um anexo de uma nota que continua existindo deixava o arquivo cifrado na pasta `blobs` e na nuvem para sempre; e, se o app caísse entre gravar o cofre sem uma nota excluída e apagar os anexos dela, eles também ficavam.
+* **Agora:** o cofre anota os anexos tirados de notas (`removedAttachments`, junto das notas excluídas), e o arquivo some deste aparelho, dos outros (pela junção) e da nuvem (entra no conjunto de mortos da sincronização), desde que nenhuma nota o use. Ao destravar o cofre, o app apaga os anexos mortos que tenham ficado para trás. Um arquivo gravado depois da remoção é mantido: é o mesmo anexo adicionado de novo, aqui ou num aparelho cujas notas ainda não chegaram. Cópias sem criptografia aceitas na janela logo após ativar a criptografia não trazem remoções. Versões anteriores ignoram a lista; se gravarem o cofre, ela se perde e os anexos removidos antes disso ficam (nada se perde).
+* **Testado:** 5 testes novos em `vault_security_tests.rs` (159 no Rust). Não conferido no app nem no celular.
+* **Limite:** um aparelho que baixou o anexo depois da remoção, mas antes de saber dela, fica com o arquivo (sobra, não perda).
+
 ### ✅ Senha do arquivo-chave separada da senha-mestra (08/12/2026)
 * **Antes:** o arquivo-chave "com senha" guarda uma senha própria, escolhida no cadastro, mas a tela de destravar chamava o campo de "Senha-Mestra" e o erro falava em "senha-mestra combinada". Quem trocava a senha-mestra achava que o arquivo-chave passaria a usar a nova, e ele continuava com a antiga, sem aviso.
 * **Agora (saída escolhida pelo dono: deixar claro que são senhas independentes):** o campo de destravar se chama "Senha do arquivo-chave"; o erro diz que é a senha combinada no cadastro, não a senha-mestra; o cadastro avisa que ela não muda com a senha-mestra; e "Trocar a senha-mestra" lista os arquivos-chave com senha própria e diz que, para mudá-la, é preciso remover e cadastrar o arquivo-chave de novo. Nada mudou na criptografia.
