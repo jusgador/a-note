@@ -41,6 +41,17 @@ import {
   type ThemePreset,
 } from "../types";
 
+/** The files of a paste (a screenshot, copied files), leaving out text. */
+const filesIn = (data: DataTransfer | null): File[] => {
+  const files: File[] = [];
+  for (const item of Array.from(data?.items ?? [])) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return files;
+};
+
 interface NoteEditorModalProps {
   vaultId: string;
   encrypted: boolean;
@@ -385,20 +396,30 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    const files: File[] = [];
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].kind === "file") {
-        const f = items[i].getAsFile();
-        if (f) files.push(f);
-      }
-    }
+    const files = filesIn(e.clipboardData);
     if (files.length > 0) {
       e.preventDefault();
       void handleFilesAdded(files);
     }
   };
+
+  // A new note opens with the focus still on the board button that opened it, so Ctrl+V lands
+  // outside this window and `handlePaste` never sees it. While the note is open, a file pasted
+  // anywhere else comes here too.
+  const windowRef = useRef<HTMLDivElement>(null);
+  const handleFilesAddedRef = useRef(handleFilesAdded);
+  handleFilesAddedRef.current = handleFilesAdded;
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (windowRef.current?.contains(e.target as Node)) return; // `handlePaste` takes it
+      const files = filesIn(e.clipboardData);
+      if (files.length === 0) return;
+      e.preventDefault();
+      void handleFilesAddedRef.current(files);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -503,6 +524,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 sm:p-4"
     >
       <div
+        ref={windowRef}
         onClick={(e) => e.stopPropagation()}
         onPaste={handlePaste}
         onDragOver={(e) => e.preventDefault()}
