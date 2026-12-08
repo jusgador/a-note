@@ -1037,6 +1037,40 @@ impl VaultManager {
             .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))
     }
 
+    /// A vault replaced by a new one is not taken to a cloud folder it is not in already: that
+    /// would put one more copy, readable with the key being left behind, in a new place. Where
+    /// it already is it keeps syncing, so that the other devices learn it was replaced.
+    pub fn ensure_may_link_cloud(
+        &self,
+        vault_id: &str,
+        provider: &CloudProvider,
+        folder_id: &str,
+    ) -> Result<(), VaultError> {
+        let entry = self
+            .get_vault_entry(vault_id)
+            .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
+        // The list remembers it while the vault is locked
+        let retired = entry.retired
+            || self
+                .unlocked
+                .get(vault_id)
+                .is_some_and(|uv| uv.payload.retired.is_some());
+        let already_there = entry
+            .cloud_sync
+            .as_ref()
+            .is_some_and(|c| c.is_same_folder(provider, folder_id));
+        if retired && !already_there {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este cofre foi substituído por outro com chave nova e não vai para uma nuvem nova. Ligue a sincronização no cofre novo.",
+                    "This vault was replaced by a new one with a new key and is not taken to a new cloud. Turn sync on in the new vault.",
+                )
+                .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Links the vault to a cloud folder already checked by `cloud::check_link_target`. The sync
     /// options the user chose survive a change of folder or provider.
     pub fn link_cloud_folder(
@@ -1046,6 +1080,7 @@ impl VaultManager {
         folder_id: String,
         folder_name: String,
     ) -> Result<VaultSummary, VaultError> {
+        self.ensure_may_link_cloud(vault_id, &provider, &folder_id)?;
         let previous = self.get_vault_entry(vault_id).and_then(|v| v.cloud_sync);
         let mut cfg = CloudSyncConfig::new(provider, folder_id, folder_name);
         if let Some(old) = previous {

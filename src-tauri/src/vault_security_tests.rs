@@ -1668,6 +1668,44 @@ fn remove_new_vault(response: &ReplaceVaultKeyResponse) {
 }
 
 #[test]
+fn a_retired_vault_is_not_taken_to_a_cloud_folder_it_is_not_in() {
+    fn link(v: &mut TestVault, id: &str, folder: &str) -> Result<VaultSummary, VaultError> {
+        v.mgr
+            .link_cloud_folder(id, CloudProvider::GoogleDrive, folder.into(), folder.into())
+    }
+    fn linked_folder(v: &TestVault) -> Option<String> {
+        let entry = v.mgr.registry.vaults.iter().find(|e| e.id == v.id).unwrap();
+        entry.cloud_sync.as_ref().map(|c| c.remote_folder_id.clone())
+    }
+
+    // In no cloud when it was replaced: it enters none, open or locked
+    let (mut v, response, _, _) = replaced_vault();
+    let old = v.id.clone();
+    assert!(link(&mut v, &old, "nova").is_err());
+    v.mgr.lock_vault(&old);
+    assert!(link(&mut v, &old, "nova").is_err());
+    assert_eq!(linked_folder(&v), None);
+    // The vault that replaced it is the one to be synced
+    let new = new_vault_of(&response);
+    assert!(link(&mut v, &new.id, "nova").is_ok());
+    remove_new_vault(&response);
+
+    // Already in a cloud: it stays there, so the other devices learn of the replacement, but
+    // does not move
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    v.link_to_cloud();
+    let old = v.id.clone();
+    let response = v
+        .mgr
+        .replace_vault_key(&old, NewVaultProtection::Password(NEW_PASSWORD.into()), false)
+        .unwrap();
+    assert!(link(&mut v, &old, "folder").is_ok(), "the folder it is already in");
+    assert!(link(&mut v, &old, "outra").is_err());
+    assert_eq!(linked_folder(&v).as_deref(), Some("folder"));
+    remove_new_vault(&response);
+}
+
+#[test]
 fn replacing_the_key_gives_a_new_vault_that_the_old_key_and_password_cannot_open() {
     let mut v = TestVault::new(Some(OLD_PASSWORD));
     let mut note = v.first_note();

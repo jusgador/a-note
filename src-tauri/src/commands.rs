@@ -1403,6 +1403,9 @@ pub async fn cloud_link_vault(
     let _guard = background::hold_cloud_sync(&app, &vault_id)?;
     let (envelope_id, oauth) = {
         let mgr = state.manager.lock().map_err(err_str)?;
+        // Refused before the account is even reached
+        mgr.ensure_may_link_cloud(&vault_id, &provider, &folder_id)
+            .map_err(err_str)?;
         let current = mgr.get_vault_entry(&vault_id).and_then(|v| v.cloud_sync);
         if current.is_some_and(|c| !c.is_same_folder(&provider, &folder_id)) && !replace {
             return Err(crate::i18n::tr(
