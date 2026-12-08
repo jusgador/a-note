@@ -6,6 +6,12 @@ import { api } from "../api";
 import type { Note } from "../types";
 import { NoteEditorModal } from "./NoteEditorModal";
 
+const dialog = vi.hoisted(() => ({
+  message: vi.fn(async (..._args: unknown[]) => {}),
+  ask: vi.fn(async (..._args: unknown[]) => true),
+}));
+vi.mock("@tauri-apps/plugin-dialog", () => dialog);
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const newNote: Note = {
@@ -27,6 +33,46 @@ const newNote: Note = {
 let root: Root;
 let el: HTMLDivElement;
 let saved: Note[];
+let closed: number;
+
+/** Opens the note in place of the one on screen. */
+const open = async (props: Partial<React.ComponentProps<typeof NoteEditorModal>> = {}) => {
+  await act(async () => root.unmount());
+  root = createRoot(el);
+  await act(async () =>
+    root.render(
+      <NoteEditorModal
+        vaultId="v1"
+        encrypted={false}
+        note={newNote}
+        theme="classic"
+        customColors={[]}
+        onSave={async (note) => {
+          saved.push(note);
+          return note;
+        }}
+        onDetachSticky={async () => {}}
+        onClose={() => {
+          closed += 1;
+        }}
+        onMoveToTrash={() => {}}
+        {...props}
+      />
+    )
+  );
+};
+
+const button = (label: string) =>
+  [...el.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === label || b.title === label
+  );
+const click = (label: string) => act(async () => button(label)!.click());
+const typeTitle = (value: string) =>
+  act(async () => {
+    const input = el.querySelector<HTMLInputElement>('input[placeholder="Título da nota..."]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 
 /** A paste carrying one image file, as Ctrl+V with a screenshot (jsdom has no DataTransfer). */
 const pasteImageOn = (target: EventTarget) =>
@@ -52,6 +98,8 @@ beforeEach(async () => {
     isImage: true,
   } as never);
   saved = [];
+  closed = 0;
+  dialog.message.mockClear();
   el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -108,5 +156,125 @@ describe("pasting an image into a note", () => {
     await pasteImageOn(document.body);
 
     expect(api.saveBlob).not.toHaveBeenCalled();
+  });
+});
+
+describe("a save that fails", () => {
+  it("keeps the note open and says why, instead of closing and dropping the text", async () => {
+    await open({ onSave: async () => Promise.reject("Operação inválida: o cofre não aceita alterações.") });
+    await typeTitle("Lista de compras");
+
+    await click("Concluir");
+
+    expect(closed).toBe(0);
+    const alert = el.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Não foi possível salvar esta nota");
+    expect(alert?.textContent).toContain("o cofre não aceita alterações");
+    expect(el.querySelector<HTMLInputElement>('input[placeholder="Título da nota..."]')!.value).toBe(
+      "Lista de compras"
+    );
+  });
+
+  it("closes on a second try once the save goes through", async () => {
+    let fail = true;
+    await open({
+      onSave: async (note) => {
+        if (fail) throw new Error("sem espaço em disco");
+        saved.push(note);
+        return note;
+      },
+    });
+    await typeTitle("Lista de compras");
+    await click("Concluir");
+    expect(closed).toBe(0);
+
+    fail = false;
+    await click("Concluir");
+
+    expect(closed).toBe(1);
+    expect(saved[saved.length - 1]?.title).toBe("Lista de compras");
+  });
+
+  it("lets the user leave without saving", async () => {
+    await open({ onSave: async () => Promise.reject("falhou") });
+    await typeTitle("Lista de compras");
+    await click("Concluir");
+
+    await click("Fechar sem salvar");
+
+    expect(closed).toBe(1);
+  });
+});
+
+describe("a note of a vault that takes no changes", () => {
+  const withFile: Note = {
+    ...newNote,
+    title: "Contrato",
+    tags: ["casa"],
+    attachments: [
+      { id: "a1", hash: "h1", filename: "contrato.pdf", mimeType: "application/pdf", size: 10, isImage: false, createdAt: "2026-12-08T12:00:00Z" },
+    ],
+  };
+
+  it("is shown without anything that changes it", async () => {
+    await open({ readOnly: true, note: withFile });
+
+    expect(el.textContent).toContain("Só para leitura");
+    expect(el.querySelector<HTMLInputElement>('input[placeholder="Título da nota..."]')!.readOnly).toBe(true);
+    expect(el.querySelector(".ProseMirror")?.getAttribute("contenteditable")).toBe("false");
+    for (const label of ["Negrito (Ctrl+B)", "Anexar arquivo", "Fixar no topo", "Arquivar", "Mover para lixeira", "Remover anexo"]) {
+      expect(button(label), label).toBeUndefined();
+    }
+    // What only reads stays
+    expect(button("Baixar arquivo")).toBeTruthy();
+  });
+
+  it("takes no pasted file and closes without saving", async () => {
+    await open({ readOnly: true, note: withFile });
+
+    await pasteImageOn(document.body);
+    await click("Fechar");
+
+    expect(api.saveBlob).not.toHaveBeenCalled();
+    expect(saved).toHaveLength(0);
+    expect(closed).toBe(1);
+  });
+});
+
+describe("an attachment that cannot be read", () => {
+  it("says so when the user asks for the file", async () => {
+    vi.spyOn(api, "readBlob").mockRejectedValue(
+      "Operação inválida: Este anexo não confere com o que foi guardado."
+    );
+    await open({
+      note: {
+        ...newNote,
+        attachments: [
+          { id: "a1", hash: "h-trocado", filename: "contrato.pdf", mimeType: "application/pdf", size: 10, isImage: false, createdAt: "2026-12-08T12:00:00Z" },
+        ],
+      },
+    });
+
+    await click("Baixar arquivo");
+
+    expect(dialog.message).toHaveBeenCalledOnce();
+    const text = String(dialog.message.mock.calls[0]?.[0]);
+    expect(text).toContain("contrato.pdf");
+    expect(text).toContain("não confere");
+  });
+
+  it("says the image could not be opened, instead of decrypting forever", async () => {
+    vi.spyOn(api, "readBlob").mockRejectedValue("Operação inválida: Este anexo não confere.");
+    await open({
+      note: {
+        ...newNote,
+        attachments: [
+          { id: "a2", hash: "h-imagem", filename: "foto.png", mimeType: "image/png", size: 10, isImage: true, createdAt: "2026-12-08T12:00:00Z" },
+        ],
+      },
+    });
+
+    expect(el.textContent).toContain("Não foi possível abrir esta imagem");
+    expect(el.textContent).not.toContain("Decifrando...");
   });
 });

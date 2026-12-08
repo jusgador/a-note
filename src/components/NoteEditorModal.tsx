@@ -59,6 +59,8 @@ interface NoteEditorModalProps {
   theme: ThemePreset;
   customColors: CustomColor[];
   isMobile?: boolean;
+  /** The vault takes no changes (it was replaced by a new one): the note is only shown. */
+  readOnly?: boolean;
   onSave: (note: Note) => Promise<Note>;
   onDetachSticky: (note: Note) => Promise<void>;
   onClose: () => void;
@@ -72,6 +74,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   theme,
   customColors,
   isMobile = false,
+  readOnly = false,
   onSave,
   onDetachSticky,
   onClose,
@@ -90,6 +93,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [attachments, setAttachments] = useState<AttachmentMeta[]>(initialNote.attachments || []);
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
   const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
+  // Why the last save failed. While it is set the note stays open: closing would drop the text.
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveFailedRef = useRef(false);
+  const [imageFailed, setImageFailed] = useState<Record<string, boolean>>({});
   const [uploading, setUploading] = useState(false);
 
   const noteRef = useRef<Note>(initialNote);
@@ -142,6 +149,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       },
     },
     content: initialNote.contentHtml || "",
+    editable: !readOnly,
     onUpdate: () => {
       localEditSeqRef.current += 1;
       scheduleSaveRef.current();
@@ -158,14 +166,17 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     attachments
       .filter((a) => a.isImage)
       .forEach((att) => {
-        if (imageUrls[att.hash]) return;
+        if (imageUrls[att.hash] || imageFailed[att.hash]) return;
         getBlobDataUrl(vaultId, att.hash, att.mimeType)
           .then((url) => {
             if (active) {
               setImageUrls((prev) => ({ ...prev, [att.hash]: url }));
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            // Missing on this device, damaged or swapped in the vault folder
+            if (active) setImageFailed((prev) => ({ ...prev, [att.hash]: true }));
+          });
       });
     return () => {
       active = false;
@@ -195,8 +206,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     }
   }, []);
 
+  /** Saves what is pending. Answers `false` when the save failed: the text is then only here. */
   const persistNow = useCallback(
-    async (overrides?: Partial<Note>) => {
+    async (overrides?: Partial<Note>): Promise<boolean> => {
+      if (readOnly) return true;
       if (overrides) {
         if (overrides.title !== undefined) draftRef.current.title = overrides.title;
         if (overrides.color !== undefined) draftRef.current.colorId = overrides.color;
@@ -207,7 +220,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
         localEditSeqRef.current += 1;
       }
 
-      if (!editorRef.current) return;
+      if (!editorRef.current) return true;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -216,7 +229,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       saveRequestedRef.current = true;
       if (activeSaveLoopRef.current) {
         await activeSaveLoopRef.current;
-        return;
+        return !saveFailedRef.current;
       }
 
       const loop = (async () => {
@@ -251,8 +264,14 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
           hadError = true;
           console.error("Erro ao salvar nota:", e);
           setSaveState("dirty");
+          saveFailedRef.current = true;
+          setSaveError(String(e));
         } finally {
           activeSaveLoopRef.current = null;
+          if (!hadError) {
+            saveFailedRef.current = false;
+            setSaveError(null);
+          }
           const bufferedRemote = pendingRemoteNoteRef.current;
           pendingRemoteNoteRef.current = null;
           const hasUnflushedLocalEdits =
@@ -269,8 +288,9 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
       activeSaveLoopRef.current = loop;
       await loop;
+      return !saveFailedRef.current;
     },
-    [applyRemoteNote]
+    [applyRemoteNote, readOnly]
   );
 
   const scheduleSave = useCallback(() => {
@@ -346,8 +366,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       saveTimerRef.current !== null ||
       activeSaveLoopRef.current !== null ||
       localEditSeqRef.current !== lastSavedSeqRef.current;
-    if (hasPending) {
-      await persistNow();
+    if (hasPending && !(await persistNow())) {
+      // Not saved: the note stays open, with the reason on screen, so the text is not lost
+      closingRef.current = false;
+      return;
     }
     onClose();
   }, [persistNow, onClose]);
@@ -369,7 +391,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
   const handleFilesAdded = async (files: FileList | File[]) => {
     const arr = Array.from(files);
-    if (arr.length === 0) return;
+    if (arr.length === 0 || readOnly) return;
     setUploading(true);
     try {
       const added: AttachmentMeta[] = [];
@@ -390,6 +412,11 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       draftRef.current.attachments = next;
       setAttachments(next);
       await persistNow({ attachments: next });
+    } catch (err) {
+      await message(
+        t(`Não foi possível anexar o arquivo: ${err}`, `Could not attach the file: ${err}`),
+        { title: "A Note", kind: "error" }
+      );
     } finally {
       setUploading(false);
     }
@@ -449,11 +476,22 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       }
       return;
     }
-    const url = await getBlobDataUrl(vaultId, att.hash, att.mimeType);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = att.filename;
-    a.click();
+    try {
+      const url = await getBlobDataUrl(vaultId, att.hash, att.mimeType);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = att.filename;
+      a.click();
+    } catch (err) {
+      // Missing on this device, or refused because its content does not match its name
+      await message(
+        t(
+          `Não foi possível abrir o anexo "${att.filename}": ${err}`,
+          `Could not open the attachment "${att.filename}": ${err}`
+        ),
+        { title: "A Note", kind: "error" }
+      );
+    }
   };
 
   const handleRemoveAttachment = async (attId: string) => {
@@ -499,7 +537,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   };
 
   const handleDetach = async () => {
-    await persistNow();
+    if (!(await persistNow())) return;
     if (noteRef.current.id) {
       await onDetachSticky(noteRef.current);
       onClose();
@@ -559,9 +597,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               scheduleSave();
             }}
             placeholder={t("Título da nota...", "Note title...")}
+            readOnly={readOnly}
             className="flex-1 bg-transparent text-lg font-bold focus:outline-none placeholder:opacity-45 select-text"
           />
-          {!isMobile && (
+          {!isMobile && !readOnly && (
             <button
               onClick={() => void handleDetach()}
               title={t("Destacar em janela Post-it flutuante", "Pop out as floating sticky note")}
@@ -570,43 +609,51 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               <PictureInPicture2 className="w-4 h-4" />
             </button>
           )}
-          <button
-            onClick={() => {
-              const next = !draftRef.current.pinned;
-              draftRef.current.pinned = next;
-              setPinned(next);
-              void persistNow({ pinned: next });
-            }}
-            title={pinned ? t("Desafixar", "Unpin") : t("Fixar no topo", "Pin to top")}
-            className={`p-1.5 rounded-lg hover:bg-black/10 ${pinned ? "bg-black/10" : "opacity-70"}`}
-          >
-            <Pin className={`w-4 h-4 ${pinned ? "fill-current" : ""}`} />
-          </button>
-          <button
-            onClick={() => {
-              const next = !draftRef.current.archived;
-              draftRef.current.archived = next;
-              setArchived(next);
-              void persistNow({ archived: next });
-            }}
-            title={archived ? t("Desarquivar", "Unarchive") : t("Arquivar", "Archive")}
-            className={`p-1.5 rounded-lg hover:bg-black/10 ${archived ? "bg-black/10" : "opacity-70"}`}
-          >
-            <Archive className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => {
-              onMoveToTrash(noteRef.current);
-              onClose();
-            }}
-            title={t("Mover para lixeira", "Move to trash")}
-            className="p-1.5 rounded-lg hover:bg-black/10 opacity-70 hover:opacity-100"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                onClick={() => {
+                  const next = !draftRef.current.pinned;
+                  draftRef.current.pinned = next;
+                  setPinned(next);
+                  void persistNow({ pinned: next });
+                }}
+                title={pinned ? t("Desafixar", "Unpin") : t("Fixar no topo", "Pin to top")}
+                className={`p-1.5 rounded-lg hover:bg-black/10 ${pinned ? "bg-black/10" : "opacity-70"}`}
+              >
+                <Pin className={`w-4 h-4 ${pinned ? "fill-current" : ""}`} />
+              </button>
+              <button
+                onClick={() => {
+                  const next = !draftRef.current.archived;
+                  draftRef.current.archived = next;
+                  setArchived(next);
+                  void persistNow({ archived: next });
+                }}
+                title={archived ? t("Desarquivar", "Unarchive") : t("Arquivar", "Archive")}
+                className={`p-1.5 rounded-lg hover:bg-black/10 ${archived ? "bg-black/10" : "opacity-70"}`}
+              >
+                <Archive className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => {
+                  onMoveToTrash(noteRef.current);
+                  onClose();
+                }}
+                title={t("Mover para lixeira", "Move to trash")}
+                className="p-1.5 rounded-lg hover:bg-black/10 opacity-70 hover:opacity-100"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
           <button
             onClick={() => void handleClose()}
-            title={t("Fechar (Esc) — salva automaticamente", "Close (Esc) — auto-saves")}
+            title={
+              readOnly
+                ? t("Fechar (Esc)", "Close (Esc)")
+                : t("Fechar (Esc) — salva automaticamente", "Close (Esc) — auto-saves")
+            }
             className="p-1.5 rounded-lg hover:bg-black/10"
           >
             <X className="w-4 h-4" />
@@ -614,7 +661,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
         </div>
 
         {/* Rich Formatting Toolbar */}
-        {editor && (
+        {editor && !readOnly && (
           <div className="px-3 sm:px-4 py-1.5 border-y border-black/10 flex flex-nowrap sm:flex-wrap overflow-x-auto items-center gap-0.5 bg-black/[0.03] shrink-0">
             <button
               type="button"
@@ -803,8 +850,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                           className="w-full h-32 object-cover"
                         />
                       ) : (
-                        <div className="w-full h-32 flex items-center justify-center text-xs opacity-60">
-                          {t("Decifrando...", "Decrypting...")}
+                        <div className="w-full h-32 flex items-center justify-center text-center px-2 text-xs opacity-60">
+                          {imageFailed[att.hash]
+                            ? t("Não foi possível abrir esta imagem", "Could not open this image")
+                            : t("Decifrando...", "Decrypting...")}
                         </div>
                       )}
                       <div className="absolute inset-x-0 bottom-0 bg-black/60 text-white px-2 py-1 flex items-center justify-between text-[10px] opacity-0 group-hover:opacity-100 transition">
@@ -817,13 +866,15 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                           >
                             <Download className="w-3 h-3" />
                           </button>
-                          <button
-                            onClick={() => void handleRemoveAttachment(att.id)}
-                            title={t("Remover", "Remove")}
-                            className="p-0.5 hover:text-rose-300"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                          {!readOnly && (
+                            <button
+                              onClick={() => void handleRemoveAttachment(att.id)}
+                              title={t("Remover", "Remove")}
+                              className="p-0.5 hover:text-rose-300"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -856,19 +907,45 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
-                      <button
-                        onClick={() => void handleRemoveAttachment(att.id)}
-                        title={t("Remover anexo", "Remove attachment")}
-                        className="p-0.5 rounded hover:bg-black/15"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                      {!readOnly && (
+                        <button
+                          onClick={() => void handleRemoveAttachment(att.id)}
+                          title={t("Remover anexo", "Remove attachment")}
+                          className="p-0.5 rounded hover:bg-black/15"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   ))}
               </div>
             </div>
           )}
         </div>
+
+        {saveError && (
+          <div
+            role="alert"
+            className="px-5 py-2 border-t border-rose-300 bg-rose-50 text-xs text-rose-900 flex flex-wrap items-center gap-2 shrink-0"
+          >
+            <span className="flex-1 min-w-[12rem] select-text">
+              {t(
+                `Não foi possível salvar esta nota: ${saveError}`,
+                `Could not save this note: ${saveError}`
+              )}{" "}
+              {t(
+                "O que você escreveu continua aqui: copie-o antes de fechar, se precisar.",
+                "What you wrote is still here: copy it before closing, if you need it."
+              )}
+            </span>
+            <button
+              onClick={onClose}
+              className="px-2.5 py-1 rounded-md bg-rose-200 hover:bg-rose-300 font-semibold"
+            >
+              {t("Fechar sem salvar", "Close without saving")}
+            </button>
+          </div>
+        )}
 
         {/* Footer: Tags + Color Palette + Status */}
         <div className="px-5 py-3 border-t border-black/10 bg-black/[0.03] space-y-2.5">
@@ -880,15 +957,17 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/10 text-xs font-medium"
               >
                 #{tag}
-                <button
-                  onClick={() => handleRemoveTag(tag)}
-                  className="hover:text-rose-600"
-                >
-                  <X className="w-3 h-3" />
-                </button>
+                {!readOnly && (
+                  <button
+                    onClick={() => handleRemoveTag(tag)}
+                    className="hover:text-rose-600"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </span>
             ))}
-            <div className="inline-flex items-center gap-1">
+            <div className={readOnly ? "hidden" : "inline-flex items-center gap-1"}>
               <input
                 type="text"
                 value={tagInput}
@@ -915,7 +994,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
           {/* Colors & Save indicator */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className={readOnly ? "hidden" : "flex flex-wrap items-center gap-1.5"}>
               {NOTE_COLORS.map((c) => (
                 <button
                   key={c.id}
@@ -954,9 +1033,16 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center gap-3 text-[11px] opacity-75">
+            <div className="flex items-center gap-3 text-[11px] opacity-75 ml-auto">
               <span>
-                {saveState === "saving"
+                {readOnly
+                  ? t(
+                      "Só para leitura: este cofre não aceita alterações",
+                      "Read-only: this vault takes no changes"
+                    )
+                  : saveError
+                  ? t("Não salvo", "Not saved")
+                  : saveState === "saving"
                   ? t("Salvando...", "Saving...")
                   : saveState === "dirty"
                   ? t("Alterações pendentes...", "Unsaved changes...")
@@ -968,7 +1054,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
                 onClick={() => void handleClose()}
                 className="px-3 py-1 rounded-md bg-black/15 hover:bg-black/25 font-semibold text-xs opacity-100"
               >
-                {t("Concluir", "Done")}
+                {readOnly ? t("Fechar", "Close") : t("Concluir", "Done")}
               </button>
             </div>
           </div>

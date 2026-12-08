@@ -2307,6 +2307,7 @@ export default function App() {
           theme={theme}
           customColors={settings.customColors}
           isMobile={isMobile}
+          readOnly={!!activeVault.retired}
           onSave={handleSaveNote}
           onDetachSticky={handleDetachSticky}
           onClose={() => setEditingNote(null)}
