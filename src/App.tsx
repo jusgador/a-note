@@ -339,6 +339,15 @@ export default function App() {
 
   const createNewNote = useCallback(() => {
     if (!activeVault || !activeVault.unlocked) return;
+    if (activeVault.retired) {
+      setToastMsg(
+        tRef.current(
+          "Este cofre foi substituído por outro e não aceita notas novas.",
+          "This vault was replaced by another one and takes no new notes."
+        )
+      );
+      return;
+    }
     const now = new Date().toISOString();
     const blank: Note = {
       id: "",
@@ -658,11 +667,50 @@ export default function App() {
     await handleSaveNote({ ...note, color: colorId });
   };
 
+  /** Runs a change asked on the board (card buttons, note menu). When it is refused the reason
+   *  is shown, instead of the button seeming to do nothing. */
+  const boardAction = (action: Promise<unknown>) => {
+    void action.catch((err) =>
+      setToastMsg(
+        `${t("Não foi possível fazer a alteração", "The change could not be made")}: ${String(err)}`
+      )
+    );
+  };
+
   const openNoteContextMenu = (e: React.MouseEvent, note: Note, inTrash: boolean) => {
     // A long touch picks the note up; its menu opens on release instead (see onPointerUp)
     if (pendingDragRef.current?.touch || activeDragRef.current?.touch) return;
     const isFloating = openStickyIds.includes(note.id);
-    const entries: ContextMenuEntry[] = inTrash
+    const copyText: ContextMenuEntry = {
+      type: "item",
+      id: "copy-text",
+      label: t("Copiar texto da nota", "Copy note text"),
+      icon: <Copy className="w-3.5 h-3.5" />,
+      onSelect: () => {
+        const text = [note.title, note.plainText].filter(Boolean).join("\n\n");
+        void navigator.clipboard.writeText(text).then(() => {
+          setToastMsg(
+            t(
+              "Texto da nota copiado para a área de transferência.",
+              "Note text copied to clipboard."
+            )
+          );
+        });
+      },
+    };
+    const entries: ContextMenuEntry[] = activeVault?.retired
+      ? [
+          // The vault takes no changes: only what reads
+          {
+            type: "item",
+            id: "open",
+            label: t("Visualizar nota", "View note"),
+            icon: <ExternalLink className="w-3.5 h-3.5" />,
+            onSelect: () => setEditingNote(note),
+          },
+          copyText,
+        ]
+      : inTrash
       ? [
           {
             type: "item",
@@ -676,7 +724,7 @@ export default function App() {
             id: "restore",
             label: t("Restaurar da lixeira", "Restore from trash"),
             icon: <RotateCcw className="w-3.5 h-3.5" />,
-            onSelect: () => void handleRestore(note),
+            onSelect: () => boardAction(handleRestore(note)),
           },
           { type: "divider", id: "div-trash" },
           {
@@ -685,7 +733,7 @@ export default function App() {
             label: t("Excluir permanentemente", "Delete permanently"),
             icon: <Trash2 className="w-3.5 h-3.5" />,
             danger: true,
-            onSelect: () => void handleDeletePermanent(note),
+            onSelect: () => boardAction(handleDeletePermanent(note)),
           },
         ]
       : [
@@ -716,39 +764,23 @@ export default function App() {
             id: "pin",
             label: note.pinned ? t("Desafixar do topo", "Unpin from top") : t("Fixar no topo", "Pin to top"),
             icon: <Pin className="w-3.5 h-3.5" />,
-            onSelect: () => void handleTogglePin(note),
+            onSelect: () => boardAction(handleTogglePin(note)),
           },
           {
             type: "item",
             id: "archive",
             label: note.archived ? t("Desarquivar", "Unarchive") : t("Arquivar nota", "Archive note"),
             icon: <Archive className="w-3.5 h-3.5" />,
-            onSelect: () => void handleToggleArchive(note),
+            onSelect: () => boardAction(handleToggleArchive(note)),
           },
-          {
-            type: "item",
-            id: "copy-text",
-            label: t("Copiar texto da nota", "Copy note text"),
-            icon: <Copy className="w-3.5 h-3.5" />,
-            onSelect: () => {
-              const text = [note.title, note.plainText].filter(Boolean).join("\n\n");
-              void navigator.clipboard.writeText(text).then(() => {
-                setToastMsg(
-                  t(
-                    "Texto da nota copiado para a área de transferência.",
-                    "Note text copied to clipboard."
-                  )
-                );
-              });
-            },
-          },
+          copyText,
           { type: "divider", id: "div-colors" },
           {
             type: "colors",
             id: "colors",
             currentColor: note.color,
             customColors: settings.customColors,
-            onSelectColor: (colorId) => void handleChangeNoteColor(note, colorId),
+            onSelectColor: (colorId) => boardAction(handleChangeNoteColor(note, colorId)),
           },
           { type: "divider", id: "div-danger" },
           {
@@ -757,7 +789,7 @@ export default function App() {
             label: t("Mover para a lixeira", "Move to trash"),
             icon: <Trash2 className="w-3.5 h-3.5" />,
             danger: true,
-            onSelect: () => void handleMoveToTrash(note),
+            onSelect: () => boardAction(handleMoveToTrash(note)),
           },
         ];
 
@@ -922,7 +954,7 @@ export default function App() {
   };
 
   const openBoardContextMenu = (e: React.MouseEvent) => {
-    if (!activeVault || !activeVault.unlocked || section === "trash") return;
+    if (!activeVault || !activeVault.unlocked || activeVault.retired || section === "trash") return;
     e.preventDefault();
     setContextMenu({
       x: e.clientX,
@@ -2131,7 +2163,7 @@ export default function App() {
             className="flex-1 overflow-y-auto p-3 pb-24 md:p-5 md:pb-5 space-y-5 md:space-y-6 safe-pb"
           >
             {/* Trash banner */}
-            {section === "trash" && (
+            {section === "trash" && !activeVault.retired && (
               <div
                 className={`p-3 rounded-lg flex items-center justify-between text-xs border ${
                   isModern
@@ -2147,7 +2179,7 @@ export default function App() {
                 </span>
                 {regularNotes.length > 0 && (
                   <button
-                    onClick={() => void handleEmptyTrash()}
+                    onClick={() => boardAction(handleEmptyTrash())}
                     className="px-3 py-1 rounded bg-rose-600 text-white font-bold hover:bg-rose-700"
                   >
                     {t("Esvaziar Lixeira", "Empty Trash")}
@@ -2203,15 +2235,16 @@ export default function App() {
                       isFloatingOpen={openStickyIds.includes(n.id)}
                       isMobile={isMobile}
                       isDragSource={activeDrag?.note.id === n.id}
+                      readOnly={!!activeVault.retired}
                       onOpen={handleOpenNote}
                       onDetachSticky={(note) => void handleDetachSticky(note)}
-                      onTogglePin={(note) => void handleTogglePin(note)}
-                      onToggleArchive={(note) => void handleToggleArchive(note)}
-                      onMoveToTrash={(note) => void handleMoveToTrash(note)}
-                      onRestore={(note) => void handleRestore(note)}
-                      onDeletePermanent={(note) => void handleDeletePermanent(note)}
+                      onTogglePin={(note) => boardAction(handleTogglePin(note))}
+                      onToggleArchive={(note) => boardAction(handleToggleArchive(note))}
+                      onMoveToTrash={(note) => boardAction(handleMoveToTrash(note))}
+                      onRestore={(note) => boardAction(handleRestore(note))}
+                      onDeletePermanent={(note) => boardAction(handleDeletePermanent(note))}
                       onContextMenu={(e, note) => openNoteContextMenu(e, note, false)}
-                      onDragPointerDown={handleNoteDragPointerDown}
+                      onDragPointerDown={activeVault.retired ? undefined : handleNoteDragPointerDown}
                     />
                   ))}
                 </div>
@@ -2243,17 +2276,18 @@ export default function App() {
                       isFloatingOpen={openStickyIds.includes(n.id)}
                       isMobile={isMobile}
                       isDragSource={activeDrag?.note.id === n.id}
+                      readOnly={!!activeVault.retired}
                       onOpen={handleOpenNote}
                       onDetachSticky={(note) => void handleDetachSticky(note)}
-                      onTogglePin={(note) => void handleTogglePin(note)}
-                      onToggleArchive={(note) => void handleToggleArchive(note)}
-                      onMoveToTrash={(note) => void handleMoveToTrash(note)}
-                      onRestore={(note) => void handleRestore(note)}
-                      onDeletePermanent={(note) => void handleDeletePermanent(note)}
+                      onTogglePin={(note) => boardAction(handleTogglePin(note))}
+                      onToggleArchive={(note) => boardAction(handleToggleArchive(note))}
+                      onMoveToTrash={(note) => boardAction(handleMoveToTrash(note))}
+                      onRestore={(note) => boardAction(handleRestore(note))}
+                      onDeletePermanent={(note) => boardAction(handleDeletePermanent(note))}
                       onContextMenu={(e, note) =>
                         openNoteContextMenu(e, note, section === "trash")
                       }
-                      onDragPointerDown={handleNoteDragPointerDown}
+                      onDragPointerDown={activeVault.retired ? undefined : handleNoteDragPointerDown}
                     />
                   ))}
                 </div>
@@ -2311,7 +2345,7 @@ export default function App() {
           onSave={handleSaveNote}
           onDetachSticky={handleDetachSticky}
           onClose={() => setEditingNote(null)}
-          onMoveToTrash={(n) => void handleMoveToTrash(n)}
+          onMoveToTrash={(n) => boardAction(handleMoveToTrash(n))}
         />
       )}
 

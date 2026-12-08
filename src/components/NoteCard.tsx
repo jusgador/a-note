@@ -28,6 +28,8 @@ interface NoteCardProps {
   isMobile?: boolean;
   isDragSource?: boolean;
   isOverlay?: boolean;
+  /** The vault takes no changes (it was replaced by a new one): the card only opens the note. */
+  readOnly?: boolean;
   overlayActionBadge?: {
     label: string;
     tone: "trash" | "archive" | "restore";
@@ -54,6 +56,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   isMobile = false,
   isDragSource = false,
   isOverlay = false,
+  readOnly = false,
   overlayActionBadge = null,
   onOpen,
   onDetachSticky,
@@ -189,7 +192,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
           ? `${
               theme === "classic" ? "postit-fold rounded-sm" : "rounded-xl"
             } note-drag-overlay pointer-events-none ring-2 ring-black/15`
-          : `cursor-grab active:cursor-grabbing transition-all duration-150 hover:-translate-y-0.5 hover:rotate-0 ${shapeClass} ${rotationClass}`
+          : `${readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} transition-all duration-150 hover:-translate-y-0.5 hover:rotate-0 ${shapeClass} ${rotationClass}`
       }`}
     >
       {/* Floating action indicator when dragging over a sidebar target */}
@@ -311,7 +314,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
           })}
         </span>
         <div data-no-drag="true" className="flex items-center gap-1">
-          {inTrash ? (
+          {readOnly ? null : inTrash ? (
             <>
               <button
                 onClick={() => onRestore(note)}
