@@ -177,6 +177,12 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Decidido deixar como está:** excluir nota da Lixeira sem confirmação; a senha digitada em Proteção some ao trocar de aba (nada salvo se perde).
 * **Observar no uso:** post-it ancorado que às vezes não se recolhe depois de reabrir o app; janela "Abrir" do Anexar arquivo que abriu recolhida uma vez.
 
+### ✅ Aviso de cópia recusada (08/12/2026)
+* **Antes:** num cofre criptografado em pasta sincronizada por outro programa, uma versão sem criptografia vinda de um aparelho que ainda não sabia da criptografia era recusada em silêncio: o `vault.snote` virava `vault.snote.rejected-*`, e a cópia de conflito (`vault (1).snote`) ficava ignorada na pasta. As edições feitas nela sumiam do cofre sem aviso.
+* **Agora:** enquanto houver uma dessas cópias na pasta, Configurações > Sincronização mostra um aviso com o nome de cada uma, o motivo e o botão "Mostrar na pasta", e o cofre ganha um sinal de atenção na lista. O app não apaga nem traz as notas sozinho (nada prova quem as escreveu); o aviso some quando o arquivo é apagado. O resumo do cofre traz `refusedCopies` (`vault::refused_copies_in`); o monitor de pasta avisa a tela quando a lista muda (`vault:refused-copies`); `reveal_refused_copy` só abre nomes dessa lista.
+* **Testado:** testes no Rust (`vault_security_tests.rs`) e no front (`VaultSyncTab.test.tsx`); no `pnpm tauri dev` com perfil isolado, a cópia de conflito e a sobrescrita do `vault.snote` fizeram o aviso aparecer sozinho, e apagar os arquivos o tirou.
+* **Continua:** as edições da cópia recusada não entram no cofre; trazê-las com segurança faz parte das falhas grandes.
+
 ### ✅ Mensagens de erro em inglês (08/12/2026)
 * **Antes:** cerca de 230 mensagens do backend (Rust) e dos ajudantes do Android (Kotlin) estavam só em português, e quem usa o app em inglês as via assim: cofre trancado, arquivo-chave, Windows Hello, biometria, YubiKey, backup, nuvem, rede local, atalhos e post-its.
 * **Agora:** todas têm versão em inglês, pelo `tr(pt, en)` e pela nova macro `trf!(pt, en, valores)` para textos com valores (`i18n.rs`); os tipos de erro (`VaultError`, `CryptoError`) também. Os rótulos que o app grava (forma de abrir "Senha Mestra"/"Master password", "Chave de Recuperação"/"Recovery Key", "Cofre Importado"/"Imported vault") saem no idioma em uso quando são criados. A interface já estava traduzida.
