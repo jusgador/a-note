@@ -754,10 +754,9 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
           {uploading && (
             <div className="text-xs opacity-75 italic">
-              {t(
-                "Criptografando e salvando anexo em blobs/...",
-                "Encrypting and saving attachment to blobs/..."
-              )}
+              {encrypted
+                ? t("Criptografando e salvando anexo...", "Encrypting and saving attachment...")
+                : t("Salvando anexo...", "Saving attachment...")}
             </div>
           )}
 
