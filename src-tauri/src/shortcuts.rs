@@ -499,7 +499,7 @@ pub fn check_shortcut_availability(
                 accelerator: normalized,
                 enabled: true,
                 registered: false,
-                conflict: Some(format!("Combinação inválida ({})", e)),
+                conflict: Some(crate::trf!("Combinação inválida ({})", "Invalid combination ({})", e)),
             };
         }
     };
@@ -517,7 +517,7 @@ pub fn check_shortcut_availability(
                     enabled: true,
                     registered: false,
                     conflict: Some(
-                        "Conflito interno: este atalho já está em uso em outra ação.".to_string(),
+                        crate::i18n::tr("Conflito interno: este atalho já está em uso em outra ação.", "Internal conflict: this shortcut is already used by another action.").to_string(),
                     ),
                 };
             }
@@ -553,8 +553,8 @@ pub fn check_shortcut_availability(
             accelerator: normalized,
             enabled: true,
             registered: false,
-            conflict: Some(format!(
-                "Conflito: o Windows ou outro aplicativo já utiliza este atalho ({}).",
+            conflict: Some(crate::trf!(
+                "Conflito: o Windows ou outro aplicativo já utiliza este atalho ({}).", "Conflict: Windows or another app already uses this shortcut ({}).",
                 e
             )),
         },

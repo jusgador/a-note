@@ -432,7 +432,7 @@ pub async fn run_cloud_sync_for_vault(
 ) -> Result<CloudSyncReport, String> {
     let state = app
         .try_state::<AppState>()
-        .ok_or_else(|| "Estado da aplicação indisponível.".to_string())?;
+        .ok_or_else(|| crate::i18n::tr("Estado da aplicação indisponível.", "The app state is unavailable.").to_string())?;
     let _guard = hold_cloud_sync(app, vault_id)?;
 
     let _ = app.emit(
@@ -450,7 +450,7 @@ pub async fn run_cloud_sync_for_vault(
             .vaults
             .iter()
             .find(|v| v.id == vault_id)
-            .ok_or_else(|| "Cofre não encontrado.".to_string())?;
+            .ok_or_else(|| crate::i18n::tr("Cofre não encontrado.", "Vault not found.").to_string())?;
         if !entry.has_sync_link() {
             return Err(tr(
                 "Este cofre está só neste aparelho. Escolha uma nuvem ou um computador para ele em Configurações > Sincronização.",
@@ -547,7 +547,7 @@ fn combine_sync_results(
         (Some(Ok(report)), _) => Ok(report),
         (None, Some(Ok(report))) => Ok(report),
         (None, Some(Err(unreachable))) => Err(unreachable.message(peer_name)),
-        (None, None) => Err("Cofre sem sincronização.".into()),
+        (None, None) => Err(crate::i18n::tr("Cofre sem sincronização.", "The vault does not sync.").into()),
     }
 }
 
@@ -782,7 +782,7 @@ async fn find_computer(app: AppHandle, vault_id: String, cfg: LanSyncConfig) -> 
     };
     let state = app
         .try_state::<AppState>()
-        .ok_or_else(|| LanError::Failed("Estado da aplicação indisponível.".into()))?;
+        .ok_or_else(|| LanError::Failed(crate::i18n::tr("Estado da aplicação indisponível.", "The app state is unavailable.").into()))?;
     let (peer, remote_vault_id) = {
         let mgr = state
             .manager

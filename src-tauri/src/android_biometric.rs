@@ -40,10 +40,10 @@ mod imp {
     {
         let ctx = ndk_context::android_context();
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
-            .map_err(|e| format!("Falha ao acessar JavaVM Android: {}", e))?;
+            .map_err(|e| crate::trf!("Falha ao acessar JavaVM Android: {}", "Failed to reach the Android JavaVM: {}", e))?;
         let mut env = vm
             .attach_current_thread()
-            .map_err(|e| format!("Falha ao anexar thread JNI: {}", e))?;
+            .map_err(|e| crate::trf!("Falha ao anexar thread JNI: {}", "Failed to attach the JNI thread: {}", e))?;
 
         let context_obj = unsafe { JObject::from_raw(ctx.context().cast()) };
         // IMPORTANT: Call `Context.getClassLoader()` on the Context INSTANCE (not on its Class,
@@ -162,12 +162,12 @@ mod imp {
                     ],
                 )
                 .and_then(|v| v.l())
-                .map_err(|e| format!("Falha JNI ao chamar {}: {}", method, e))?;
+                .map_err(|e| crate::trf!("Falha JNI ao chamar {}: {}", "JNI failure calling {}: {}", method, e))?;
 
             let jstr = JString::from(obj);
             let reply: String = env
                 .get_string(&jstr)
-                .map_err(|e| format!("Falha JNI ao ler resposta: {}", e))?
+                .map_err(|e| crate::trf!("Falha JNI ao ler resposta: {}", "JNI failure reading the reply: {}", e))?
                 .into();
             Ok(reply)
         })
@@ -181,7 +181,7 @@ mod imp {
             Err(failure(gone.to_string(), true))
         } else {
             Err(failure(
-                format!("Resposta biométrica inesperada: {}", raw_reply),
+                crate::trf!("Resposta biométrica inesperada: {}", "Unexpected biometric reply: {}", raw_reply),
                 false,
             ))
         }
@@ -222,7 +222,7 @@ mod imp {
             cancel_label,
         )?;
         B64.decode(b64.trim()).map_err(|e| BiometricFailure {
-            message: format!("Segredo biométrico decifrado inválido: {}", e),
+            message: crate::trf!("Segredo biométrico decifrado inválido: {}", "Invalid decrypted biometric secret: {}", e),
             key_gone: false,
         })
     }

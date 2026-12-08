@@ -99,7 +99,7 @@ impl Pairing {
 }
 
 pub fn new_identity() -> Result<Identity, String> {
-    let failed = |e: rcgen::Error| format!("Falha ao criar o certificado da rede local: {e}");
+    let failed = |e: rcgen::Error| crate::trf!("Falha ao criar o certificado da rede local: {e}", "Failed to create the local network certificate: {e}");
     let key = rcgen::KeyPair::generate().map_err(failed)?;
     let mut params = rcgen::CertificateParams::new(vec![TLS_NAME.to_string()]).map_err(failed)?;
     params
@@ -395,7 +395,7 @@ fn handle(ctx: &Ctx, head: &Head, body: &[u8]) -> Reply {
     }
 
     let Ok(mgr) = ctx.host.manager().lock() else {
-        return Reply::failed("estado indisponível");
+        return Reply::failed(crate::i18n::tr("estado indisponível", "state unavailable"));
     };
     let digest = token_digest(token);
     if !mgr.registry.lan.devices.iter().any(|d| d.token_sha256 == digest) {
@@ -521,7 +521,7 @@ fn pair(ctx: &Ctx, token: &str, body: &[u8]) -> Reply {
     };
     {
         let Ok(mut mgr) = ctx.host.manager().lock() else {
-            return Reply::failed("estado indisponível");
+            return Reply::failed(crate::i18n::tr("estado indisponível", "state unavailable"));
         };
         // Pairing again replaces the device's earlier token
         mgr.registry.lan.devices.retain(|d| d.id != device.id);

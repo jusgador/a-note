@@ -621,7 +621,7 @@ pub async fn lan_import_vault(
     let display_name = Some(name.trim().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| tr("Cofre do computador", "Vault from the computer").to_string());
-    let target_dir: PathBuf = import_target_dir(&display_name, &used_paths, "Rede local");
+    let target_dir: PathBuf = import_target_dir(&display_name, &used_paths, crate::i18n::tr("Rede local", "Local network"));
 
     let reached = reach_peer(&state, &peer_id).await?;
     let peer_name = find_peer(&state, &peer_id)?.0.name;

@@ -97,7 +97,7 @@ fn safe_file_name(name: &str) -> String {
     let cleaned = cleaned.trim().trim_start_matches('.').trim();
     let cleaned: String = cleaned.chars().take(200).collect();
     if cleaned.is_empty() {
-        "arquivo".to_string()
+        crate::i18n::tr("arquivo", "file").to_string()
     } else {
         cleaned
     }
@@ -109,8 +109,13 @@ fn new_temp_file(name: &str) -> Result<(PathBuf, PathBuf), String> {
     let dir = crate::paths::app_config_dir()
         .join("picked-tmp")
         .join(uuid::Uuid::new_v4().to_string());
-    fs::create_dir_all(&dir)
-        .map_err(|e| format!("Não foi possível preparar a cópia do arquivo: {}", e))?;
+    fs::create_dir_all(&dir).map_err(|e| {
+        crate::trf!(
+            "Não foi possível preparar a cópia do arquivo: {}",
+            "Could not prepare the copy of the file: {}",
+            e
+        )
+    })?;
     let path = dir.join(name);
     Ok((dir, path))
 }
@@ -142,7 +147,12 @@ mod platform {
                 .and_then(|v| v.l())
                 .map_err(|e| {
                     let _ = env.exception_clear();
-                    format!("Falha JNI em PickedFile.{}: {}", method, e)
+                    crate::trf!(
+                        "Falha JNI em PickedFile.{}: {}",
+                        "JNI failure in PickedFile.{}: {}",
+                        method,
+                        e
+                    )
                 })?;
             let s: String = env
                 .get_string(&JString::from(obj))
@@ -152,24 +162,33 @@ mod platform {
         })
     }
 
-    fn reply(raw: String, action: &str) -> Result<(), String> {
+    fn reply(raw: String, reading: bool) -> Result<(), String> {
         if raw.starts_with("OK:") {
             Ok(())
         } else {
             let detail = raw.strip_prefix("ERR:").unwrap_or(&raw);
-            Err(format!(
-                "Não foi possível {} o arquivo escolhido: {}",
-                action, detail
-            ))
+            Err(if reading {
+                crate::trf!(
+                    "Não foi possível ler o arquivo escolhido: {}",
+                    "Could not read the chosen file: {}",
+                    detail
+                )
+            } else {
+                crate::trf!(
+                    "Não foi possível gravar o arquivo escolhido: {}",
+                    "Could not write the chosen file: {}",
+                    detail
+                )
+            })
         }
     }
 
     pub fn copy_to_file(uri: &str, dest: &Path) -> Result<(), String> {
-        reply(call("copyToFile", uri, &dest.to_string_lossy())?, "ler")
+        reply(call("copyToFile", uri, &dest.to_string_lossy())?, true)
     }
 
     pub fn copy_from_file(src: &Path, uri: &str) -> Result<(), String> {
-        reply(call("copyFromFile", &src.to_string_lossy(), uri)?, "gravar")
+        reply(call("copyFromFile", &src.to_string_lossy(), uri)?, false)
     }
 
     pub fn display_name(uri: &str) -> String {
@@ -202,14 +221,20 @@ mod platform {
 mod platform {
     use std::path::Path;
 
-    const UNSUPPORTED: &str = "Endereço content:// só existe no Android.";
+    fn unsupported() -> String {
+        crate::i18n::tr(
+            "Endereço content:// só existe no Android.",
+            "A content:// address only exists on Android.",
+        )
+        .into()
+    }
 
     pub fn copy_to_file(_uri: &str, _dest: &Path) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        Err(unsupported())
     }
 
     pub fn copy_from_file(_src: &Path, _uri: &str) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        Err(unsupported())
     }
 
     pub fn display_name(_uri: &str) -> String {
@@ -235,8 +260,8 @@ mod tests {
         assert_eq!(safe_file_name("../../registry.json"), "_.._registry.json");
         assert_eq!(safe_file_name("a/b\\c"), "a_b_c");
         assert_eq!(safe_file_name(".oculto"), "oculto");
-        assert_eq!(safe_file_name("  "), "arquivo");
-        assert_eq!(safe_file_name(".."), "arquivo");
+        assert_eq!(safe_file_name("  "), "file");
+        assert_eq!(safe_file_name(".."), "file");
     }
 
     #[test]

@@ -48,11 +48,11 @@ pub fn get_auth_capabilities() -> AuthCapabilities {
 
 pub fn generate_keyfile_to_path(dest_path: &Path) -> Result<String, String> {
     if let Some(parent) = dest_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Erro ao criar pasta: {}", e))?;
+        fs::create_dir_all(parent).map_err(|e| crate::trf!("Erro ao criar pasta: {}", "Error creating the folder: {}", e))?;
     }
     let content = generate_keyfile_content();
     fs::write(dest_path, &content)
-        .map_err(|e| format!("Erro ao salvar arquivo-chave (.skey): {}", e))?;
+        .map_err(|e| crate::trf!("Erro ao salvar arquivo-chave (.skey): {}", "Error saving the keyfile (.skey): {}", e))?;
     Ok(dest_path.to_string_lossy().to_string())
 }
 
@@ -63,16 +63,16 @@ pub fn create_keyfile_slot(
     password_for_2fa: Option<&str>,
 ) -> Result<KeySlot, String> {
     let bytes = fs::read(keyfile_path)
-        .map_err(|e| format!("Não foi possível ler o arquivo-chave: {}", e))?;
+        .map_err(|e| crate::trf!("Não foi possível ler o arquivo-chave: {}", "Could not read the keyfile: {}", e))?;
     if bytes.is_empty() {
-        return Err("O arquivo-chave selecionado está vazio.".into());
+        return Err(crate::i18n::tr("O arquivo-chave selecionado está vazio.", "The selected keyfile is empty.").into());
     }
 
     let requires_password = match password_for_2fa {
         Some(p) if !p.is_empty() => {
             if p.len() < 4 {
                 return Err(
-                    "Para combinar arquivo-chave + senha, informe uma senha de pelo menos 4 caracteres."
+                    crate::i18n::tr("Para combinar arquivo-chave + senha, informe uma senha de pelo menos 4 caracteres.", "To combine a keyfile with a password, enter a password of at least 4 characters.")
                         .into(),
                 );
             }
@@ -93,10 +93,10 @@ pub fn create_keyfile_slot(
     let default_label = keyfile_path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Arquivo-Chave".to_string());
+        .unwrap_or_else(|| crate::i18n::tr("Arquivo-Chave", "Keyfile").to_string());
     let final_label = if label.trim().is_empty() {
         if requires_password {
-            format!("{} + Senha", default_label)
+            crate::trf!("{} + Senha", "{} + Password", default_label)
         } else {
             default_label
         }
@@ -117,9 +117,9 @@ pub fn try_unwrap_with_keyfile(
     password: Option<&str>,
 ) -> Result<UnwrappedKey, String> {
     let bytes = fs::read(keyfile_path)
-        .map_err(|e| format!("Não foi possível ler o arquivo-chave: {}", e))?;
+        .map_err(|e| crate::trf!("Não foi possível ler o arquivo-chave: {}", "Could not read the keyfile: {}", e))?;
     if bytes.is_empty() {
-        return Err("O arquivo-chave selecionado está vazio.".into());
+        return Err(crate::i18n::tr("O arquivo-chave selecionado está vazio.", "The selected keyfile is empty.").into());
     }
 
     let keyfile_slots: Vec<&KeySlot> = unlock_order(
@@ -130,7 +130,7 @@ pub fn try_unwrap_with_keyfile(
     );
 
     if keyfile_slots.is_empty() {
-        return Err("Este cofre não possui nenhum Arquivo-Chave cadastrado.".into());
+        return Err(crate::i18n::tr("Este cofre não possui nenhum Arquivo-Chave cadastrado.", "This vault has no keyfile.").into());
     }
 
     let pwd = password.filter(|p| !p.is_empty());
@@ -173,12 +173,12 @@ pub fn try_unwrap_with_keyfile(
 
     if saw_2fa_without_pwd {
         return Err(
-            "Este arquivo-chave exige também a senha-mestra combinada. Digite a senha e tente novamente."
+            crate::i18n::tr("Este arquivo-chave exige também a senha-mestra combinada. Digite a senha e tente novamente.", "This keyfile also needs the password it was combined with. Enter the password and try again.")
                 .into(),
         );
     }
 
-    Err("Arquivo-chave (ou senha combinada) incorreto para este cofre.".into())
+    Err(crate::i18n::tr("Arquivo-chave (ou senha combinada) incorreto para este cofre.", "Wrong keyfile (or combined password) for this vault.").into())
 }
 
 // ============================================================================
@@ -284,30 +284,30 @@ pub fn request_windows_hello_verification(
         UserConsentVerifier,
         IUserConsentVerifierInterop,
     >()
-    .map_err(|e| format!("Falha ao inicializar interface Windows Hello (Interop): {}", e))?;
+    .map_err(|e| crate::trf!("Falha ao inicializar interface Windows Hello (Interop): {}", "Failed to start the Windows Hello interface (Interop): {}", e))?;
 
     let op: IAsyncOperation<UserConsentVerificationResult> = unsafe {
         interop
             .RequestVerificationForWindowAsync(hwnd, &msg)
-            .map_err(|e| format!("Erro ao abrir diálogo do Windows Hello: {}", e))?
+            .map_err(|e| crate::trf!("Erro ao abrir diálogo do Windows Hello: {}", "Error opening the Windows Hello dialog: {}", e))?
     };
 
     let result = op
         .get()
-        .map_err(|e| format!("Falha ao aguardar confirmação do Windows Hello: {}", e))?;
+        .map_err(|e| crate::trf!("Falha ao aguardar confirmação do Windows Hello: {}", "Failed while waiting for Windows Hello confirmation: {}", e))?;
 
     if result == UserConsentVerificationResult::Verified {
         Ok(())
     } else if result == UserConsentVerificationResult::Canceled {
-        Err("Verificação do Windows Hello cancelada pelo usuário.".into())
+        Err(crate::i18n::tr("Verificação do Windows Hello cancelada pelo usuário.", "Windows Hello verification was canceled.").into())
     } else if result == UserConsentVerificationResult::DeviceNotPresent
         || result == UserConsentVerificationResult::NotConfiguredForUser
     {
-        Err("Windows Hello (PIN ou biometria) não está configurado neste computador.".into())
+        Err(crate::i18n::tr("Windows Hello (PIN ou biometria) não está configurado neste computador.", "Windows Hello (PIN or biometrics) is not set up on this computer.").into())
     } else if result == UserConsentVerificationResult::RetriesExhausted {
         Err("Muitas tentativas incorretas no Windows Hello.".into())
     } else {
-        Err("Verificação do Windows Hello não foi aprovada.".into())
+        Err(crate::i18n::tr("Verificação do Windows Hello não foi aprovada.", "Windows Hello verification was not approved.").into())
     }
 }
 
@@ -316,7 +316,7 @@ pub fn request_windows_hello_verification(
     _hwnd_raw: Option<isize>,
     _prompt_message: &str,
 ) -> Result<(), String> {
-    Err("Windows Hello está disponível apenas no Windows.".into())
+    Err(crate::i18n::tr("Windows Hello está disponível apenas no Windows.", "Windows Hello is only available on Windows.").into())
 }
 
 pub fn enroll_windows_hello_slot(
@@ -330,7 +330,7 @@ pub fn enroll_windows_hello_slot(
         let _ = hwnd_raw;
         if !crate::android_biometric::is_available() {
             return Err(
-                "Biometria forte (impressão digital) não está configurada neste aparelho Android."
+                crate::i18n::tr("Biometria forte (impressão digital) não está configurada neste aparelho Android.", "Strong biometrics (fingerprint) is not set up on this Android device.")
                     .into(),
             );
         }
@@ -382,15 +382,15 @@ pub fn enroll_windows_hello_slot(
     {
         if !is_windows_hello_available() {
             return Err(
-                "Windows Hello não está disponível ou configurado neste PC. Configure PIN ou biometria nas Configurações do Windows."
+                crate::i18n::tr("Windows Hello não está disponível ou configurado neste PC. Configure PIN ou biometria nas Configurações do Windows.", "Windows Hello is not available or not set up on this PC. Set up a PIN or biometrics in Windows Settings.")
                     .into(),
             );
         }
 
         request_windows_hello_verification(
             hwnd_raw,
-            &format!(
-                "Confirme sua identidade para ativar o Windows Hello no cofre \"{}\"",
+            &crate::trf!(
+                "Confirme sua identidade para ativar o Windows Hello no cofre \"{}\"", "Confirm your identity to turn on Windows Hello for the vault \"{}\"",
                 vault_name
             ),
         )?;
@@ -436,7 +436,7 @@ pub fn try_unwrap_with_windows_hello(
         let _ = hwnd_raw;
         if matching_slots.is_empty() {
             return Err(
-                "Nenhuma biometria vinculada neste aparelho para este cofre. Destrave com a senha-mestra ou a Chave de Recuperação e ative a biometria em Configurações > Segurança."
+                crate::i18n::tr("Nenhuma biometria vinculada neste aparelho para este cofre. Destrave com a senha-mestra ou a Chave de Recuperação e ative a biometria em Configurações > Proteção.", "No biometrics is linked to this vault on this device. Unlock it with the master password or the Recovery Key and turn on biometrics in Settings > Protection.")
                     .into(),
             );
         }
@@ -450,7 +450,7 @@ pub fn try_unwrap_with_windows_hello(
         let cancel = crate::i18n::tr("Usar outro método", "Use another method");
 
         let mut last_err =
-            "Não foi possível destravar o cofre com a biometria deste aparelho.".to_string();
+            crate::i18n::tr("Não foi possível destravar o cofre com a biometria deste aparelho.", "Could not unlock the vault with this device's biometrics.").to_string();
         for (slot, sealed_b64) in matching_slots {
             match crate::android_biometric::decrypt_with_biometric(
                 &slot.id,
@@ -490,7 +490,7 @@ pub fn try_unwrap_with_windows_hello(
     {
         if matching_slots.is_empty() {
             return Err(
-                "Nenhum vínculo do Windows Hello encontrado neste computador para este cofre. Destrave com sua senha-mestra e ative o Windows Hello nas Configurações."
+                crate::i18n::tr("Nenhum vínculo do Windows Hello encontrado neste computador para este cofre. Destrave com sua senha-mestra e ative o Windows Hello nas Configurações.", "Windows Hello is not linked to this vault on this computer. Unlock it with your master password and turn on Windows Hello in Settings.")
                     .into(),
             );
         }
@@ -517,7 +517,7 @@ pub fn try_unwrap_with_windows_hello(
             }
         }
 
-        Err("Não foi possível destravar o cofre com o Windows Hello deste dispositivo.".into())
+        Err(crate::i18n::tr("Não foi possível destravar o cofre com o Windows Hello deste dispositivo.", "Could not unlock the vault with this device's Windows Hello.").into())
     }
 }
 
@@ -769,7 +769,7 @@ mod win_webauthn {
         fn load() -> Result<Self, String> {
             let dll_name = to_wide("webauthn.dll");
             let module = unsafe { LoadLibraryW(PCWSTR(dll_name.as_ptr())) }
-                .map_err(|_| "API nativa webauthn.dll não disponível neste Windows.".to_string())?;
+                .map_err(|_| crate::i18n::tr("API nativa webauthn.dll não disponível neste Windows.", "The native webauthn.dll API is not available on this Windows.").to_string())?;
 
             unsafe {
                 let p_ver = GetProcAddress(module, PCSTR(b"WebAuthNGetApiVersionNumber\0".as_ptr()))
@@ -840,14 +840,14 @@ mod win_webauthn {
     fn format_hresult_err(hr: i32, action: &str) -> String {
         let code = hr as u32;
         match code {
-            0x8007_04C7 => format!("Operação FIDO2 cancelada pelo usuário ({}).", action),
-            0x8009_0011 => "Chave de segurança não corresponde a este cofre.".to_string(),
+            0x8007_04C7 => crate::trf!("Operação FIDO2 cancelada pelo usuário ({}).", "FIDO2 operation canceled ({}).", action),
+            0x8009_0011 => crate::i18n::tr("Chave de segurança não corresponde a este cofre.", "This security key does not match this vault.").to_string(),
             0x8009_0029 => {
-                "Sua chave de segurança não suporta a extensão hmac-secret necessária.".to_string()
+                crate::i18n::tr("Sua chave de segurança não suporta a extensão hmac-secret necessária.", "Your security key does not support the required hmac-secret extension.").to_string()
             }
-            0x8007_05B4 => "Tempo esgotado aguardando o toque na chave FIDO2 / YubiKey.".to_string(),
-            _ => format!(
-                "Erro na chave FIDO2 / YubiKey durante {} (HRESULT 0x{:08X}). Verifique se a chave está conectada e suporta FIDO2 hmac-secret.",
+            0x8007_05B4 => crate::i18n::tr("Tempo esgotado aguardando o toque na chave FIDO2 / YubiKey.", "Timed out waiting for a touch on the FIDO2 / YubiKey.").to_string(),
+            _ => crate::trf!(
+                "Erro na chave FIDO2 / YubiKey durante {} (HRESULT 0x{:08X}). Verifique se a chave está conectada e suporta FIDO2 hmac-secret.", "FIDO2 / YubiKey error during {} (HRESULT 0x{:08X}). Check that the key is connected and supports FIDO2 hmac-secret.",
                 action, code
             ),
         }
@@ -862,7 +862,7 @@ mod win_webauthn {
         let dll = WebAuthnDll::load()?;
         if dll.api_version() < 4 {
             return Err(
-                "Esta versão do Windows não suporta FIDO2 hmac-secret nativo (requer Windows 10 20H1+ ou Windows 11)."
+                crate::i18n::tr("Esta versão do Windows não suporta FIDO2 hmac-secret nativo (requer Windows 10 20H1+ ou Windows 11).", "This version of Windows does not support native FIDO2 hmac-secret (it requires Windows 10 20H1+ or Windows 11).")
                     .into(),
             );
         }
@@ -875,7 +875,7 @@ mod win_webauthn {
         let rp_id_w = to_wide(RP_ID);
         let rp_name_w = to_wide(RP_NAME);
         let user_name_w = to_wide(vault_name);
-        let user_display_w = to_wide(&format!("Cofre: {}", vault_name));
+        let user_display_w = to_wide(&crate::trf!("Cofre: {}", "Vault: {}", vault_name));
         let cred_type_w = to_wide("public-key");
         let sha256_w = to_wide("SHA-256");
         let hmac_ext_id_w = to_wide("hmac-secret");
@@ -961,7 +961,7 @@ mod win_webauthn {
         };
 
         if hr < 0 || attestation_ptr.is_null() {
-            return Err(format_hresult_err(hr, "cadastro da chave FIDO2"));
+            return Err(format_hresult_err(hr, crate::i18n::tr("cadastro da chave FIDO2", "FIDO2 key registration")));
         }
 
         let cred_id = unsafe {
@@ -973,7 +973,7 @@ mod win_webauthn {
         };
 
         if cred_id.is_empty() {
-            return Err("A chave FIDO2 não retornou um identificador de credencial válido.".into());
+            return Err(crate::i18n::tr("A chave FIDO2 não retornou um identificador de credencial válido.", "The FIDO2 key did not return a valid credential id.").into());
         }
         Ok(cred_id)
     }
@@ -992,7 +992,7 @@ mod win_webauthn {
         let dll = WebAuthnDll::load().map_err(AssertionError::Final)?;
         if dll.api_version() < 4 || credentials.is_empty() {
             return Err(AssertionError::Final(
-                "API WebAuthn do Windows não suporta avaliação hmac-secret.".into(),
+                crate::i18n::tr("API WebAuthn do Windows não suporta avaliação hmac-secret.", "The Windows WebAuthn API does not support hmac-secret evaluation.").into(),
             ));
         }
 
@@ -1126,11 +1126,11 @@ mod win_webauthn {
                     out.copy_from_slice(slice);
                     Ok(out)
                 } else {
-                    Err("A chave FIDO2 não retornou um segredo hmac-secret de 32 bytes.".to_string())
+                    Err(crate::i18n::tr("A chave FIDO2 não retornou um segredo hmac-secret de 32 bytes.", "The FIDO2 key did not return a 32-byte hmac-secret.").to_string())
                 }
             } else {
                 Err(
-                    "Sua chave de segurança não retornou o segredo hmac-secret. Certifique-se de usar uma YubiKey 5 ou chave FIDO2 compatível com hmac-secret."
+                    crate::i18n::tr("Sua chave de segurança não retornou o segredo hmac-secret. Certifique-se de usar uma YubiKey 5 ou chave FIDO2 compatível com hmac-secret.", "Your security key did not return the hmac-secret. Use a YubiKey 5 or another FIDO2 key that supports hmac-secret.")
                         .to_string(),
                 )
             };
@@ -1138,7 +1138,7 @@ mod win_webauthn {
             match (index, res) {
                 (Some(i), Ok(secret)) => Ok((i, secret)),
                 (None, Ok(_)) => Err(
-                    "A chave FIDO2 respondeu por uma credencial que este cofre não conhece."
+                    crate::i18n::tr("A chave FIDO2 respondeu por uma credencial que este cofre não conhece.", "The FIDO2 key answered for a credential this vault does not know.")
                         .to_string(),
                 ),
                 (_, Err(e)) => Err(e),
@@ -1174,7 +1174,7 @@ pub fn enroll_fido2_slot(
     #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let _ = (hwnd_raw, dek, vault_name, label, require_pin);
-        return Err("Chave FIDO2 / YubiKey não está disponível nesta plataforma.".into());
+        return Err(crate::i18n::tr("Chave FIDO2 / YubiKey não está disponível nesta plataforma.", "FIDO2 / YubiKey is not available on this platform.").into());
     }
 
     #[cfg(any(target_os = "windows", target_os = "android"))]
@@ -1204,7 +1204,7 @@ pub fn enroll_fido2_slot(
                 FIDO2_RP_NAME,
                 &user_id,
                 vault_name,
-                &format!("Cofre: {}", vault_name),
+                &crate::trf!("Cofre: {}", "Vault: {}", vault_name),
                 require_pin,
                 &hmac_salt,
                 crate::i18n::tr("Cadastrar chave física", "Register security key"),
@@ -1214,7 +1214,7 @@ pub fn enroll_fido2_slot(
         let final_label = label
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
-            .unwrap_or_else(|| "Chave FIDO2 / YubiKey".to_string());
+            .unwrap_or_else(|| crate::i18n::tr("Chave FIDO2 / YubiKey", "FIDO2 / YubiKey").to_string());
 
         let mut slot = create_key_slot_bytes(dek, &hmac_secret, KeySlotKind::Fido2Hmac, final_label)
             .map_err(|e| e.to_string())?;
@@ -1236,7 +1236,7 @@ pub fn try_unwrap_with_fido2(
     #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let _ = (hwnd_raw, envelope, slot_id_hint);
-        return Err("Chave FIDO2 / YubiKey não está disponível nesta plataforma.".into());
+        return Err(crate::i18n::tr("Chave FIDO2 / YubiKey não está disponível nesta plataforma.", "FIDO2 / YubiKey is not available on this platform.").into());
     }
 
     #[cfg(any(target_os = "windows", target_os = "android"))]
@@ -1252,7 +1252,7 @@ pub fn try_unwrap_with_fido2(
             .collect();
 
         if fido_slots.is_empty() {
-            return Err("Este cofre não possui nenhuma chave física FIDO2 / YubiKey cadastrada.".into());
+            return Err(crate::i18n::tr("Este cofre não possui nenhuma chave física FIDO2 / YubiKey cadastrada.", "This vault has no FIDO2 / YubiKey security key.").into());
         }
 
         // Slots whose credential and salt can be read, with what the key needs to answer
@@ -1269,7 +1269,7 @@ pub fn try_unwrap_with_fido2(
             })
             .collect();
         if usable.is_empty() {
-            return Err("Falha ao autenticar com a chave FIDO2 / YubiKey.".into());
+            return Err(crate::i18n::tr("Falha ao autenticar com a chave FIDO2 / YubiKey.", "Failed to authenticate with the FIDO2 / YubiKey.").into());
         }
 
         // Android: the key held up says which credential it holds before anything is asked,
@@ -1288,7 +1288,7 @@ pub fn try_unwrap_with_fido2(
                 })
             };
             let wrong_secret = || {
-                "O segredo retornado pela chave FIDO2 não corresponde ao cofre. Se você criou ou removeu o PIN dela depois de cadastrá-la, cadastre-a de novo; até lá, use a Chave de Recuperação."
+                crate::i18n::tr("O segredo retornado pela chave FIDO2 não corresponde ao cofre. Se você criou ou removeu o PIN dela depois de cadastrá-la, cadastre-a de novo; até lá, use a Chave de Recuperação.", "The secret returned by the FIDO2 key does not match the vault. If you set or removed its PIN after adding it, add it again; until then, use the Recovery Key.")
                     .to_string()
             };
             let request: Vec<(Vec<u8>, [u8; 32], PinUse)> = usable
@@ -1335,7 +1335,7 @@ fn win_fido2_unwrap(
             })
         };
         let wrong_secret =
-            || "O segredo retornado pela chave FIDO2 não corresponde ao cofre.".to_string();
+            || crate::i18n::tr("O segredo retornado pela chave FIDO2 não corresponde ao cofre.", "The secret returned by the FIDO2 key does not match the vault.").to_string();
 
         // One prompt for every key registered in the vault: the key plugged in answers for
         // its own credential.

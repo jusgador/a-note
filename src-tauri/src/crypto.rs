@@ -58,13 +58,13 @@ pub const UNLOCK_BUDGET: u64 = 2 * KDF_MAX_MEMORY_KIB as u64 * KDF_MAX_ITERATION
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
-    #[error("Erro na derivação de chave Argon2id: {0}")]
+    #[error("{}", crate::trf!("Erro na derivação de chave Argon2id: {}", "Argon2id key derivation error: {}", .0))]
     Kdf(String),
-    #[error("Senha ou chave incorreta, ou arquivo corrompido.")]
+    #[error("{}", crate::i18n::tr("Senha ou chave incorreta, ou arquivo corrompido.", "Wrong password or key, or a corrupted file."))]
     DecryptionFailed,
-    #[error("Erro ao cifrar dados.")]
+    #[error("{}", crate::i18n::tr("Erro ao cifrar dados.", "Error encrypting data."))]
     EncryptionFailed,
-    #[error("Formato binário inválido: {0}")]
+    #[error("{}", crate::trf!("Formato binário inválido: {}", "Invalid binary format: {}", .0))]
     InvalidFormat(String),
 }
 
@@ -80,7 +80,7 @@ impl Dek {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         if bytes.len() != KEY_LEN {
-            return Err(CryptoError::InvalidFormat("DEK com tamanho inválido".into()));
+            return Err(CryptoError::InvalidFormat(crate::i18n::tr("DEK com tamanho inválido", "DEK with an invalid length").into()));
         }
         let mut key = [0u8; KEY_LEN];
         key.copy_from_slice(bytes);
@@ -139,7 +139,7 @@ fn kdf_within_limits(kdf: KdfParams) -> bool {
 fn derive_kek(secret: &[u8], salt: &[u8], kdf: KdfParams) -> Result<[u8; KEY_LEN], CryptoError> {
     if !kdf_within_limits(kdf) {
         return Err(CryptoError::InvalidFormat(
-            "Parâmetros de Argon2id fora dos limites aceitos".into(),
+            crate::i18n::tr("Parâmetros de Argon2id fora dos limites aceitos", "Argon2id parameters outside the accepted limits").into(),
         ));
     }
     let params = Params::new(kdf.memory_kib, kdf.iterations, kdf.parallelism, Some(KEY_LEN))
@@ -283,7 +283,7 @@ pub fn try_unwrap_key_slot_bytes(slot: &KeySlot, secret_bytes: &[u8]) -> Result<
         .map_err(|e| CryptoError::InvalidFormat(e.to_string()))?;
 
     if nonce_bytes.len() != NONCE_LEN {
-        return Err(CryptoError::InvalidFormat("Nonce inválido no KeySlot".into()));
+        return Err(CryptoError::InvalidFormat(crate::i18n::tr("Nonce inválido no KeySlot", "Invalid nonce in the key slot").into()));
     }
 
     let mut kek = derive_kek(secret_bytes, &salt, slot_kdf(slot))?;
@@ -371,7 +371,7 @@ pub fn decrypt_payload_bytes(
         .map_err(|e| CryptoError::InvalidFormat(e.to_string()))?;
 
     if nonce_bytes.len() != NONCE_LEN {
-        return Err(CryptoError::InvalidFormat("Nonce com tamanho inválido".into()));
+        return Err(CryptoError::InvalidFormat(crate::i18n::tr("Nonce com tamanho inválido", "Nonce with an invalid length").into()));
     }
 
     let cipher = XChaCha20Poly1305::new(dek.as_bytes().into());
@@ -403,7 +403,7 @@ pub fn decrypt_blob(dek: &Dek, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let header_len = BLOB_MAGIC.len() + NONCE_LEN;
     if data.len() < header_len || &data[..BLOB_MAGIC.len()] != BLOB_MAGIC {
         return Err(CryptoError::InvalidFormat(
-            "Cabeçalho de anexo criptografado inválido".into(),
+            crate::i18n::tr("Cabeçalho de anexo criptografado inválido", "Invalid encrypted attachment header").into(),
         ));
     }
     let nonce = XNonce::from_slice(&data[BLOB_MAGIC.len()..header_len]);

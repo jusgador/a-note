@@ -185,7 +185,7 @@ pub async fn remove_vault(
         let mgr = state.manager.lock().map_err(err_str)?;
         let entry = mgr
             .get_vault_entry(&vault_id)
-            .ok_or_else(|| "Cofre não encontrado.".to_string())?;
+            .ok_or_else(|| crate::i18n::tr("Cofre não encontrado.", "Vault not found.").to_string())?;
         let oauth = mgr.registry.settings.oauth.clone();
         (entry, oauth)
     };
@@ -219,7 +219,7 @@ pub async fn remove_vault(
                         let _ = mgr.set_cloud_sync(&vault_id, None);
                     }
                 }
-                return Err(format!("Falha ao excluir arquivos locais do cofre: {}", e));
+                return Err(crate::trf!("Falha ao excluir arquivos locais do cofre: {}", "Failed to delete the vault's local files: {}", e));
             }
         }
     }
@@ -387,7 +387,7 @@ pub async fn create_quick_sticky_note(
             Some(v) if mgr.unlocked.contains_key(&v) => v,
             _ => mgr
                 .find_unlocked_vault_for_quick_note()
-                .ok_or_else(|| "Nenhum cofre destravado disponível.".to_string())?,
+                .ok_or_else(|| crate::i18n::tr("Nenhum cofre destravado disponível.", "No unlocked vault available.").to_string())?,
         };
         let created = mgr.create_quick_note(&vid).map_err(err_str)?;
         (vid, created)
@@ -512,7 +512,7 @@ pub fn save_attachment_to_downloads(
     #[cfg(not(target_os = "android"))]
     {
         let _ = (state, vault_id, hash, filename, mime_type);
-        Err("Disponível só no Android.".into())
+        Err(crate::i18n::tr("Disponível só no Android.", "Only available on Android.").into())
     }
 }
 
@@ -814,7 +814,7 @@ pub async fn set_sticky_dock_expanded(
             let mgr = state.manager.lock().map_err(err_str)?;
             let st = mgr
                 .get_sticky_state(&note_id)
-                .ok_or_else(|| "Estado da janela Post-it não encontrado.".to_string())?;
+                .ok_or_else(|| crate::i18n::tr("Estado da janela Post-it não encontrado.", "Sticky note window state not found.").to_string())?;
             (st, mgr.registry.settings.dock.clone())
         };
 
@@ -1105,7 +1105,7 @@ pub async fn enroll_windows_hello_slot(
             .iter()
             .find(|v| v.id == vault_id)
             .map(|v| v.name.clone())
-            .unwrap_or_else(|| "Cofre".to_string());
+            .unwrap_or_else(|| crate::i18n::tr("Cofre", "Vault").to_string());
         (dek, name)
     };
 
@@ -1137,7 +1137,7 @@ pub async fn unlock_vault_with_windows_hello(
             .iter()
             .find(|v| v.id == vault_id)
             .map(|v| v.name.clone())
-            .unwrap_or_else(|| "Cofre".to_string());
+            .unwrap_or_else(|| crate::i18n::tr("Cofre", "Vault").to_string());
         (env, hash, name)
     };
 
@@ -1177,7 +1177,7 @@ pub async fn enroll_fido2_slot(
             .iter()
             .find(|v| v.id == vault_id)
             .map(|v| v.name.clone())
-            .unwrap_or_else(|| "Cofre".to_string());
+            .unwrap_or_else(|| crate::i18n::tr("Cofre", "Vault").to_string());
         (dek, name)
     };
 
@@ -1466,7 +1466,7 @@ pub async fn cloud_import_vault(
 
     let target_dir = match local_folder {
         Some(p) if !p.trim().is_empty() => PathBuf::from(p.trim()),
-        _ => import_target_dir(&display_name, &used_paths, "Nuvem"),
+        _ => import_target_dir(&display_name, &used_paths, crate::i18n::tr("Nuvem", "Cloud")),
     };
 
     let files = cloud::CloudFiles::connect(&provider, &oauth).await?;

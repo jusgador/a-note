@@ -40,10 +40,10 @@ mod imp {
             let obj = env
                 .call_static_method(cls, method, sig, args)
                 .and_then(|v| v.l())
-                .map_err(|e| format!("Falha JNI ao chamar {method}: {e}"))?;
+                .map_err(|e| crate::trf!("Falha JNI ao chamar {method}: {e}", "JNI failure calling {method}: {e}"))?;
             let text: String = env
                 .get_string(&JString::from(obj))
-                .map_err(|e| format!("Falha JNI ao ler resposta: {e}"))?
+                .map_err(|e| crate::trf!("Falha JNI ao ler resposta: {e}", "JNI failure reading the reply: {e}"))?
                 .into();
             Ok(text)
         })

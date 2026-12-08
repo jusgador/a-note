@@ -64,11 +64,11 @@ mod imp {
             let obj = env
                 .call_static_method(cls, method, sig, &values)
                 .and_then(|v| v.l())
-                .map_err(|e| format!("Falha JNI ao chamar {}: {}", method, e))?;
+                .map_err(|e| crate::trf!("Falha JNI ao chamar {}: {}", "JNI failure calling {}: {}", method, e))?;
             let jstr = JString::from(obj);
             let s: String = env
                 .get_string(&jstr)
-                .map_err(|e| format!("Falha JNI ao ler resposta: {}", e))?
+                .map_err(|e| crate::trf!("Falha JNI ao ler resposta: {}", "JNI failure reading the reply: {}", e))?
                 .into();
             Ok(s)
         })?;
@@ -80,17 +80,17 @@ mod imp {
         {
             Err(msg.to_string())
         } else {
-            Err(format!("Resposta inesperada da chave física: {}", reply))
+            Err(crate::trf!("Resposta inesperada da chave física: {}", "Unexpected reply from the security key: {}", reply))
         }
     }
 
     fn secret_from_b64(s: &str) -> Result<[u8; 32], String> {
         let mut raw = B64
             .decode(s.trim())
-            .map_err(|e| format!("Segredo da chave física inválido: {}", e))?;
+            .map_err(|e| crate::trf!("Segredo da chave física inválido: {}", "Invalid security key secret: {}", e))?;
         let out: Result<[u8; 32], _> = raw.as_slice().try_into();
         raw.zeroize();
-        out.map_err(|_| "A chave física não devolveu um segredo de 32 bytes.".to_string())
+        out.map_err(|_| crate::i18n::tr("A chave física não devolveu um segredo de 32 bytes.", "The security key did not return a 32-byte secret.").to_string())
     }
 
     /// Creates the credential and reads its secret for `salt`. Returns (credential id, secret).
@@ -125,13 +125,13 @@ mod imp {
         let parsed = (|| {
             let (cred_b64, secret_b64) = reply
                 .split_once(':')
-                .ok_or_else(|| "Resposta da chave física sem credencial.".to_string())?;
+                .ok_or_else(|| crate::i18n::tr("Resposta da chave física sem credencial.", "The security key's reply has no credential.").to_string())?;
             let cred = B64
                 .decode(cred_b64)
-                .map_err(|e| format!("Credencial inválida: {}", e))?;
+                .map_err(|e| crate::trf!("Credencial inválida: {}", "Invalid credential: {}", e))?;
             if cred.is_empty() {
                 return Err(
-                    "A chave FIDO2 não retornou um identificador de credencial válido.".into(),
+                    crate::i18n::tr("A chave FIDO2 não retornou um identificador de credencial válido.", "The FIDO2 key did not return a valid credential id.").into(),
                 );
             }
             Ok((cred, secret_from_b64(secret_b64)?))
@@ -172,13 +172,13 @@ mod imp {
         let parsed = (|| {
             let (index, secret_b64) = reply
                 .split_once(':')
-                .ok_or_else(|| "Resposta da chave física sem índice.".to_string())?;
+                .ok_or_else(|| crate::i18n::tr("Resposta da chave física sem índice.", "The security key's reply has no index.").to_string())?;
             let index: usize = index
                 .parse()
-                .map_err(|_| "Resposta da chave física com índice inválido.".to_string())?;
+                .map_err(|_| crate::i18n::tr("Resposta da chave física com índice inválido.", "The security key's reply has an invalid index.").to_string())?;
             if index >= slots.len() {
                 return Err(
-                    "A chave FIDO2 respondeu por uma credencial que este cofre não conhece.".into(),
+                    crate::i18n::tr("A chave FIDO2 respondeu por uma credencial que este cofre não conhece.", "The FIDO2 key answered for a credential this vault does not know.").into(),
                 );
             }
             Ok((index, secret_from_b64(secret_b64)?))

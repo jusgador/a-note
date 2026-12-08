@@ -23,7 +23,7 @@ pub fn export_vault_to_sbackup(
     let vault_file = vault_dir.join(VAULT_FILENAME);
     if !vault_file.exists() {
         return Err(VaultError::Invalid(
-            "Arquivo vault.snote não encontrado na pasta do cofre.".into(),
+            crate::i18n::tr("Arquivo vault.snote não encontrado na pasta do cofre.", "The vault.snote file was not found in the vault folder.").into(),
         ));
     }
 
@@ -31,7 +31,7 @@ pub fn export_vault_to_sbackup(
     let envelope: VaultFileEnvelope = serde_json::from_slice(&vault_bytes)?;
     if envelope.format() == VaultFormat::NotAVault {
         return Err(VaultError::Invalid(
-            "Arquivo vault.snote inválido ou corrompido.".into(),
+            crate::i18n::tr("Arquivo vault.snote inválido ou corrompido.", "Invalid or corrupted vault.snote file.").into(),
         ));
     }
     let vault_sha256 = sha256_hex(&vault_bytes);
@@ -78,24 +78,24 @@ pub fn export_vault_to_sbackup(
 
         let manifest_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         zip.start_file(MANIFEST_FILENAME, manifest_opts)
-            .map_err(|e| VaultError::Invalid(format!("Erro ao gravar manifesto no backup: {}", e)))?;
+            .map_err(|e| VaultError::Invalid(crate::trf!("Erro ao gravar manifesto no backup: {}", "Error writing the manifest to the backup: {}", e)))?;
         zip.write_all(&manifest_bytes)?;
 
         // Encrypted vault & blobs are already high-entropy; Stored is instant and avoids overhead
         let stored_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
         zip.start_file(VAULT_FILENAME, stored_opts)
-            .map_err(|e| VaultError::Invalid(format!("Erro ao gravar cofre no backup: {}", e)))?;
+            .map_err(|e| VaultError::Invalid(crate::trf!("Erro ao gravar cofre no backup: {}", "Error writing the vault to the backup: {}", e)))?;
         zip.write_all(&vault_bytes)?;
 
         for (hash, data) in &blobs {
             let entry_name = format!("{}/{}.sblob", BLOBS_DIRNAME, hash);
             zip.start_file(&entry_name, stored_opts)
-                .map_err(|e| VaultError::Invalid(format!("Erro ao gravar anexo no backup: {}", e)))?;
+                .map_err(|e| VaultError::Invalid(crate::trf!("Erro ao gravar anexo no backup: {}", "Error writing an attachment to the backup: {}", e)))?;
             zip.write_all(data)?;
         }
 
         zip.finish()
-            .map_err(|e| VaultError::Invalid(format!("Erro ao finalizar arquivo .sbackup: {}", e)))?;
+            .map_err(|e| VaultError::Invalid(crate::trf!("Erro ao finalizar arquivo .sbackup: {}", "Error finishing the .sbackup file: {}", e)))?;
     }
 
     // `rename` replaces an existing destination in one step; the old backup is never deleted first.
@@ -117,10 +117,10 @@ pub fn export_vault_to_sbackup(
 pub fn inspect_sbackup(backup_path: &Path) -> Result<BackupManifest, VaultError> {
     let file = File::open(backup_path)?;
     let mut archive = ZipArchive::new(file)
-        .map_err(|e| VaultError::Invalid(format!("Arquivo .sbackup inválido: {}", e)))?;
+        .map_err(|e| VaultError::Invalid(crate::trf!("Arquivo .sbackup inválido: {}", "Invalid .sbackup file: {}", e)))?;
     let mut manifest_entry = archive
         .by_name(MANIFEST_FILENAME)
-        .map_err(|_| VaultError::Invalid("Backup não contém manifest.json válido.".into()))?;
+        .map_err(|_| VaultError::Invalid(crate::i18n::tr("Backup não contém manifest.json válido.", "The backup has no valid manifest.json.").into()))?;
     let mut raw = Vec::new();
     manifest_entry.read_to_end(&mut raw)?;
     let manifest: BackupManifest = serde_json::from_slice(&raw)?;
@@ -153,19 +153,19 @@ pub fn restore_sbackup_to_dir(
 
     let file = File::open(backup_path)?;
     let mut archive = ZipArchive::new(file)
-        .map_err(|e| VaultError::Invalid(format!("Arquivo .sbackup inválido: {}", e)))?;
+        .map_err(|e| VaultError::Invalid(crate::trf!("Arquivo .sbackup inválido: {}", "Invalid .sbackup file: {}", e)))?;
 
     // 1. Read & verify manifest
     let manifest: BackupManifest = {
         let mut entry = archive
             .by_name(MANIFEST_FILENAME)
-            .map_err(|_| VaultError::Invalid("Manifesto ausente no arquivo .sbackup.".into()))?;
+            .map_err(|_| VaultError::Invalid(crate::i18n::tr("Manifesto ausente no arquivo .sbackup.", "The .sbackup file has no manifest.").into()))?;
         let mut raw = Vec::new();
         entry.read_to_end(&mut raw)?;
         let m: BackupManifest = serde_json::from_slice(&raw)?;
         if m.magic != BACKUP_MAGIC {
             return Err(VaultError::Invalid(
-                "Assinatura inválida no arquivo .sbackup.".into(),
+                crate::i18n::tr("Assinatura inválida no arquivo .sbackup.", "Invalid signature in the .sbackup file.").into(),
             ));
         }
         m
@@ -175,7 +175,7 @@ pub fn restore_sbackup_to_dir(
     let vault_bytes = {
         let mut entry = archive
             .by_name(VAULT_FILENAME)
-            .map_err(|_| VaultError::Invalid("Arquivo vault.snote ausente no backup.".into()))?;
+            .map_err(|_| VaultError::Invalid(crate::i18n::tr("Arquivo vault.snote ausente no backup.", "The backup has no vault.snote file.").into()))?;
         let mut raw = Vec::new();
         entry.read_to_end(&mut raw)?;
         raw
@@ -183,7 +183,7 @@ pub fn restore_sbackup_to_dir(
     let actual_sha = sha256_hex(&vault_bytes);
     if actual_sha != manifest.vault_sha256 {
         return Err(VaultError::Invalid(
-            "Falha na verificação de integridade (SHA-256 do vault.snote não confere). Backup corrompido ou adulterado.".into(),
+            crate::i18n::tr("Falha na verificação de integridade (SHA-256 do vault.snote não confere). Backup corrompido ou adulterado.", "Integrity check failed (the SHA-256 of vault.snote does not match). The backup is corrupted or was tampered with.").into(),
         ));
     }
     let env: VaultFileEnvelope = serde_json::from_slice(&vault_bytes)?;
@@ -200,7 +200,7 @@ pub fn restore_sbackup_to_dir(
         }
         VaultFormat::NotAVault => {
             return Err(VaultError::Invalid(
-                "Conteúdo vault.snote inválido dentro do backup.".into(),
+                crate::i18n::tr("Conteúdo vault.snote inválido dentro do backup.", "Invalid vault.snote content in the backup.").into(),
             ))
         }
     }
@@ -209,15 +209,15 @@ pub fn restore_sbackup_to_dir(
     let mut restored_blobs: Vec<(String, Vec<u8>)> = Vec::with_capacity(manifest.blob_hashes.len());
     for hash in &manifest.blob_hashes {
         if !hash.chars().all(|c| c.is_ascii_hexdigit()) || hash.len() < 16 {
-            return Err(VaultError::Invalid(format!(
-                "Hash de anexo inválido no manifesto do backup: {}",
+            return Err(VaultError::Invalid(crate::trf!(
+                "Hash de anexo inválido no manifesto do backup: {}", "Invalid attachment hash in the backup manifest: {}",
                 hash
             )));
         }
         let zip_name = format!("{}/{}.sblob", BLOBS_DIRNAME, hash);
         let mut entry = archive.by_name(&zip_name).map_err(|_| {
-            VaultError::Invalid(format!(
-                "Anexo {} listado no manifesto não foi encontrado no backup.",
+            VaultError::Invalid(crate::trf!(
+                "Anexo {} listado no manifesto não foi encontrado no backup.", "Attachment {} listed in the manifest was not found in the backup.",
                 zip_name
             ))
         })?;

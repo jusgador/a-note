@@ -30,17 +30,17 @@ pub const BLOBS_DIRNAME: &str = "blobs";
 
 #[derive(Debug, Error)]
 pub enum VaultError {
-    #[error("Erro de E/S: {0}")]
+    #[error("{}", crate::trf!("Erro de E/S: {}", "I/O error: {}", .0))]
     Io(#[from] std::io::Error),
-    #[error("Erro de serialização JSON: {0}")]
+    #[error("{}", crate::trf!("Erro de serialização JSON: {}", "JSON serialization error: {}", .0))]
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Crypto(#[from] CryptoError),
-    #[error("Cofre não encontrado: {0}")]
+    #[error("{}", crate::trf!("Cofre não encontrado: {}", "Vault not found: {}", .0))]
     NotFound(String),
-    #[error("Cofre está trancado. Destrave-o primeiro.")]
+    #[error("{}", crate::i18n::tr("Cofre está trancado. Destrave-o primeiro.", "The vault is locked. Unlock it first."))]
     Locked,
-    #[error("Operação inválida: {0}")]
+    #[error("{}", crate::trf!("Operação inválida: {}", "Invalid operation: {}", .0))]
     Invalid(String),
 }
 
@@ -221,7 +221,7 @@ impl VaultManager {
         let encrypted = !matches!(protection, NewVaultProtection::Open);
         let trimmed_name = name.trim().to_string();
         if trimmed_name.is_empty() {
-            return Err(VaultError::Invalid("Informe um nome para o cofre.".into()));
+            return Err(VaultError::Invalid(crate::i18n::tr("Informe um nome para o cofre.", "Enter a name for the vault.").into()));
         }
 
         let vault_id = Uuid::new_v4().to_string();
@@ -310,14 +310,14 @@ impl VaultManager {
                 NewVaultProtection::Password(pwd) => {
                     if pwd.len() < 4 {
                         return Err(VaultError::Invalid(
-                            "A senha-mestra deve ter pelo menos 4 caracteres.".into(),
+                            crate::i18n::tr("A senha-mestra deve ter pelo menos 4 caracteres.", "The master password must have at least 4 characters.").into(),
                         ));
                     }
                     Some(create_key_slot(
                         &dek,
                         pwd,
                         KeySlotKind::Password,
-                        "Senha Mestra".to_string(),
+                        crate::i18n::tr("Senha Mestra", "Master password").to_string(),
                     )?)
                 }
                 _ => None,
@@ -327,7 +327,7 @@ impl VaultManager {
                 &dek,
                 &rec_key,
                 KeySlotKind::RecoveryKey,
-                "Chave de Recuperação".to_string(),
+                crate::i18n::tr("Chave de Recuperação", "Recovery Key").to_string(),
             )?;
 
             let key_slots: Vec<KeySlot> = pass_slot.into_iter().chain([rec_slot]).collect();
@@ -433,7 +433,7 @@ impl VaultManager {
         let vault_file = dir.join(VAULT_FILENAME);
         if !vault_file.exists() {
             return Err(VaultError::Invalid(
-                "Nenhum arquivo vault.snote encontrado nessa pasta.".into(),
+                crate::i18n::tr("Nenhum arquivo vault.snote encontrado nessa pasta.", "No vault.snote file was found in this folder.").into(),
             ));
         }
 
@@ -476,7 +476,7 @@ impl VaultManager {
         let display_name = if name.trim().is_empty() {
             dir.file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Cofre Importado".to_string())
+                .unwrap_or_else(|| crate::i18n::tr("Cofre Importado", "Imported vault").to_string())
         } else {
             name.trim().to_string()
         };
@@ -705,7 +705,7 @@ impl VaultManager {
             let payload = envelope
                 .plaintext_payload
                 .clone()
-                .ok_or_else(|| VaultError::Invalid("Cofre aberto sem payload.".into()))?;
+                .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Cofre aberto sem payload.", "Unencrypted vault without content.").into()))?;
             (payload, None)
         } else {
             let key = key.ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
@@ -764,7 +764,7 @@ impl VaultManager {
         let uv = self.unlocked.get(vault_id).ok_or(VaultError::Locked)?;
         uv.dek
             .clone()
-            .ok_or_else(|| VaultError::Invalid("Este cofre não está criptografado.".into()))
+            .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Este cofre não está criptografado.", "This vault is not encrypted.").into()))
     }
 
     pub fn get_vault_dir(&self, vault_id: &str) -> Result<PathBuf, VaultError> {
@@ -789,7 +789,7 @@ impl VaultManager {
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         if !uv.envelope.encrypted {
             return Err(VaultError::Invalid(
-                "Ative a criptografia do cofre antes de adicionar chaves de desbloqueio.".into(),
+                crate::i18n::tr("Ative a criptografia do cofre antes de adicionar chaves de desbloqueio.", "Encrypt the vault before adding ways to unlock it.").into(),
             ));
         }
         if uv.envelope.key_slots.len() >= MAX_KEY_SLOTS {
@@ -843,11 +843,11 @@ impl VaultManager {
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         if !uv.envelope.encrypted {
-            return Err(VaultError::Invalid("Cofre não é criptografado.".into()));
+            return Err(VaultError::Invalid(crate::i18n::tr("Cofre não é criptografado.", "The vault is not encrypted.").into()));
         }
         if uv.envelope.key_slots.len() <= 1 {
             return Err(VaultError::Invalid(
-                "Não é possível remover o último método de desbloqueio do cofre.".into(),
+                crate::i18n::tr("Não é possível remover o último método de desbloqueio do cofre.", "The vault's last way to unlock cannot be removed.").into(),
             ));
         }
         let pos = uv
@@ -1223,7 +1223,7 @@ impl VaultManager {
             VaultFormat::TooNew => return Err(too_new_error()),
             VaultFormat::NotAVault => {
                 return Err(VaultError::Invalid(
-                    "Arquivo vault.snote remoto inválido.".into(),
+                    crate::i18n::tr("Arquivo vault.snote remoto inválido.", "The remote vault.snote file is invalid.").into(),
                 ))
             }
         }
@@ -1242,7 +1242,7 @@ impl VaultManager {
                 let open = remote_env
                     .plaintext_payload
                     .take()
-                    .ok_or_else(|| VaultError::Invalid("Cofre aberto sem payload.".into()))?;
+                    .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Cofre aberto sem payload.", "Unencrypted vault without content.").into()))?;
                 // Nothing in this copy is authenticated. Its notes are the edits we are here to
                 // rescue; deletions, revocations and key slots could only be used to destroy
                 // the vault or lock its owner out, so they are left behind.
@@ -1395,7 +1395,7 @@ impl VaultManager {
             .iter()
             .find(|n| n.id == note_id)
             .cloned()
-            .ok_or_else(|| VaultError::NotFound(format!("Nota {}", note_id)))
+            .ok_or_else(|| VaultError::NotFound(crate::trf!("Nota {}", "Note {}", note_id)))
     }
 
     pub fn find_unlocked_vault_for_quick_note(&self) -> Option<String> {
@@ -1476,7 +1476,7 @@ impl VaultManager {
             *existing = note.clone();
         } else if uv.payload.deleted_notes.iter().any(|t| t.id == note.id) {
             // Late autosave from a window that was still showing a permanently deleted note
-            return Err(VaultError::NotFound(format!("Nota {}", note.id)));
+            return Err(VaultError::NotFound(crate::trf!("Nota {}", "Note {}", note.id)));
         } else {
             if note.sort_order.is_none() {
                 if let Some(min_order) = uv.payload.notes.iter().filter_map(|n| n.sort_order).min()
@@ -1607,7 +1607,7 @@ impl VaultManager {
 
         let raw_bytes = B64
             .decode(data_b64.trim())
-            .map_err(|e| VaultError::Invalid(format!("Base64 inválido: {}", e)))?;
+            .map_err(|e| VaultError::Invalid(crate::trf!("Base64 inválido: {}", "Invalid Base64: {}", e)))?;
 
         let hash = sha256_hex(&raw_bytes);
         let blobs_dir = vault_path.join(BLOBS_DIRNAME);
@@ -1641,7 +1641,7 @@ impl VaultManager {
     pub fn read_blob_bytes(&self, vault_id: &str, hash: &str) -> Result<Vec<u8>, VaultError> {
         // Basic path-traversal guard: hash must be hex only
         if !hash.chars().all(|c| c.is_ascii_hexdigit()) || hash.len() < 16 {
-            return Err(VaultError::Invalid("Hash de anexo inválido.".into()));
+            return Err(VaultError::Invalid(crate::i18n::tr("Hash de anexo inválido.", "Invalid attachment hash.").into()));
         }
         let vault_path = self.get_vault_path(vault_id)?;
         let uv = self.unlocked.get(vault_id).ok_or(VaultError::Locked)?;
@@ -1674,12 +1674,12 @@ impl VaultManager {
     ) -> Result<String, VaultError> {
         let password = match protection {
             NewVaultProtection::Open => {
-                return Err(VaultError::Invalid("Escolha como proteger o cofre.".into()))
+                return Err(VaultError::Invalid(crate::i18n::tr("Escolha como proteger o cofre.", "Choose how to protect the vault.").into()))
             }
             NewVaultProtection::Password(pwd) => {
                 if pwd.len() < 4 {
                     return Err(VaultError::Invalid(
-                        "A senha-mestra deve ter pelo menos 4 caracteres.".into(),
+                        crate::i18n::tr("A senha-mestra deve ter pelo menos 4 caracteres.", "The master password must have at least 4 characters.").into(),
                     ));
                 }
                 Some(pwd)
@@ -1691,13 +1691,13 @@ impl VaultManager {
         self.sync_external_disk_change(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
         if uv.envelope.encrypted {
-            return Err(VaultError::Invalid("Este cofre já está criptografado.".into()));
+            return Err(VaultError::Invalid(crate::i18n::tr("Este cofre já está criptografado.", "This vault is already encrypted.").into()));
         }
 
         let dek = Dek::generate();
         let pass_slot = password
             .map(|pwd| {
-                create_key_slot(&dek, &pwd, KeySlotKind::Password, "Senha Mestra".to_string())
+                create_key_slot(&dek, &pwd, KeySlotKind::Password, crate::i18n::tr("Senha Mestra", "Master password").to_string())
             })
             .transpose()?;
         let rec_key = generate_recovery_key();
@@ -1705,7 +1705,7 @@ impl VaultManager {
             &dek,
             &rec_key,
             KeySlotKind::RecoveryKey,
-            "Chave de Recuperação".to_string(),
+            crate::i18n::tr("Chave de Recuperação", "Recovery Key").to_string(),
         )?;
 
         // Encrypt any existing plaintext blobs
@@ -1747,7 +1747,7 @@ impl VaultManager {
     ) -> Result<(), VaultError> {
         if new_password.len() < 4 {
             return Err(VaultError::Invalid(
-                "A nova senha deve ter pelo menos 4 caracteres.".into(),
+                crate::i18n::tr("A nova senha deve ter pelo menos 4 caracteres.", "The new password must have at least 4 characters.").into(),
             ));
         }
         let vault_path = self.get_vault_path(vault_id)?;
@@ -1755,13 +1755,13 @@ impl VaultManager {
         let dek = uv
             .dek
             .as_ref()
-            .ok_or_else(|| VaultError::Invalid("Cofre não é criptografado.".into()))?;
+            .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Cofre não é criptografado.", "The vault is not encrypted.").into()))?;
 
         let new_slot = create_key_slot(
             dek,
             &new_password,
             KeySlotKind::Password,
-            "Senha Mestra".to_string(),
+            crate::i18n::tr("Senha Mestra", "Master password").to_string(),
         )?;
 
         // Replace existing password slot(s) while preserving RecoveryKey and future hardware slots
@@ -1785,14 +1785,14 @@ impl VaultManager {
         let dek = uv
             .dek
             .as_ref()
-            .ok_or_else(|| VaultError::Invalid("Cofre não é criptografado.".into()))?;
+            .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Cofre não é criptografado.", "The vault is not encrypted.").into()))?;
 
         let rec_key = generate_recovery_key();
         let new_slot = create_key_slot(
             dek,
             &rec_key,
             KeySlotKind::RecoveryKey,
-            "Chave de Recuperação".to_string(),
+            crate::i18n::tr("Chave de Recuperação", "Recovery Key").to_string(),
         )?;
 
         let (old, mut kept): (Vec<KeySlot>, Vec<KeySlot>) =
@@ -2669,11 +2669,11 @@ fn decrypt_envelope_payload(
     let nonce_b64 = envelope
         .nonce_b64
         .as_deref()
-        .ok_or_else(|| VaultError::Invalid("Nonce ausente no cofre.".into()))?;
+        .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Nonce ausente no cofre.", "The vault file has no nonce.").into()))?;
     let ct_b64 = envelope
         .ciphertext_b64
         .as_deref()
-        .ok_or_else(|| VaultError::Invalid("Conteúdo cifrado ausente no cofre.".into()))?;
+        .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Conteúdo cifrado ausente no cofre.", "The vault file has no encrypted content.").into()))?;
 
     let plain_bytes = decrypt_payload_bytes(dek, nonce_b64, ct_b64)?;
     let payload: VaultPayload = serde_json::from_slice(&plain_bytes)?;

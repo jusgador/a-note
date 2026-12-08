@@ -221,8 +221,8 @@ fn open_system_browser(app: &tauri::AppHandle, url: &str) -> Result<(), String> 
             )
         };
         if (res.0 as isize) <= 32 {
-            return Err(format!(
-                "Não foi possível abrir o navegador padrão (código ShellExecuteW: {}).",
+            return Err(crate::trf!(
+                "Não foi possível abrir o navegador padrão (código ShellExecuteW: {}).", "Could not open the default browser (ShellExecuteW code: {}).",
                 res.0 as isize
             ));
         }
@@ -233,7 +233,7 @@ fn open_system_browser(app: &tauri::AppHandle, url: &str) -> Result<(), String> 
         use tauri_plugin_opener::OpenerExt;
         app.opener()
             .open_url(url, None::<&str>)
-            .map_err(|e| format!("Não foi possível abrir o navegador: {}", e))
+            .map_err(|e| crate::trf!("Não foi possível abrir o navegador: {}", "Could not open the browser: {}", e))
     }
 }
 
@@ -241,9 +241,9 @@ fn parse_oauth_callback_request(request_line: &str) -> Result<(String, String), 
     let path_part = request_line
         .split_whitespace()
         .nth(1)
-        .ok_or_else(|| "Requisição de callback OAuth inválida.".to_string())?;
+        .ok_or_else(|| crate::i18n::tr("Requisição de callback OAuth inválida.", "Invalid OAuth callback request.").to_string())?;
     let parsed = Url::parse(&format!("http://127.0.0.1{}", path_part))
-        .map_err(|e| format!("URL de callback inválida: {}", e))?;
+        .map_err(|e| crate::trf!("URL de callback inválida: {}", "Invalid callback URL: {}", e))?;
 
     let mut code: Option<String> = None;
     let mut state: Option<String> = None;
@@ -270,7 +270,7 @@ fn parse_oauth_callback_request(request_line: &str) -> Result<(String, String), 
     }
     match (code, state) {
         (Some(c), Some(s)) if !c.is_empty() && !s.is_empty() => Ok((c, s)),
-        _ => Err("Código de autorização OAuth não recebido no callback.".into()),
+        _ => Err(crate::i18n::tr("Código de autorização OAuth não recebido no callback.", "The OAuth callback brought no authorization code.").into()),
     }
 }
 
@@ -359,7 +359,7 @@ async fn run_loopback_oauth_flow(
         let accept_res = tokio::time::timeout(remaining, listener.accept())
             .await
             .map_err(|_| sign_in_timed_out())?
-            .map_err(|e| format!("Erro ao receber callback OAuth local: {}", e))?;
+            .map_err(|e| crate::trf!("Erro ao receber callback OAuth local: {}", "Error receiving the local OAuth callback: {}", e))?;
 
         let (mut stream, _addr) = accept_res;
         let mut buf = vec![0u8; 8192];
@@ -403,7 +403,7 @@ async fn run_loopback_oauth_flow(
 
         let (code, returned_state) = parsed?;
         if returned_state != expected_state {
-            return Err("Validação de segurança OAuth (state) falhou. Tente novamente.".into());
+            return Err(crate::i18n::tr("Validação de segurança OAuth (state) falhou. Tente novamente.", "The OAuth security check (state) failed. Try again.").into());
         }
         return Ok(code);
     }
@@ -432,7 +432,7 @@ pub async fn connect_cloud_account(
 ) -> Result<CloudAccountStatus, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
-        .map_err(|e| format!("Não foi possível abrir porta loopback local: {}", e))?;
+        .map_err(|e| crate::trf!("Não foi possível abrir porta loopback local: {}", "Could not open a local loopback port: {}", e))?;
     let port = listener
         .local_addr()
         .map_err(|e| e.to_string())?
@@ -932,7 +932,7 @@ async fn gdrive_upload_bytes(
         .and_then(|v| v.to_str().ok())
         .filter(|u| is_google_upload_url(u))
         .map(str::to_string)
-        .ok_or("Google Drive não informou o endereço de envio.")?;
+        .ok_or(crate::i18n::tr("Google Drive não informou o endereço de envio.", "Google Drive did not give the upload address."))?;
 
     let upload_resp = http
         .put(&session_url)
@@ -1690,7 +1690,7 @@ pub async fn upload_vault_file(
     must_be_encrypted: bool,
 ) -> Result<String, String> {
     let local_bytes = fs::read(local_vault_dir.join(VAULT_FILENAME))
-        .map_err(|e| format!("Erro ao ler vault.snote local: {}", e))?;
+        .map_err(|e| crate::trf!("Erro ao ler vault.snote local: {}", "Error reading the local vault.snote: {}", e))?;
     ensure_uploadable_vault(&local_bytes, must_be_encrypted)?;
 
     let mut existing_id = remote_vault_file_id;
@@ -1782,7 +1782,7 @@ pub async fn sync_blobs(
 /// Last check before `vault.snote` leaves the device: an encrypted vault is never sent in clear.
 fn ensure_uploadable_vault(bytes: &[u8], must_be_encrypted: bool) -> Result<(), String> {
     let env: VaultFileEnvelope = serde_json::from_slice(bytes)
-        .map_err(|e| format!("vault.snote local inválido: {}", e))?;
+        .map_err(|e| crate::trf!("vault.snote local inválido: {}", "Invalid local vault.snote: {}", e))?;
     if must_be_encrypted && !env.encrypted {
         return Err(crate::i18n::tr(
             "Envio bloqueado: o vault.snote local está sem criptografia, mas o cofre é criptografado.",
@@ -1839,7 +1839,7 @@ fn encrypt_local_leftovers(dir: &Path, policy: &BlobSyncPolicy) -> usize {
 }
 
 fn read_local_blob(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
-    fs::read(dir.join(name)).map_err(|e| format!("Erro ao ler anexo local {}: {}", name, e))
+    fs::read(dir.join(name)).map_err(|e| crate::trf!("Erro ao ler anexo local {}: {}", "Error reading the local attachment {}: {}", name, e))
 }
 
 fn write_local_blob(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {

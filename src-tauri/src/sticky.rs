@@ -47,7 +47,7 @@ mod desktop {
             .ok()
             .flatten()
             .or_else(|| window.primary_monitor().ok().flatten())
-            .ok_or_else(|| "Monitor não encontrado para ancoragem.".to_string())?;
+            .ok_or_else(|| crate::i18n::tr("Monitor não encontrado para ancoragem.", "No monitor found to dock to.").to_string())?;
 
         let scale = monitor.scale_factor();
         let work = monitor.work_area();
@@ -163,7 +163,7 @@ mod desktop {
 
         let window = builder
             .build()
-            .map_err(|e| format!("Falha ao abrir janela Post-it: {}", e))?;
+            .map_err(|e| crate::trf!("Falha ao abrir janela Post-it: {}", "Failed to open the sticky note window: {}", e))?;
 
         if state.docked_edge.is_some() {
             let expanded = !start_collapsed || state.dock_locked_open;
@@ -181,11 +181,11 @@ mod desktop {
         let (state, dock) = {
             let app_state = app
                 .try_state::<AppState>()
-                .ok_or_else(|| "Estado da aplicação indisponível.".to_string())?;
+                .ok_or_else(|| crate::i18n::tr("Estado da aplicação indisponível.", "The app state is unavailable.").to_string())?;
             let mut mgr = app_state
                 .manager
                 .lock()
-                .map_err(|e| format!("Erro ao bloquear estado: {}", e))?;
+                .map_err(|e| crate::trf!("Erro ao bloquear estado: {}", "Error locking the state: {}", e))?;
 
             // Ensure note exists in unlocked vault
             let _ = mgr
@@ -344,7 +344,7 @@ pub fn open_sticky_window(
     _vault_id: &str,
     _note_id: &str,
 ) -> Result<StickyWindowState, String> {
-    Err("Post-its flutuantes estão disponíveis apenas na versão desktop.".into())
+    Err(crate::i18n::tr("Post-its flutuantes estão disponíveis apenas na versão desktop.", "Floating sticky notes are only available on desktop.").into())
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]

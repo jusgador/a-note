@@ -36,7 +36,7 @@ pub fn protect_bytes_b64(plaintext: &[u8]) -> Result<String, String> {
             CRYPTPROTECT_UI_FORBIDDEN,
             &mut output,
         )
-        .map_err(|e| format!("Falha ao proteger segredo via Windows DPAPI: {}", e))?;
+        .map_err(|e| crate::trf!("Falha ao proteger segredo via Windows DPAPI: {}", "Failed to protect the secret with Windows DPAPI: {}", e))?;
 
         let slice = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
         let encoded = B64.encode(slice);
@@ -56,7 +56,7 @@ pub fn unprotect_bytes_b64(encoded: &str) -> Result<Vec<u8>, String> {
 
     let mut raw = B64
         .decode(encoded.trim())
-        .map_err(|e| format!("Blob DPAPI inválido: {}", e))?;
+        .map_err(|e| crate::trf!("Blob DPAPI inválido: {}", "Invalid DPAPI blob: {}", e))?;
 
     let mut input = CRYPT_INTEGER_BLOB {
         cbData: raw.len() as u32,
@@ -81,7 +81,7 @@ pub fn unprotect_bytes_b64(encoded: &str) -> Result<Vec<u8>, String> {
             CRYPTPROTECT_UI_FORBIDDEN,
             &mut output,
         )
-        .map_err(|e| format!("Falha ao decifrar segredo via Windows DPAPI: {}", e))?;
+        .map_err(|e| crate::trf!("Falha ao decifrar segredo via Windows DPAPI: {}", "Failed to decrypt the secret with Windows DPAPI: {}", e))?;
 
         let slice = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
         let result = slice.to_vec();
@@ -127,7 +127,7 @@ pub fn unprotect_bytes_b64(encoded: &str) -> Result<Vec<u8>, String> {
         // Written by v0.2.5 or earlier: read it so the caller can seal it again
         None => B64
             .decode(encoded.trim())
-            .map_err(|e| format!("Erro ao decodificar segredo: {}", e)),
+            .map_err(|e| crate::trf!("Erro ao decodificar segredo: {}", "Error decoding the secret: {}", e)),
     }
 }
 
@@ -139,7 +139,7 @@ pub fn protect_bytes_b64(plaintext: &[u8]) -> Result<String, String> {
 #[cfg(not(any(target_os = "windows", target_os = "android")))]
 pub fn unprotect_bytes_b64(encoded: &str) -> Result<Vec<u8>, String> {
     B64.decode(encoded.trim())
-        .map_err(|e| format!("Erro ao decodificar segredo: {}", e))
+        .map_err(|e| crate::trf!("Erro ao decodificar segredo: {}", "Error decoding the secret: {}", e))
 }
 
 #[cfg(test)]

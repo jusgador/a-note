@@ -21,11 +21,24 @@ mod imp {
                     &[JValue::Object(&j_arg)],
                 )
                 .and_then(|v| v.l())
-                .map_err(|e| format!("Falha JNI ao chamar {}: {}", method, e))?;
+                .map_err(|e| {
+                    crate::trf!(
+                        "Falha JNI ao chamar {}: {}",
+                        "JNI failure calling {}: {}",
+                        method,
+                        e
+                    )
+                })?;
             let jstr = JString::from(obj);
             let s: String = env
                 .get_string(&jstr)
-                .map_err(|e| format!("Falha JNI ao ler resposta: {}", e))?
+                .map_err(|e| {
+                    crate::trf!(
+                        "Falha JNI ao ler resposta: {}",
+                        "JNI failure reading the reply: {}",
+                        e
+                    )
+                })?
                 .into();
             Ok(s)
         })?;
@@ -48,8 +61,13 @@ mod imp {
 
     pub fn unprotect(sealed_b64: &str) -> Result<Vec<u8>, String> {
         let plain_b64 = call("unprotect", sealed_b64)?;
-        B64.decode(plain_b64.trim())
-            .map_err(|e| format!("Resposta do Android Keystore inválida: {}", e))
+        B64.decode(plain_b64.trim()).map_err(|e| {
+            crate::trf!(
+                "Resposta do Android Keystore inválida: {}",
+                "Invalid Android Keystore reply: {}",
+                e
+            )
+        })
     }
 }
 

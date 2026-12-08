@@ -343,7 +343,7 @@ pub struct LanFiles {
 impl LanFiles {
     fn blob_url(&self, name: &str) -> Result<String, String> {
         if !is_safe_blob_filename(name) {
-            return Err(format!("Nome de anexo inválido: {name}"));
+            return Err(crate::trf!("Nome de anexo inválido: {name}", "Invalid attachment name: {name}"));
         }
         Ok(format!("{}/blobs/{}", self.vault_url, name))
     }
@@ -432,7 +432,7 @@ impl RemoteFiles for LanFiles {
         let url = match id.strip_prefix(BLOB_ID_PREFIX) {
             Some(name) => self.blob_url(name)?,
             None if is_vault => format!("{}/vault", self.vault_url),
-            None => return Err(format!("Arquivo desconhecido: {id}")),
+            None => return Err(crate::trf!("Arquivo desconhecido: {id}", "Unknown file: {id}")),
         };
         let resp = self.link.send(self.link.http.get(url)).await?;
         let etag = resp

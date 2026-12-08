@@ -26,11 +26,11 @@ mod imp {
                     ],
                 )
                 .and_then(|v| v.l())
-                .map_err(|e| format!("Falha JNI ao salvar o anexo: {}", e))?;
+                .map_err(|e| crate::trf!("Falha JNI ao salvar o anexo: {}", "JNI failure saving the attachment: {}", e))?;
             let jstr = JString::from(obj);
             let s: String = env
                 .get_string(&jstr)
-                .map_err(|e| format!("Falha JNI ao ler resposta: {}", e))?
+                .map_err(|e| crate::trf!("Falha JNI ao ler resposta: {}", "JNI failure reading the reply: {}", e))?
                 .into();
             Ok(s)
         })?;

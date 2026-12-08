@@ -153,11 +153,16 @@ pub fn from_request(provider: &CloudProvider, err: reqwest::Error) -> String {
         detail.push_str(&cause.to_string());
         source = cause.source();
     }
-    let message = match (unreadable, is_pt()) {
-        (true, true) => format!("O {p} respondeu algo que o A Note não entendeu. Tente de novo mais tarde."),
-        (true, false) => format!("{p} answered something A Note did not understand. Try again later."),
-        (false, true) => format!("Não foi possível falar com o {p}. Suas notas neste aparelho estão intactas. Confira a internet e tente de novo."),
-        (false, false) => format!("Could not reach {p}. Your notes on this device are intact. Check your internet connection and try again."),
+    let message = if unreadable {
+        crate::trf!(
+            "O {p} respondeu algo que o A Note não entendeu. Tente de novo mais tarde.",
+            "{p} answered something A Note did not understand. Try again later."
+        )
+    } else {
+        crate::trf!(
+            "Não foi possível falar com o {p}. Suas notas neste aparelho estão intactas. Confira a internet e tente de novo.",
+            "Could not reach {p}. Your notes on this device are intact. Check your internet connection and try again."
+        )
     };
     with_detail(message, &detail)
 }
