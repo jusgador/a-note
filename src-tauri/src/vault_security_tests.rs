@@ -631,6 +631,88 @@ fn unencrypted_attachment_left_in_an_encrypted_vault_can_be_repaired() {
 }
 
 #[test]
+fn enabling_encryption_with_an_attachment_it_cannot_read_loses_none_of_the_others() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let contents: Vec<Vec<u8>> = (0..6).map(|i| format!("anexo {}", i).into_bytes()).collect();
+    for content in &contents {
+        v.attach(&mut note, content);
+    }
+    // Something among the attachments that cannot be read as a file. Listed last where folders
+    // are listed by name: by then the others have been encrypted.
+    fs::create_dir(v.dir.join(BLOBS_DIRNAME).join(format!("{}.sblob", "f".repeat(64)))).unwrap();
+
+    // Whether it goes through or not, no attachment may end up encrypted with a key that was
+    // not kept
+    let _ = v.mgr.enable_encryption(&v.id, NEW_PASSWORD.into());
+    for (meta, content) in note.attachments.iter().zip(&contents) {
+        assert_eq!(v.mgr.read_blob_bytes(&v.id, &meta.hash).unwrap(), *content);
+    }
+
+    assert!(v.opens_with(NEW_PASSWORD), "the vault was encrypted all the same");
+    for (meta, content) in note.attachments.iter().zip(&contents) {
+        assert_eq!(v.mgr.read_blob_bytes(&v.id, &meta.hash).unwrap(), *content);
+        let file = v.dir.join(BLOBS_DIRNAME).join(format!("{}.sblob", meta.hash));
+        assert!(fs::read(file).unwrap().starts_with(BLOB_MAGIC));
+    }
+}
+
+#[test]
+fn encryption_that_could_not_be_saved_leaves_the_vault_open_and_its_attachments_as_they_were() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let path = v.attach(&mut note, b"anexo secreto");
+    let hash = note.attachments[0].hash.clone();
+    let open_bytes = fs::read(&path).unwrap();
+    let on_disk = v.file();
+
+    block_saving(&v);
+    assert!(v.mgr.enable_encryption(&v.id, NEW_PASSWORD.into()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), open_bytes, "not encrypted with a key that was never saved");
+    assert_eq!(v.file(), on_disk);
+    assert_eq!(v.mgr.unlocked_is_encrypted(&v.id), Some(false));
+    assert!(!v.mgr.registry.vaults[0].encrypted);
+    assert_eq!(v.mgr.read_blob_bytes(&v.id, &hash).unwrap(), b"anexo secreto");
+
+    // A save that works later does not encrypt the vault behind the user's back: no recovery
+    // key was ever shown
+    allow_saving(&v);
+    v.mgr.create_quick_note(&v.id).unwrap();
+    assert!(!v.envelope().encrypted);
+    assert!(v.envelope().key_slots.is_empty());
+    v.mgr.lock_vault(&v.id);
+    assert!(v.mgr.unlock_vault(&v.id, None).is_ok());
+    assert_eq!(v.mgr.read_blob_bytes(&v.id, &hash).unwrap(), b"anexo secreto");
+
+    // And enabling it afterwards works
+    v.mgr.enable_encryption(&v.id, NEW_PASSWORD.into()).unwrap();
+    assert!(v.opens_with(NEW_PASSWORD));
+    assert_eq!(v.mgr.read_blob_bytes(&v.id, &hash).unwrap(), b"anexo secreto");
+}
+
+#[test]
+fn attachments_left_unencrypted_by_an_interrupted_encryption_are_encrypted_at_the_next_unlock() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let path = v.attach(&mut note, b"anexo secreto");
+    let hash = note.attachments[0].hash.clone();
+    let open_bytes = fs::read(&path).unwrap();
+    v.mgr.enable_encryption(&v.id, NEW_PASSWORD.into()).unwrap();
+
+    // What stopping halfway leaves: the vault file encrypted, with its key, and this attachment
+    // still as it was
+    fs::write(&path, &open_bytes).unwrap();
+    // Next to something that only looks like an attachment left behind
+    let tampered = v.dir.join(BLOBS_DIRNAME).join(format!("{}.sblob", "a".repeat(64)));
+    fs::write(&tampered, b"conteudo que nao bate com o nome").unwrap();
+
+    assert!(v.opens_with(NEW_PASSWORD));
+    assert!(fs::read(&path).unwrap().starts_with(BLOB_MAGIC), "no longer readable in the folder");
+    assert_eq!(v.mgr.read_blob_bytes(&v.id, &hash).unwrap(), b"anexo secreto");
+    assert_eq!(fs::read(&tampered).unwrap(), b"conteudo que nao bate com o nome");
+}
+
+#[test]
 fn enabling_encryption_removes_open_archived_conflict_copies() {
     let mut v = TestVault::new(None);
     let archived = v.dir.join("vault (1).snote.merged");

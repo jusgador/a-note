@@ -750,6 +750,10 @@ impl VaultManager {
         entry.retired = payload.retired.is_some();
         entry.replaced_by = payload.retired.as_ref().and_then(|r| r.replaced_by.clone());
         remove_all_dead_blobs(Path::new(&entry.path), &payload);
+        if let Some(dek) = &dek {
+            // Finishes an encryption that stopped halfway, when it was enabled
+            encrypt_open_attachments(&Path::new(&entry.path).join(BLOBS_DIRNAME), dek, false);
+        }
 
         self.unlocked.insert(
             vault_id.to_string(),
@@ -1795,27 +1799,22 @@ impl VaultManager {
             crate::i18n::tr("Chave de Recuperação", "Recovery Key").to_string(),
         )?;
 
-        // Encrypt any existing plaintext blobs
-        let blobs_dir = vault_path.join(BLOBS_DIRNAME);
-        if blobs_dir.exists() {
-            for entry in fs::read_dir(&blobs_dir)? {
-                let entry = entry?;
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) == Some("sblob") {
-                    let raw = fs::read(&p)?;
-                    let enc = encrypt_blob(&dek, &raw)?;
-                    atomic_write(&p, &enc)?;
-                }
-            }
-        }
-
+        // The key goes to the vault file before anything is encrypted with it: an attachment
+        // encrypted with a key that was never saved could not be read again by anyone.
+        let before = uv.before_change();
         uv.envelope.encrypted = true;
         uv.envelope.key_slots = pass_slot.into_iter().chain([rec_slot]).collect();
         uv.envelope.plaintext_payload = None;
-        uv.dek = Some(dek);
-        persist_unlocked_vault(&vault_path, uv)?;
-        remove_open_merged_copies(&vault_path, &uv.envelope.vault_id);
+        uv.dek = Some(dek.clone());
+        if let Err(e) = persist_or_undo(&vault_path, uv, before) {
+            uv.envelope.encrypted = false;
+            uv.dek = None;
+            return Err(e);
+        }
+        let envelope_id = uv.envelope.vault_id.clone();
 
+        // From here on the vault is encrypted and the user needs the recovery key to be shown:
+        // nothing below may make this call fail.
         if let Some(reg) = self.registry.vaults.iter_mut().find(|v| v.id == vault_id) {
             reg.encrypted = true;
             reg.accept_open_remote = reg.cloud_sync.is_some();
@@ -1823,7 +1822,12 @@ impl VaultManager {
                 lan.accept_open_remote = true;
             }
         }
-        self.save_registry()?;
+        // If this fails the list is saved by whatever changes it next, and unlocking sees in the
+        // file itself that the vault is encrypted
+        let _ = self.save_registry();
+        // What cannot be encrypted now (or is left by a crash) is encrypted at the next unlock
+        encrypt_open_attachments(&vault_path.join(BLOBS_DIRNAME), &dek, true);
+        remove_open_merged_copies(&vault_path, &envelope_id);
         Ok(rec_key)
     }
 
@@ -2468,6 +2472,51 @@ fn merge_removed_attachments(
         }
     }
     by_hash.into_values().collect()
+}
+
+/// Encrypts, where they are, the attachments of an encrypted vault that are still unencrypted in
+/// its folder. With `every`, all of them: right after encryption is enabled, when none is
+/// encrypted yet. Otherwise only what a run that stopped halfway left behind: files without the
+/// header of an encrypted attachment whose content is what their name says (anything else is
+/// not ours to touch). Best effort: a file that cannot be read or written now stays for the
+/// next unlock. Returns how many were encrypted.
+pub(crate) fn encrypt_open_attachments(blobs_dir: &Path, dek: &Dek, every: bool) -> usize {
+    let Ok(entries) = fs::read_dir(blobs_dir) else {
+        return 0;
+    };
+    let mut encrypted = 0;
+    for path in entries.flatten().map(|e| e.path()) {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !is_safe_blob_file(name) {
+            continue;
+        }
+        // Only the 8-byte header of each file is read unless it looks unencrypted
+        if !every && has_blob_header(&path) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        if !every && sha256_hex(&bytes) != name.trim_end_matches(".sblob") {
+            continue;
+        }
+        let Ok(sealed) = encrypt_blob(dek, &bytes) else {
+            continue;
+        };
+        if atomic_write(&path, &sealed).is_ok() {
+            encrypted += 1;
+        }
+    }
+    encrypted
+}
+
+fn has_blob_header(path: &Path) -> bool {
+    let mut header = [0u8; BLOB_MAGIC.len()];
+    fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut header))
+        .is_ok_and(|_| &header == BLOB_MAGIC)
 }
 
 /// Removes from disk every attachment no note uses any more, whatever freed it. Run when the

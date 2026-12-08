@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use url::Url;
 
 use crate::cloud_errors::{self, provider_name, Target};
-use crate::crypto::{generate_random_32, BLOB_MAGIC};
+use crate::crypto::generate_random_32;
 use crate::dpapi;
 use crate::i18n::{is_pt, tr};
 use crate::models::{
@@ -1811,31 +1811,10 @@ pub(crate) fn list_local_blobs(dir: &Path) -> HashMap<String, u64> {
 /// with the cloud cannot catch them when the cloud copy is unencrypted too, and the app cannot
 /// open them. Only the 8-byte header of each file is read unless it looks wrong.
 fn encrypt_local_leftovers(dir: &Path, policy: &BlobSyncPolicy) -> usize {
-    if !policy.encrypted || policy.dek.is_none() {
-        return 0;
+    match &policy.dek {
+        Some(dek) if policy.encrypted => crate::vault::encrypt_open_attachments(dir, dek, false),
+        _ => 0,
     }
-    let mut repaired = 0;
-    for name in list_local_blobs(dir).into_keys() {
-        let path = dir.join(&name);
-        let mut header = [0u8; BLOB_MAGIC.len()];
-        let has_header = fs::File::open(&path)
-            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut header))
-            .is_ok_and(|_| &header == BLOB_MAGIC);
-        if has_header {
-            continue;
-        }
-        let Ok(bytes) = fs::read(&path) else {
-            continue;
-        };
-        if let Some(encrypted) = policy.encrypt_leftover(blob_hash(&name), &bytes) {
-            // Temporary name without `.sblob`, so a half-written file is never taken for a blob
-            let tmp = path.with_extension("tmp");
-            if fs::write(&tmp, &encrypted).is_ok() && fs::rename(&tmp, &path).is_ok() {
-                repaired += 1;
-            }
-        }
-    }
-    repaired
 }
 
 fn read_local_blob(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
