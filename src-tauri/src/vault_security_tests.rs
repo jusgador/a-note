@@ -2068,3 +2068,95 @@ fn ways_to_open_changed_without_being_saved_go_back_to_what_the_file_has() {
         "the Recovery Key the user still has was not revoked"
     );
 }
+
+/// A `vault.snote` of this vault, under its own key, whose content says it was saved by a newer
+/// version of the app while the version at the top of the file still says the current one.
+/// `content` is what that version saved, given the vault as it is here.
+fn file_from_a_newer_app(v: &TestVault, content: impl Fn(&VaultPayload) -> serde_json::Value) -> Vec<u8> {
+    let uv = v.mgr.unlocked.get(&v.id).unwrap();
+    let mut saved = content(&uv.payload);
+    saved["version"] = (VAULT_SCHEMA_MAX + 1).into();
+    let mut env = uv.envelope.clone();
+    match &uv.dek {
+        Some(dek) => {
+            let (nonce, ciphertext) =
+                encrypt_payload_bytes(dek, &serde_json::to_vec(&saved).unwrap()).unwrap();
+            env.nonce_b64 = Some(nonce);
+            env.ciphertext_b64 = Some(ciphertext);
+            serde_json::to_vec(&env).unwrap()
+        }
+        None => {
+            let mut whole = serde_json::to_value(&env).unwrap();
+            whole["plaintextPayload"] = saved;
+            serde_json::to_vec(&whole).unwrap()
+        }
+    }
+}
+
+/// The same notes plus one, in the shape this version knows.
+fn one_more_note(payload: &VaultPayload) -> serde_json::Value {
+    let mut payload = payload.clone();
+    let mut only_there = payload.notes[0].clone();
+    only_there.id = Uuid::new_v4().to_string();
+    only_there.title = "gravada pelo app mais novo".into();
+    payload.notes.push(only_there);
+    serde_json::to_value(&payload).unwrap()
+}
+
+fn says_to_update(err: VaultError) -> bool {
+    let text = err.to_string();
+    text.contains("newer version") || text.contains("mais nova")
+}
+
+#[test]
+fn a_file_saved_by_a_newer_app_is_left_alone_even_when_only_its_content_says_so() {
+    for password in [Some(OLD_PASSWORD), None] {
+        let mut v = TestVault::new(password);
+        let notes = v.mgr.get_notes(&v.id).unwrap();
+        let newer = file_from_a_newer_app(&v, one_more_note);
+        assert_eq!(
+            crate::models::peek_vault_format(&newer),
+            VaultFormat::Supported,
+            "the top of the file does not give it away"
+        );
+        fs::write(v.dir.join(VAULT_FILENAME), &newer).unwrap();
+
+        // Folder watcher
+        assert!(says_to_update(v.mgr.sync_external_disk_change(&v.id).unwrap_err()));
+        // A save
+        let mut edited = v.first_note();
+        edited.plain_text = "edited".into();
+        assert!(says_to_update(v.mgr.save_note(&v.id, edited).unwrap_err()));
+
+        assert_eq!(v.file(), newer, "not written over");
+        assert!(v.mgr.refused_copies(&v.id).is_empty(), "nor set aside as unreadable");
+        assert_eq!(v.mgr.get_notes(&v.id).unwrap(), notes, "nor merged");
+    }
+}
+
+#[test]
+fn a_cloud_file_saved_by_a_newer_app_asks_for_the_update_instead_of_the_password() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let ours = v.file();
+    let newer = file_from_a_newer_app(&v, one_more_note);
+
+    assert!(says_to_update(v.merge(&newer).err().unwrap()));
+    assert_eq!(v.file(), ours);
+}
+
+#[test]
+fn what_a_newer_app_saved_is_recognised_even_when_this_one_cannot_read_it() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    // A shape this version does not know: its notes are no longer a list
+    let newer = file_from_a_newer_app(&v, |_| serde_json::json!({ "notes": { "by_id": {} } }));
+    fs::write(v.dir.join(VAULT_FILENAME), &newer).unwrap();
+
+    assert!(says_to_update(v.mgr.sync_external_disk_change(&v.id).unwrap_err()));
+    assert!(says_to_update(v.mgr.create_quick_note(&v.id).unwrap_err()));
+    assert_eq!(v.file(), newer);
+    assert!(v.mgr.refused_copies(&v.id).is_empty());
+
+    // Locked, it does not open either, and says why
+    v.mgr.lock_vault(&v.id);
+    assert!(says_to_update(v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).err().unwrap()));
+}

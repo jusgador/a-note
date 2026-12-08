@@ -42,6 +42,10 @@ pub enum VaultError {
     Locked,
     #[error("{}", crate::trf!("Operação inválida: {}", "Invalid operation: {}", .0))]
     Invalid(String),
+    /// The vault was saved by a newer version of the app: reading it here would drop what that
+    /// version added, and saving over it would lose it for good.
+    #[error("{}", crate::trf!("Operação inválida: {}", "Invalid operation: {}", too_new_message()))]
+    TooNew,
 }
 
 pub struct UnlockedVault {
@@ -76,6 +80,9 @@ enum ForeignPayload {
     OpenCopyOfEncryptedVault,
     /// Our vault is still open here, but was encrypted on another device.
     EncryptedElsewhere,
+    /// Opened with our key, but saved by a newer version of the app: never merged, never
+    /// written over.
+    TooNew,
     Unreadable,
 }
 
@@ -1129,6 +1136,8 @@ impl VaultManager {
                         self.mark_vault_encrypted(vault_id)?;
                         return Ok(None);
                     }
+                    // Another device already saved with a newer app: left as it is
+                    ForeignPayload::TooNew => return Err(too_new_error()),
                     ForeignPayload::Unreadable => {
                         set_aside_unreadable_copy(&vault_file, &disk_hash)?;
                         need_write_back = true;
@@ -1308,6 +1317,7 @@ impl VaultManager {
                     .into(),
                 ));
             }
+            ForeignPayload::TooNew => return Err(too_new_error()),
             ForeignPayload::Unreadable => {
                 return Err(VaultError::Crypto(CryptoError::DecryptionFailed));
             }
@@ -2927,14 +2937,15 @@ fn parse_envelope(bytes: &[u8]) -> Option<VaultFileEnvelope> {
         .filter(|env| env.format() == VaultFormat::Supported)
 }
 
-fn too_new_error() -> VaultError {
-    VaultError::Invalid(
-        crate::i18n::tr(
-            "Este cofre foi gravado por uma versão mais nova do A Note. Atualize o aplicativo neste dispositivo para abrir ou sincronizar o cofre.",
-            "This vault was saved by a newer version of A Note. Update the app on this device to open or sync the vault.",
-        )
-        .into(),
+fn too_new_message() -> &'static str {
+    crate::i18n::tr(
+        "Este cofre foi gravado por uma versão mais nova do A Note. Atualize o aplicativo neste dispositivo para abrir ou sincronizar o cofre.",
+        "This vault was saved by a newer version of A Note. Update the app on this device to open or sync the vault.",
     )
+}
+
+fn too_new_error() -> VaultError {
+    VaultError::TooNew
 }
 
 /// Single gate through which any external copy of the vault (disk, conflict file, cloud) is read.
@@ -2943,14 +2954,17 @@ fn read_foreign_payload(env: &VaultFileEnvelope, uv: &UnlockedVault) -> ForeignP
         (Some(_), false) => ForeignPayload::OpenCopyOfEncryptedVault,
         (None, true) if env.vault_id == uv.envelope.vault_id => ForeignPayload::EncryptedElsewhere,
         (None, true) => ForeignPayload::Unreadable,
-        (Some(dek), true) => decrypt_envelope_payload(env, dek)
-            .map(ForeignPayload::Readable)
-            .unwrap_or(ForeignPayload::Unreadable),
-        (None, false) => env
-            .plaintext_payload
-            .clone()
-            .map(ForeignPayload::Readable)
-            .unwrap_or(ForeignPayload::Unreadable),
+        (Some(dek), true) => match decrypt_envelope_payload(env, dek) {
+            Ok(payload) => ForeignPayload::Readable(payload),
+            Err(VaultError::TooNew) => ForeignPayload::TooNew,
+            Err(_) => ForeignPayload::Unreadable,
+        },
+        (None, false) => match env.plaintext_payload.clone() {
+            // The version at the top of the file may lag behind the one of the content
+            Some(payload) if payload.version > VAULT_SCHEMA_MAX => ForeignPayload::TooNew,
+            Some(payload) => ForeignPayload::Readable(payload),
+            None => ForeignPayload::Unreadable,
+        },
     }
 }
 
@@ -3295,12 +3309,17 @@ fn decrypt_envelope_payload(
         .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Conteúdo cifrado ausente no cofre.", "The vault file has no encrypted content.").into()))?;
 
     let plain_bytes = decrypt_payload_bytes(dek, nonce_b64, ct_b64)?;
-    let payload: VaultPayload = serde_json::from_slice(&plain_bytes)?;
-    // The envelope's version is not authenticated; this one is
-    if payload.version > VAULT_SCHEMA_MAX {
+    // The envelope's version is not authenticated; this one is. It is read before the rest:
+    // what a newer version saved may not even fit what this one expects to find.
+    #[derive(serde::Deserialize)]
+    struct Version {
+        #[serde(default)]
+        version: u32,
+    }
+    if serde_json::from_slice::<Version>(&plain_bytes).is_ok_and(|v| v.version > VAULT_SCHEMA_MAX) {
         return Err(too_new_error());
     }
-    Ok(payload)
+    Ok(serde_json::from_slice(&plain_bytes)?)
 }
 
 /// What a change may alter in an unlocked vault, taken before the change so it can be undone.
@@ -3370,6 +3389,8 @@ fn persist_unlocked_vault(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<()
                                 .into(),
                             ));
                         }
+                        // Writing would undo what the newer app saved, as above
+                        ForeignPayload::TooNew => return Err(too_new_error()),
                         ForeignPayload::Unreadable => {
                             set_aside_unreadable_copy(&vault_file, &current_hash)?;
                         }
