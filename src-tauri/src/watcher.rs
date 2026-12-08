@@ -12,14 +12,14 @@ use crate::sticky;
 mod desktop {
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
     use tauri::AppHandle;
 
-    use super::trigger_external_merge;
+    use super::{report_refused_copies, trigger_external_merge};
 
     pub struct VaultWatcherManager {
         watchers: Mutex<HashMap<String, RecommendedWatcher>>,
@@ -39,6 +39,8 @@ mod desktop {
                 return;
             }
             let debounce_seq = Arc::new(AtomicU64::new(0));
+            let merge_pending = Arc::new(AtomicBool::new(false));
+            let refused_seen: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
             let vid = vault_id.clone();
             let app_for_cb = app.clone();
             let seq_for_cb = Arc::clone(&debounce_seq);
@@ -52,7 +54,8 @@ mod desktop {
                         event.kind,
                         EventKind::Modify(_) | EventKind::Create(_) | EventKind::Any
                     );
-                    if !relevant_kind {
+                    let removed = matches!(event.kind, EventKind::Remove(_));
+                    if !relevant_kind && !removed {
                         return;
                     }
                     let touches_snote = event.paths.iter().any(|p| {
@@ -61,12 +64,23 @@ mod desktop {
                             .map(|ext| ext.eq_ignore_ascii_case("snote"))
                             .unwrap_or(false)
                     });
-                    if !touches_snote {
+                    // Also `vault.snote.rejected-*`, whose removal ends the warning about it
+                    let touches_vault_file = event.paths.iter().any(|p| {
+                        p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.to_ascii_lowercase().contains(".snote"))
+                    });
+                    if !touches_vault_file {
                         return;
+                    }
+                    if relevant_kind && touches_snote {
+                        merge_pending.store(true, Ordering::SeqCst);
                     }
 
                     let ticket = seq_for_cb.fetch_add(1, Ordering::SeqCst) + 1;
                     let seq_clone = Arc::clone(&seq_for_cb);
+                    let merge_clone = Arc::clone(&merge_pending);
+                    let refused_clone = Arc::clone(&refused_seen);
                     let app_clone = app_for_cb.clone();
                     let vid_clone = vid.clone();
 
@@ -76,7 +90,10 @@ mod desktop {
                         if seq_clone.load(Ordering::SeqCst) != ticket {
                             return;
                         }
-                        trigger_external_merge(&app_clone, &vid_clone);
+                        if merge_clone.swap(false, Ordering::SeqCst) {
+                            trigger_external_merge(&app_clone, &vid_clone);
+                        }
+                        report_refused_copies(&app_clone, &vid_clone, &refused_clone);
                     });
                 });
 
@@ -120,6 +137,30 @@ impl VaultWatcherManager {
 }
 
 #[allow(dead_code)]
+/// Tells the page when the copies of the vault the app refused (`VaultSummary::refused_copies`)
+/// change, so that the warning about them appears or goes away without waiting for a reload.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn report_refused_copies(
+    app: &AppHandle,
+    vault_id: &str,
+    seen: &std::sync::Mutex<Option<Vec<String>>>,
+) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let now = match state.manager.lock() {
+        Ok(mgr) => mgr.refused_copies(vault_id),
+        Err(_) => return,
+    };
+    let Ok(mut last) = seen.lock() else {
+        return;
+    };
+    if last.as_ref() != Some(&now) {
+        *last = Some(now);
+        let _ = app.emit("vault:refused-copies", vault_id.to_string());
+    }
+}
+
 pub fn trigger_external_merge(app: &AppHandle, vault_id: &str) {
     let Some(state) = app.try_state::<AppState>() else {
         return;

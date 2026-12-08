@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
+  FolderOpen,
   HardDrive,
   RefreshCw,
   Wifi,
@@ -42,6 +43,73 @@ type PendingConfirm =
   /** A folder not created yet: the picker creates it only if `answer(true)`. */
   | { kind: "switch-new"; provider: CloudProvider; name: string; answer: (yes: boolean) => void }
   | { kind: "stop" };
+
+/**
+ * Unencrypted copies of this encrypted vault that the app refused and left in its folder. Their
+ * edits did not reach the vault, so the user is told; the app neither deletes them nor brings
+ * their notes in, since nothing proves who wrote them.
+ */
+export const RefusedCopiesNotice: React.FC<{ vault: VaultSummary; isMobile?: boolean }> = ({
+  vault,
+  isMobile = false,
+}) => {
+  const { t } = useI18n();
+  const [error, setError] = useState<string | null>(null);
+  const files = vault.refusedCopies ?? [];
+  if (files.length === 0) return null;
+  const one = files.length === 1;
+  return (
+    <div role="alert" className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 space-y-2 text-xs text-[#44403c]">
+      <div className="flex items-center gap-2 font-bold text-amber-900">
+        <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+        {one
+          ? t("Um arquivo deste cofre foi recusado", "A file of this vault was refused")
+          : t(`${files.length} arquivos deste cofre foram recusados`, `${files.length} files of this vault were refused`)}
+      </div>
+      <p>
+        {one
+          ? t(
+              "Ele estava sem criptografia: veio de um aparelho que ainda não sabia que o cofre foi criptografado. As edições feitas nele não entraram no cofre, e as notas dele ficam legíveis na pasta enquanto ele existir.",
+              "It was not encrypted: it came from a device that did not know yet that the vault was encrypted. The edits made in it did not reach the vault, and its notes stay readable in the folder while it exists."
+            )
+          : t(
+              "Eles estavam sem criptografia: vieram de um aparelho que ainda não sabia que o cofre foi criptografado. As edições feitas neles não entraram no cofre, e as notas deles ficam legíveis na pasta enquanto eles existirem.",
+              "They were not encrypted: they came from a device that did not know yet that the vault was encrypted. The edits made in them did not reach the vault, and their notes stay readable in the folder while they exist."
+            )}
+      </p>
+      <p>
+        {one
+          ? t(
+              "O A Note não apaga o arquivo nem traz as notas dele sozinho, porque não há como saber se o conteúdo é seu. Confira-o e apague-o quando não precisar mais; este aviso some em seguida.",
+              "A Note neither deletes the file nor brings its notes in by itself, since there is no way to know the content is yours. Check it and delete it when you no longer need it; this warning then goes away."
+            )
+          : t(
+              "O A Note não apaga os arquivos nem traz as notas deles sozinho, porque não há como saber se o conteúdo é seu. Confira-os e apague-os quando não precisar mais; este aviso some em seguida.",
+              "A Note neither deletes the files nor brings their notes in by itself, since there is no way to know the content is yours. Check them and delete them when you no longer need them; this warning then goes away."
+            )}
+      </p>
+      <ul className="font-mono text-[11px] text-[#57534e] break-all">
+        {files.map((f) => (
+          <li key={f}>{f}</li>
+        ))}
+      </ul>
+      {!isMobile && (
+        <button
+          type="button"
+          onClick={() => {
+            setError(null);
+            api.revealRefusedCopy(vault.id, files[0]).catch((e) => setError(String(e)));
+          }}
+          className={PLAIN_BUTTON}
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          {t("Mostrar na pasta", "Show in folder")}
+        </button>
+      )}
+      {error && <p className="text-rose-700">{error}</p>}
+    </div>
+  );
+};
 
 /** Settings > Vault > Sync: where the open vault is kept and who it syncs with. */
 export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
@@ -159,13 +227,14 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
   const handleCheckFolderNow = () =>
     void run("folder-merge", async () => {
       const rep = await api.syncVaultFolderNow(vault.id);
+      // The check may also have set a copy aside, or found one gone
+      onVaultsChanged(vault.id);
       if (!rep) {
         return t(
           "Nenhuma alteração externa pendente detectada na pasta deste cofre.",
           "No pending external changes detected in this vault's folder."
         );
       }
-      onVaultsChanged(vault.id);
       return t(
         `Merge concluído na pasta local: +${rep.notesAdded} nova(s), ${rep.notesUpdated} atualizada(s), ${rep.conflictsCreated} conflito(s) preservado(s).`,
         `Local folder merge completed: +${rep.notesAdded} new, ${rep.notesUpdated} updated, ${rep.conflictsCreated} conflict(s) preserved.`
@@ -365,6 +434,7 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
   return (
     <div className="space-y-5">
       {!alreadyInPanel && <FeedbackBox feedback={feedback} />}
+      <RefusedCopiesNotice vault={vault} isMobile={isMobile} />
 
       {/* 1. Cloud */}
       <section className="space-y-2.5">

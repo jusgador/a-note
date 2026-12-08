@@ -258,6 +258,8 @@ export interface VaultSummary {
   hasLocalBiometricSlot?: boolean;
   cloudSync?: CloudSyncConfig | null;
   lanSync?: LanSyncConfig | null;
+  /** Unencrypted copies of this vault the app refused, left in its folder. */
+  refusedCopies?: string[];
 }
 
 export interface CreateVaultResponse {

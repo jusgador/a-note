@@ -190,9 +190,24 @@ impl VaultManager {
                     has_local_biometric_slot,
                     cloud_sync: entry.cloud_sync.clone(),
                     lan_sync: entry.lan_sync.clone(),
+                    refused_copies: if exists {
+                        refused_copies_in(Path::new(&entry.path), entry.encrypted)
+                    } else {
+                        Vec::new()
+                    },
                 }
             })
             .collect()
+    }
+
+    /// See `refused_copies_in`.
+    pub fn refused_copies(&self, vault_id: &str) -> Vec<String> {
+        self.registry
+            .vaults
+            .iter()
+            .find(|v| v.id == vault_id)
+            .map(|v| refused_copies_in(Path::new(&v.path), v.encrypted))
+            .unwrap_or_default()
     }
 
     /// Atalho dos testes; o app chama `create_vault_protected` direto.
@@ -2580,6 +2595,41 @@ fn read_foreign_payload(env: &VaultFileEnvelope, uv: &UnlockedVault) -> ForeignP
             .map(ForeignPayload::Readable)
             .unwrap_or(ForeignPayload::Unreadable),
     }
+}
+
+/// Unencrypted copies of an encrypted vault that the app refused and leaves in its folder: set
+/// aside by the app (`vault.snote.rejected-*`) or left by the program that syncs the folder as a
+/// conflict copy (`vault (1).snote`). The edits in them did not reach the vault and their notes
+/// are readable there, so the user is told. File names, sorted.
+pub fn refused_copies_in(dir: &Path, vault_encrypted: bool) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            let refused = if lower.starts_with("vault.snote.rejected-") {
+                true
+            } else if vault_encrypted
+                && lower != VAULT_FILENAME
+                && lower.starts_with("vault")
+                && lower.ends_with(".snote")
+            {
+                fs::read(e.path())
+                    .ok()
+                    .and_then(|bytes| parse_envelope(&bytes))
+                    .is_some_and(|env| !env.encrypted)
+            } else {
+                false
+            };
+            refused.then_some(name)
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 /// Keeps a refused unencrypted `vault.snote` next to the vault instead of destroying it:

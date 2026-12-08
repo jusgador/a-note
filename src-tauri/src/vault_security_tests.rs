@@ -333,6 +333,10 @@ fn unencrypted_file_in_synced_folder_cannot_inject_notes_or_downgrade() {
         .filter(|e| e.file_name().to_string_lossy().contains(".rejected-"))
         .count();
     assert!(set_aside >= 1, "refused file is kept for manual recovery");
+    let refused = v.mgr.refused_copies(&v.id);
+    assert_eq!(refused.len(), set_aside, "the user is told about each one");
+    assert!(refused.iter().all(|n| n.starts_with("vault.snote.rejected-")));
+    assert_eq!(v.mgr.list_vaults()[0].refused_copies, refused);
     assert!(v.opens_with(OLD_PASSWORD));
 }
 
@@ -346,6 +350,26 @@ fn unencrypted_conflict_copy_is_ignored() {
     assert!(v.mgr.sync_external_disk_change(&v.id).unwrap().is_none());
     assert!(v.mgr.get_note(&v.id, "evil").is_err());
     assert!(conflict.exists());
+    assert_eq!(v.mgr.refused_copies(&v.id), vec!["vault (1).snote".to_string()]);
+
+    // Deleting it ends the warning
+    fs::remove_file(&conflict).unwrap();
+    assert!(v.mgr.refused_copies(&v.id).is_empty());
+}
+
+#[test]
+fn only_unencrypted_copies_of_an_encrypted_vault_are_reported_as_refused() {
+    let v = TestVault::new(Some(OLD_PASSWORD));
+    let forged = serde_json::to_vec(&forge_open_copy(&v.envelope(), vec![])).unwrap();
+    fs::write(v.dir.join("vault (2).snote"), v.file()).unwrap();
+    fs::write(v.dir.join("vault (3).snote.merged"), &forged).unwrap();
+    fs::write(v.dir.join("notas.txt"), &forged).unwrap();
+    assert!(v.mgr.refused_copies(&v.id).is_empty());
+
+    // An open vault merges open conflict copies: nothing is refused
+    let open = TestVault::new(None);
+    fs::write(open.dir.join("vault (1).snote"), open.file()).unwrap();
+    assert!(open.mgr.refused_copies(&open.id).is_empty());
 }
 
 #[test]

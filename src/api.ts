@@ -206,6 +206,8 @@ export const api = {
   // Phase 3: Synced Folder Auto-Merge
   syncVaultFolderNow: (vaultId: string) =>
     invoke<SyncMergeReport | null>("sync_vault_folder_now", { vaultId }),
+  revealRefusedCopy: (vaultId: string, fileName: string) =>
+    invoke<void>("reveal_refused_copy", { vaultId, fileName }),
 
   // Phase 3: Key Slots (Keyfile, Windows Hello, FIDO2 / YubiKey)
   getAuthCapabilities: () => invoke<AuthCapabilities>("get_auth_capabilities"),
@@ -383,6 +385,11 @@ export const api = {
   onCloudUnsentChanges: async (handler: (vaultId: string) => void): Promise<UnlistenFn> => {
     if (!isTauriRuntime()) return () => {};
     return listen<string>("cloud:unsent-changes", (e) => handler(e.payload));
+  },
+  /** The copies of a vault the app refused (`VaultSummary.refusedCopies`) changed. */
+  onRefusedCopiesChanged: async (handler: (vaultId: string) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<string>("vault:refused-copies", (e) => handler(e.payload));
   },
 };
 

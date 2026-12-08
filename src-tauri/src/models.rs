@@ -567,6 +567,10 @@ pub struct VaultSummary {
     pub cloud_sync: Option<CloudSyncConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_sync: Option<LanSyncConfig>,
+    /// Unencrypted copies of this vault the app refused, left in its folder (see
+    /// `vault::refused_copies_in`). The user is told: their edits did not reach the vault.
+    #[serde(default)]
+    pub refused_copies: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

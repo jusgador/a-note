@@ -330,6 +330,7 @@ pub fn run() {
             commands::take_pending_main_action,
             commands::create_vault,
             commands::open_existing_vault,
+            commands::reveal_refused_copy,
             commands::remove_vault,
             commands::unlock_vault,
             commands::lock_vault,

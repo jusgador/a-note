@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Archive,
   Cloud,
   CloudDownload,
@@ -360,6 +361,7 @@ export default function App() {
     let unlistenReloaded: (() => void) | undefined;
     let unlistenCloudStatus: (() => void) | undefined;
     let unlistenUnsent: (() => void) | undefined;
+    let unlistenRefused: (() => void) | undefined;
 
     api
       .onTrayEvent("tray:new-note", () => {
@@ -510,6 +512,12 @@ export default function App() {
       })
       .then((fn) => (unlistenUnsent = fn));
 
+    api
+      .onRefusedCopiesChanged(() => {
+        void refreshVaults();
+      })
+      .then((fn) => (unlistenRefused = fn));
+
     return () => {
       unlistenNew?.();
       unlistenLock?.();
@@ -523,6 +531,7 @@ export default function App() {
       unlistenReloaded?.();
       unlistenCloudStatus?.();
       unlistenUnsent?.();
+      unlistenRefused?.();
     };
   }, [createNewNote, refreshVaults, loadNotes, activeVaultId]);
 
@@ -1641,6 +1650,16 @@ export default function App() {
                       <span className="truncate">{v.name}</span>
                     </span>
                     <span className="flex items-center gap-1 shrink-0">
+                      {(v.refusedCopies?.length ?? 0) > 0 && (
+                        <span
+                          title={t(
+                            "Há um arquivo recusado na pasta deste cofre. Veja em Configurações > Sincronização.",
+                            "There is a refused file in this vault's folder. See Settings > Sync."
+                          )}
+                        >
+                          <AlertTriangle className="w-3 h-3 text-amber-600" />
+                        </span>
+                      )}
                       {v.cloudSync && (
                         <span
                           title={

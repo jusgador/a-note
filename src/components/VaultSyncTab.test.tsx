@@ -307,3 +307,37 @@ describe("splitError", () => {
     expect(splitError(new Error("x")).detail).toBeNull();
   });
 });
+
+describe("copies of the vault the app refused", () => {
+  const refused = (refusedCopies: string[]) => ({ ...vaultWith(null), refusedCopies });
+
+  it("says nothing when there is none", async () => {
+    await render(refused([]));
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("names the refused file and shows it in its folder", async () => {
+    const reveal = vi.spyOn(api, "revealRefusedCopy").mockResolvedValue();
+    await render(refused(["vault.snote.rejected-1a2b3c4d"]));
+
+    const notice = el.querySelector('[role="alert"]')!;
+    expect(notice.textContent).toContain("Um arquivo deste cofre foi recusado");
+    expect(notice.textContent).toContain("vault.snote.rejected-1a2b3c4d");
+    await click("Mostrar na pasta", notice);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith("v1", "vault.snote.rejected-1a2b3c4d");
+  });
+
+  it("counts several files, conflict copies included", async () => {
+    await render(refused(["vault (1).snote", "vault.snote.rejected-1a2b3c4d"]));
+    const notice = el.querySelector('[role="alert"]')!;
+    expect(notice.textContent).toContain("2 arquivos deste cofre foram recusados");
+    expect(notice.textContent).toContain("vault (1).snote");
+  });
+
+  it("shows why it could not open the folder", async () => {
+    vi.spyOn(api, "revealRefusedCopy").mockRejectedValue("Este arquivo não está mais na pasta do cofre.");
+    await render(refused(["vault (1).snote"]));
+    await click("Mostrar na pasta");
+    expect(el.textContent).toContain("Este arquivo não está mais na pasta do cofre.");
+  });
+});

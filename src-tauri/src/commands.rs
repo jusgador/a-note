@@ -944,6 +944,28 @@ pub async fn import_vault_backup(
 // PHASE 3: SYNCED FOLDER AUTO-MERGE
 // ============================================================================
 
+/// Shows in the file manager a copy of the vault the app refused (`VaultSummary::refused_copies`).
+/// Only names from that list are accepted, so the page cannot point at any other file.
+#[tauri::command]
+pub fn reveal_refused_copy(
+    state: State<AppState>,
+    vault_id: String,
+    file_name: String,
+) -> Result<(), String> {
+    let dir = {
+        let mgr = state.manager.lock().map_err(err_str)?;
+        if !mgr.refused_copies(&vault_id).contains(&file_name) {
+            return Err(crate::i18n::tr(
+                "Este arquivo não está mais na pasta do cofre.",
+                "This file is no longer in the vault's folder.",
+            )
+            .into());
+        }
+        mgr.get_vault_dir(&vault_id).map_err(err_str)?
+    };
+    tauri_plugin_opener::reveal_item_in_dir(dir.join(file_name)).map_err(err_str)
+}
+
 #[tauri::command]
 pub async fn sync_vault_folder_now(
     app: AppHandle,
