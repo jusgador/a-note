@@ -81,6 +81,14 @@ impl FakeCloud {
         file.bytes = bytes.to_vec();
     }
 
+    /// Replaces the content of every cloud copy of the file called `name`.
+    fn overwrite(&self, name: &str, bytes: &[u8]) {
+        let mut s = self.state.lock().unwrap();
+        for file in s.files.values_mut().filter(|f| f.name == name) {
+            file.bytes = bytes.to_vec();
+        }
+    }
+
     fn copies(&self, name: &str) -> Vec<Vec<u8>> {
         let s = self.state.lock().unwrap();
         s.files
@@ -486,6 +494,65 @@ fn attachment_that_is_not_properly_encrypted_is_never_uploaded() {
     assert_eq!(cloud.copies(&good).len(), 1);
     assert!(cloud.copies(&bad).is_empty());
     assert!(!cloud.contains_bytes(b"conteudo em claro"));
+}
+
+/// The same bytes with one of them changed: still the size the other devices compare.
+fn damaged(bytes: &[u8]) -> Vec<u8> {
+    let mut bad = bytes.to_vec();
+    let last = bad.len() - 1;
+    bad[last] ^= 0xff;
+    bad
+}
+
+#[test]
+fn damaged_cloud_attachment_of_the_same_size_is_removed_and_sent_again() {
+    for password in [Some(PASSWORD), None] {
+        let cloud = FakeCloud::default();
+        let a = Device::new(password);
+        let blob = a.attach(b"anexo de A");
+        a.sync(&cloud).unwrap();
+        let bad = damaged(&cloud.copies(&blob)[0]);
+        cloud.overwrite(&blob, &bad);
+
+        // The device that has the attachment compares name and size: nothing looks wrong
+        let before = cloud.log();
+        a.sync(&cloud).unwrap();
+        assert_eq!(cloud.log(), before);
+
+        // A device that needs it checks the content, and takes the damaged copy out of the way
+        let b = Device::copy_of(&a, password);
+        assert_eq!(b.sync(&cloud).unwrap().blobs_downloaded, 0);
+        assert!(b.local_blob(&blob).is_none(), "the damaged copy is not stored");
+        assert!(cloud.copies(&blob).is_empty(), "nor left in the cloud to be fetched forever");
+
+        // So the device that has the good one sends it again
+        assert_eq!(a.sync(&cloud).unwrap().blobs_uploaded, 1);
+        assert_eq!(b.sync(&cloud).unwrap().blobs_downloaded, 1);
+        assert!(b.blob_is_valid(&blob));
+
+        let settled = cloud.log();
+        a.sync(&cloud).unwrap();
+        b.sync(&cloud).unwrap();
+        assert_eq!(cloud.log(), settled, "and then everything stays quiet");
+    }
+}
+
+#[test]
+fn a_device_that_cannot_check_an_attachment_yet_removes_nothing_from_the_cloud() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    let blob = a.attach(b"anexo de A");
+    a.sync(&cloud).unwrap();
+    // Without the header of an encrypted attachment: refused even without the key
+    cloud.overwrite(&blob, b"isto nao e um anexo cifrado");
+    let before = cloud.log();
+
+    // Bringing the vault from the cloud happens before it is unlocked here
+    let target = Device::temp_dir();
+    let imported = run(cloud::download_cloud_vault_to_dir(&cloud, ROOT, &target, |_| None)).unwrap();
+    assert_eq!(imported.blobs_downloaded, 0);
+    assert_eq!(cloud.log(), before, "only a device holding the key may decide it is damaged");
+    let _ = fs::remove_dir_all(&target);
 }
 
 #[test]

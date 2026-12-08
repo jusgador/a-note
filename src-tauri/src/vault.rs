@@ -3324,6 +3324,12 @@ impl BlobSyncPolicy {
         }
     }
 
+    /// Whether `is_valid` looks at the content itself. An encrypted vault not unlocked yet only
+    /// sees the header of each attachment: enough to refuse a file, not to call it damaged.
+    pub fn can_check_content(&self) -> bool {
+        !self.encrypted || self.dek.is_some()
+    }
+
     /// Turns downloaded bytes into what may be stored locally, or `None` if they must be discarded.
     /// An unencrypted leftover with the right content is encrypted before touching the disk.
     pub fn accept_download(&self, hash: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {

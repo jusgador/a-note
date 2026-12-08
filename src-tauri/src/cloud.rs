@@ -1741,9 +1741,20 @@ pub async fn sync_blobs(
             }
             BlobAction::Download { name, id } => {
                 let bytes = files.download(&id).await?;
-                if let Some(bytes) = policy.accept_download(blob_hash(&name), bytes) {
-                    write_local_blob(&local_blobs_dir, &name, &bytes)?;
-                    blobs_downloaded += 1;
+                match policy.accept_download(blob_hash(&name), bytes) {
+                    Some(bytes) => {
+                        write_local_blob(&local_blobs_dir, &name, &bytes)?;
+                        blobs_downloaded += 1;
+                    }
+                    // Checked against the content: not this attachment. The devices that hold
+                    // the good copy compare only names and sizes, so left there it would never
+                    // be replaced and would be fetched again at every sync. Once it is gone,
+                    // one of them sends the good copy. Best effort: a place that keeps its own
+                    // files (a paired computer) refuses, and nothing changes.
+                    None if policy.can_check_content() => {
+                        let _ = files.delete(&id).await;
+                    }
+                    None => {}
                 }
             }
             BlobAction::Reconcile {
