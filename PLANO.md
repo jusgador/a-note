@@ -177,6 +177,11 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Decidido deixar como está:** excluir nota da Lixeira sem confirmação; a senha digitada em Proteção some ao trocar de aba (nada salvo se perde).
 * **Observar no uso:** post-it ancorado que às vezes não se recolhe depois de reabrir o app; janela "Abrir" do Anexar arquivo que abriu recolhida uma vez.
 
+### ✅ Senha do arquivo-chave separada da senha-mestra (08/12/2026)
+* **Antes:** o arquivo-chave "com senha" guarda uma senha própria, escolhida no cadastro, mas a tela de destravar chamava o campo de "Senha-Mestra" e o erro falava em "senha-mestra combinada". Quem trocava a senha-mestra achava que o arquivo-chave passaria a usar a nova, e ele continuava com a antiga, sem aviso.
+* **Agora (saída escolhida pelo dono: deixar claro que são senhas independentes):** o campo de destravar se chama "Senha do arquivo-chave"; o erro diz que é a senha combinada no cadastro, não a senha-mestra; o cadastro avisa que ela não muda com a senha-mestra; e "Trocar a senha-mestra" lista os arquivos-chave com senha própria e diz que, para mudá-la, é preciso remover e cadastrar o arquivo-chave de novo. Nada mudou na criptografia.
+* **Testado:** testes no front (`ProtectionTab.test.tsx`); não conferido no app.
+
 ### ✅ Aviso de cópia recusada (08/12/2026)
 * **Antes:** num cofre criptografado em pasta sincronizada por outro programa, uma versão sem criptografia vinda de um aparelho que ainda não sabia da criptografia era recusada em silêncio: o `vault.snote` virava `vault.snote.rejected-*`, e a cópia de conflito (`vault (1).snote`) ficava ignorada na pasta. As edições feitas nela sumiam do cofre sem aviso.
 * **Agora:** enquanto houver uma dessas cópias na pasta, Configurações > Sincronização mostra um aviso com o nome de cada uma, o motivo e o botão "Mostrar na pasta", e o cofre ganha um sinal de atenção na lista. O app não apaga nem traz as notas sozinho (nada prova quem as escreveu); o aviso some quando o arquivo é apagado. O resumo do cofre traz `refusedCopies` (`vault::refused_copies_in`); o monitor de pasta avisa a tela quando a lista muda (`vault:refused-copies`); `reveal_refused_copy` só abre nomes dessa lista.
