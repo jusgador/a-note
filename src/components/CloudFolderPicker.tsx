@@ -31,7 +31,10 @@ interface CloudFolderPickerProps {
   busy: boolean;
   connecting: CloudProvider | null;
   onConnect: (provider: CloudProvider) => void;
-  onPick: (folder: CloudFolderInfo) => void;
+  /** `confirmed`: the folder was just created after `confirmCreate` said yes. */
+  onPick: (folder: CloudFolderInfo, confirmed?: boolean) => void;
+  /** Asked before a new folder is created; nothing is created in the cloud unless it says yes. */
+  confirmCreate?: (provider: CloudProvider, name: string) => Promise<boolean>;
   onCancel: () => void;
 }
 
@@ -46,6 +49,7 @@ export const CloudFolderPicker: React.FC<CloudFolderPickerProps> = ({
   connecting,
   onConnect,
   onPick,
+  confirmCreate,
   onCancel,
 }) => {
   const { t } = useI18n();
@@ -87,12 +91,14 @@ export const CloudFolderPicker: React.FC<CloudFolderPickerProps> = ({
   const handleCreate = async () => {
     const name = newName.trim() || suggestedName;
     setCreateError(null);
+    // Asked first, so that saying no leaves no empty folder behind in the cloud
+    if (confirmCreate && !(await confirmCreate(provider, name))) return;
     setCreating(true);
     try {
       const created = await api.cloudCreateFolder(provider, name);
       setNewName("");
       void load(provider);
-      onPick(created);
+      onPick(created, Boolean(confirmCreate));
     } catch (err) {
       setCreateError(String(err));
     } finally {

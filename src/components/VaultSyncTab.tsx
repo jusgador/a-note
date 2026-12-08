@@ -37,7 +37,11 @@ interface VaultSyncTabProps {
 }
 
 /** A change waiting for the user's yes. */
-type PendingConfirm = { kind: "switch"; folder: CloudFolderInfo } | { kind: "stop" };
+type PendingConfirm =
+  | { kind: "switch"; folder: CloudFolderInfo }
+  /** A folder not created yet: the picker creates it only if `answer(true)`. */
+  | { kind: "switch-new"; provider: CloudProvider; name: string; answer: (yes: boolean) => void }
+  | { kind: "stop" };
 
 /** Settings > Vault > Sync: where the open vault is kept and who it syncs with. */
 export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
@@ -105,10 +109,24 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
       );
     });
 
-  const handlePickFolder = (folder: CloudFolderInfo) => {
-    if (link) setConfirm({ kind: "switch", folder });
-    else linkTo(folder, false);
+  const handlePickFolder = (folder: CloudFolderInfo, confirmed = false) => {
+    if (link && !confirmed) setConfirm({ kind: "switch", folder });
+    else linkTo(folder, Boolean(link));
   };
+
+  // Leaving the current place is asked before a new folder exists: cancelling creates nothing
+  const askBeforeCreating = (provider: CloudProvider, name: string) =>
+    new Promise<boolean>((resolve) =>
+      setConfirm({
+        kind: "switch-new",
+        provider,
+        name,
+        answer: (yes) => {
+          setConfirm(null);
+          resolve(yes);
+        },
+      })
+    );
 
   const handleStopSyncing = () =>
     void run("unlink", async () => {
@@ -160,9 +178,16 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
 
   const formatDate = (iso: string) => new Date(iso).toLocaleString(locale);
 
-  const renderSwitchConfirm = (folder: CloudFolderInfo) => {
-    const to = PROVIDER_LABELS[folder.provider];
-    const sameCloud = link?.provider === folder.provider;
+  /** `isNew`: the folder is created only when this is confirmed. */
+  const renderSwitchConfirm = (
+    provider: CloudProvider,
+    name: string,
+    isNew: boolean,
+    onConfirm: () => void,
+    onCancel: () => void
+  ) => {
+    const to = PROVIDER_LABELS[provider];
+    const sameCloud = link?.provider === provider;
     return (
       <ConfirmBox
         title={
@@ -174,13 +199,15 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
               )
         }
         confirmLabel={
-          sameCloud
-            ? t(`Usar a pasta "${folder.name}"`, `Use folder "${folder.name}"`)
-            : t(`Passar para o ${to}`, `Move to ${to}`)
+          !sameCloud
+            ? t(`Passar para o ${to}`, `Move to ${to}`)
+            : isNew
+            ? t(`Criar e usar a pasta "${name}"`, `Create and use folder "${name}"`)
+            : t(`Usar a pasta "${name}"`, `Use folder "${name}"`)
         }
         busy={busy}
-        onConfirm={() => linkTo(folder, true)}
-        onCancel={() => setConfirm(null)}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
       >
         <p>
           {sameCloud
@@ -371,7 +398,22 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
             </p>
           </ConfirmBox>
         )}
-        {confirm?.kind === "switch" && renderSwitchConfirm(confirm.folder)}
+        {confirm?.kind === "switch" &&
+          renderSwitchConfirm(
+            confirm.folder.provider,
+            confirm.folder.name,
+            false,
+            () => linkTo(confirm.folder, true),
+            () => setConfirm(null)
+          )}
+        {confirm?.kind === "switch-new" &&
+          renderSwitchConfirm(
+            confirm.provider,
+            confirm.name,
+            true,
+            () => confirm.answer(true),
+            () => confirm.answer(false)
+          )}
         {picking && (
           <CloudFolderPicker
             key={`link:${vault.id}`}
@@ -384,6 +426,7 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
             connecting={connecting}
             onConnect={handleConnect}
             onPick={handlePickFolder}
+            confirmCreate={link ? askBeforeCreating : undefined}
             onCancel={() => setPicking(false)}
           />
         )}

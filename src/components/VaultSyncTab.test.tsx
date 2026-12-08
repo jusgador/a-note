@@ -191,6 +191,57 @@ describe("choosing the cloud of a vault", () => {
     expect(picker().textContent).toContain("Usar esta pasta");
   });
 
+  it("asks before creating a folder for a vault already in a cloud, and cancelling creates nothing", async () => {
+    const created: CloudFolderInfo = { provider: "oneDrive", id: "NEW!id", name: "Teste", hasVaultFile: false };
+    vi.spyOn(api, "cloudCreateFolder").mockResolvedValue(created);
+    await render(vaultWith(linkTo(GOOGLE_FOLDER)));
+    await click("Trocar de nuvem");
+    await click("OneDrive", picker());
+    await answer("oneDrive", []);
+
+    await click("Criar e usar");
+    expect(dialog()!.textContent).toContain("Este cofre está no Google Drive. Passar para o OneDrive?");
+    await click("Cancelar", dialog()!);
+    expect(dialog()).toBeNull();
+    expect(api.cloudCreateFolder).not.toHaveBeenCalled();
+    expect(api.cloudLinkVault).not.toHaveBeenCalled();
+
+    await click("Criar e usar");
+    await click("Passar para o OneDrive", dialog()!);
+    expect(api.cloudCreateFolder).toHaveBeenCalledExactlyOnceWith("oneDrive", "Teste");
+    expect(dialog()).toBeNull();
+    expect(api.cloudLinkVault).toHaveBeenCalledExactlyOnceWith({
+      vaultId: "v1",
+      provider: "oneDrive",
+      folderId: "NEW!id",
+      replace: true,
+    });
+  });
+
+  it("names the new folder when it would replace the one in the same cloud", async () => {
+    vi.spyOn(api, "cloudCreateFolder").mockResolvedValue({ ...GOOGLE_FOLDER, id: "new-google" });
+    await render(vaultWith(linkTo(GOOGLE_FOLDER)));
+    await click("Trocar de nuvem");
+    await answer("googleDrive", [GOOGLE_FOLDER]);
+    await click("Criar e usar");
+    expect(dialog()!.textContent).toContain("Trocar a pasta deste cofre no Google Drive?");
+    expect(button('Criar e usar a pasta "Teste"', dialog()!)).toBeTruthy();
+    expect(api.cloudCreateFolder).not.toHaveBeenCalled();
+  });
+
+  it("creates the folder right away for a vault that is in no cloud yet", async () => {
+    vi.spyOn(api, "cloudCreateFolder").mockResolvedValue({ ...GOOGLE_FOLDER, id: "new-google" });
+    await render(vaultWith(null));
+    await click("Guardar também numa nuvem");
+    await answer("googleDrive", []);
+    await click("Criar e usar");
+    expect(dialog()).toBeNull();
+    expect(api.cloudCreateFolder).toHaveBeenCalledExactlyOnceWith("googleDrive", "Teste");
+    expect(api.cloudLinkVault).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ folderId: "new-google", replace: false })
+    );
+  });
+
   it("shows why the folders could not be listed instead of saying there are none", async () => {
     await render(vaultWith(null));
     await click("Guardar também numa nuvem");
