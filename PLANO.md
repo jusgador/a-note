@@ -164,7 +164,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * **Computador fora de alcance (servidor desligado):** a nota fica salva no celular; a gaveta mostra o ícone da rede local em laranja, e Sincronização diz que o computador não foi encontrado, a última vez que deu certo e que há alterações ainda não recebidas pelo computador. Com o servidor de volta, a nota chegou ao PC em 14 s sem tocar no celular.
   * **Aviso do Firewall do Windows:** aparece quando a rede local é ligada pela primeira vez num executável novo; foi aceito alguns segundos depois (pelo log do Firewall, regras de entrada para redes privadas e públicas criadas pelo diálogo do Windows). O app não avisa nada antes disso.
 * **Falta:** troca de rede (Wi-Fi para dados móveis e volta) e computador desligado de fato, em vez de só o servidor parado; descoberta do computador quando o IP muda (hoje: endereços do pareamento e `nome.local`); escolher, no computador, quais cofres cada aparelho vê (hoje: todos).
-* **Achado (08/12/2026):** dois computadores pareados com o mesmo nome (aqui, o app instalado e a cópia de teste no mesmo PC) aparecem iguais em "Trazer de um computador pareado" e em Contas e aparelhos; só a data do pareamento os distingue.
+* **Achado (08/12/2026):** dois computadores pareados com o mesmo nome (aqui, o app instalado e a cópia de teste no mesmo PC) aparecem iguais em "Trazer de um computador pareado" e em Contas e aparelhos; só a data do pareamento os distingue. Decidido deixar como está (08/12/2026): só ocorreu com duas instalações no mesmo PC; se incomodar, o caminho é poder renomear o computador pareado.
 
 ### ✅ Achados dos testes manuais de 05/12/2026 revistos um a um (08/12/2026)
 * **Corrigidos:**
