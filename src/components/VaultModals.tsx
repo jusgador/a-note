@@ -917,12 +917,12 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                     {keyfilePath
                       ? has2faKeyfile
                         ? t(
-                            "Senha-Mestra (obrigatória se o Arquivo-Chave for 2FA)",
-                            "Master Password (required if Keyfile is 2FA)"
+                            "Senha do arquivo-chave (a que foi combinada com ele, não a senha-mestra)",
+                            "Keyfile password (the one combined with it, not the master password)"
                           )
                         : t(
-                            "Senha-Mestra (opcional se o Arquivo-Chave for independente)",
-                            "Master Password (optional if Keyfile is standalone)"
+                            "Senha do arquivo-chave (deixe vazio se ele não tiver senha)",
+                            "Keyfile password (leave blank if it has none)"
                           )
                       : vault.keySlotKinds.includes("password")
                       ? t(
@@ -938,8 +938,8 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                     placeholder={
                       keyfilePath
                         ? t(
-                            "Digite a senha combinada (ou deixe vazio se for chave única)...",
-                            "Enter the combined password (or leave blank if standalone key)..."
+                            "Digite a senha combinada com o arquivo (ou deixe vazio se ele não tiver senha)...",
+                            "Enter the password combined with the file (or leave blank if it has none)..."
                           )
                         : vault.keySlotKinds.includes("password")
                         ? t(

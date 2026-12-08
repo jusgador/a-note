@@ -173,7 +173,7 @@ pub fn try_unwrap_with_keyfile(
 
     if saw_2fa_without_pwd {
         return Err(
-            crate::i18n::tr("Este arquivo-chave exige também a senha-mestra combinada. Digite a senha e tente novamente.", "This keyfile also needs the password it was combined with. Enter the password and try again.")
+            crate::i18n::tr("Este arquivo-chave exige também a senha que foi combinada com ele no cadastro (não a senha-mestra). Digite essa senha e tente novamente.", "This keyfile also needs the password it was combined with when it was added (not the master password). Enter that password and try again.")
                 .into(),
         );
     }

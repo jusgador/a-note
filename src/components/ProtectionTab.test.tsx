@@ -22,8 +22,13 @@ let encrypted: ReturnType<typeof vi.fn>;
 let regenerated: ReturnType<typeof vi.fn>;
 let autoLock: ReturnType<typeof vi.fn>;
 
-const render = async (vault: VaultSummary | null, slots: KeySlotKind[] = ["password", "recoveryKey"]) => {
-  vi.spyOn(api, "listVaultKeySlots").mockResolvedValue(slots.map(slot));
+const render = async (
+  vault: VaultSummary | null,
+  slots: (KeySlotKind | KeySlotInfo)[] = ["password", "recoveryKey"]
+) => {
+  vi.spyOn(api, "listVaultKeySlots").mockResolvedValue(
+    slots.map((s) => (typeof s === "string" ? slot(s) : s))
+  );
   await act(async () =>
     root.render(
       <ProtectionTab
@@ -71,6 +76,19 @@ describe("ProtectionTab", () => {
     await click("Criptografar agora");
     expect(enable).toHaveBeenCalledExactlyOnceWith("v1", null);
     expect(encrypted).toHaveBeenCalledWith(expect.objectContaining({ id: "v1" }), "ANOTE-KEY", true);
+  });
+
+  it("says that a new master password does not change a keyfile's own password", async () => {
+    const keyfile = { ...slot("keyfile"), label: "chave.skey + Senha", requiresPassword: true };
+    await render(vaultWith({}), ["password", "recoveryKey", keyfile]);
+    expect(el.textContent).toContain(
+      'O arquivo-chave "chave.skey + Senha" tem uma senha própria, combinada com ele no cadastro. Trocar a senha-mestra não a muda'
+    );
+  });
+
+  it("says nothing about keyfiles without a password of their own", async () => {
+    await render(vaultWith({}), ["password", "recoveryKey", "keyfile"]);
+    expect(el.textContent).not.toContain("tem uma senha própria");
   });
 
   it("offers to add a password to a vault that has none", async () => {

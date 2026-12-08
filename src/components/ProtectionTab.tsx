@@ -100,6 +100,8 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
 
   const open = vault?.unlocked ? vault : null;
   const hasPassword = slots.some((s) => s.kind === "password");
+  /** Keyfiles combined with a password of their own, which a new master password does not change. */
+  const keyfilesWithPassword = slots.filter((s) => s.kind === "keyfile" && s.requiresPassword);
   const hasRecoveryKey = slots.some((s) => s.kind === "recoveryKey");
 
   const reloadSlots = async () => {
@@ -655,6 +657,19 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
                     "This vault has no password. A password will open it too, along with the ways above."
                   )}
             </p>
+            {hasPassword && keyfilesWithPassword.length > 0 && (
+              <p className="p-2.5 rounded-md bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                {keyfilesWithPassword.length === 1
+                  ? t(
+                      `O arquivo-chave "${keyfilesWithPassword[0].label}" tem uma senha própria, combinada com ele no cadastro. Trocar a senha-mestra não a muda: ele continua abrindo o cofre com a mesma senha de antes. Para mudá-la, remova o arquivo-chave abaixo e cadastre-o de novo.`,
+                      `The keyfile "${keyfilesWithPassword[0].label}" has a password of its own, combined with it when it was added. Changing the master password does not change it: the keyfile keeps opening the vault with the same password as before. To change it, remove the keyfile below and add it again.`
+                    )
+                  : t(
+                      `Os arquivos-chave ${keyfilesWithPassword.map((s) => `"${s.label}"`).join(", ")} têm senhas próprias, combinadas com eles no cadastro. Trocar a senha-mestra não as muda: eles continuam abrindo o cofre com as mesmas senhas de antes. Para mudá-las, remova os arquivos-chave abaixo e cadastre-os de novo.`,
+                      `The keyfiles ${keyfilesWithPassword.map((s) => `"${s.label}"`).join(", ")} have passwords of their own, combined with them when they were added. Changing the master password does not change them: the keyfiles keep opening the vault with the same passwords as before. To change them, remove the keyfiles below and add them again.`
+                    )}
+              </p>
+            )}
             {passwordFields}
             {secErr && <p className="text-xs text-rose-600">{secErr}</p>}
             {secMsg && <p className="text-xs text-emerald-700 font-medium">{secMsg}</p>}
@@ -734,13 +749,21 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
               </span>
             </label>
             {keyfile2fa && (
-              <input
-                type="password"
-                value={keyfilePwd}
-                onChange={(e) => setKeyfilePwd(e.target.value)}
-                placeholder={t("Senha pedida junto com este arquivo...", "Password asked with this file...")}
-                className="w-full px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-xs"
-              />
+              <>
+                <input
+                  type="password"
+                  value={keyfilePwd}
+                  onChange={(e) => setKeyfilePwd(e.target.value)}
+                  placeholder={t("Senha pedida junto com este arquivo...", "Password asked with this file...")}
+                  className="w-full px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-xs"
+                />
+                <p className="text-[11px] text-[#57534e]">
+                  {t(
+                    "Pode ser qualquer senha. Ela é só deste arquivo-chave: trocar a senha-mestra depois não a muda.",
+                    "It can be any password. It belongs to this keyfile only: changing the master password later does not change it."
+                  )}
+                </p>
+              </>
             )}
             <button
               type="submit"
