@@ -66,7 +66,24 @@ interface ActiveDrag {
   initialLeft: number;
   initialTop: number;
   hoveredSidebarTarget: NavSection | null;
+  /** Picked up by a long touch on the phone. */
+  touch: boolean;
+  /** Where the long touch picked it up, to tell a drag from a press. */
+  startX: number;
+  startY: number;
+  /** The finger moved past the press: released without moving, it opens the note's menu. */
+  moved: boolean;
 }
+
+/**
+ * On the phone a note is picked up by a long press: Android's own (the `contextmenu` it sends,
+ * at the delay set in its accessibility settings), or after this long held still if it sends
+ * none. Moving sooner scrolls.
+ */
+const TOUCH_HOLD_MS = 650;
+
+/** How far a finger may wander and still count as held still (or as a press, once picked up). */
+const TOUCH_SLOP_PX = 10;
 
 interface PendingDrag {
   note: Note;
@@ -78,6 +95,7 @@ interface PendingDrag {
   width: number;
   pointerId: number;
   holdTimer: number | null;
+  touch: boolean;
 }
 
 function getSidebarDropBadge(
@@ -170,6 +188,10 @@ export default function App() {
   const originalNotesRef = useRef<Note[] | null>(null);
   const lastSwapRef = useRef<{ id: string; x: number; y: number } | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
+  /** Removes the touch-scroll blocker of a long touch on a note. */
+  const releaseTouchBlockRef = useRef<(() => void) | null>(null);
+  /** Opens a note's menu at a point; kept current for the window pointer listeners. */
+  const noteMenuRef = useRef<(x: number, y: number, note: Note, inTrash: boolean) => void>(() => {});
   const pointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const autoScrollRafRef = useRef<number | null>(null);
 
@@ -603,6 +625,8 @@ export default function App() {
   };
 
   const openNoteContextMenu = (e: React.MouseEvent, note: Note, inTrash: boolean) => {
+    // A long touch picks the note up; its menu opens on release instead (see onPointerUp)
+    if (pendingDragRef.current?.touch || activeDragRef.current?.touch) return;
     const isFloating = openStickyIds.includes(note.id);
     const entries: ContextMenuEntry[] = inTrash
       ? [
@@ -638,15 +662,20 @@ export default function App() {
             icon: <ExternalLink className="w-3.5 h-3.5" />,
             onSelect: () => setEditingNote(note),
           },
-          {
-            type: "item",
-            id: "sticky",
-            label: isFloating
-              ? t("Focar Post-it flutuante", "Focus floating sticky note")
-              : t("Destacar como Post-it flutuante", "Pop out as floating sticky note"),
-            icon: <PictureInPicture2 className="w-3.5 h-3.5" />,
-            onSelect: () => void handleDetachSticky(note),
-          },
+          // Floating sticky notes are Windows only
+          ...(isMobile
+            ? []
+            : [
+                {
+                  type: "item" as const,
+                  id: "sticky",
+                  label: isFloating
+                    ? t("Focar Post-it flutuante", "Focus floating sticky note")
+                    : t("Destacar como Post-it flutuante", "Pop out as floating sticky note"),
+                  icon: <PictureInPicture2 className="w-3.5 h-3.5" />,
+                  onSelect: () => void handleDetachSticky(note),
+                },
+              ]),
           { type: "divider", id: "div-1" },
           {
             type: "item",
@@ -700,6 +729,8 @@ export default function App() {
 
     setContextMenu({ x: e.clientX, y: e.clientY, entries });
   };
+  noteMenuRef.current = (x, y, note, inTrash) =>
+    openNoteContextMenu({ clientX: x, clientY: y } as React.MouseEvent, note, inTrash);
 
   /** The ways to add a vault: create, bring from a cloud or computer, open a folder, restore. */
   const addVaultEntries = (): ContextMenuEntry[] => {
@@ -870,13 +901,18 @@ export default function App() {
           icon: <Plus className="w-3.5 h-3.5" />,
           onSelect: createNewNote,
         },
-        {
-          type: "item",
-          id: "new-floating",
-          label: t("Novo Post-it flutuante", "New Floating Note"),
-          icon: <PictureInPicture2 className="w-3.5 h-3.5" />,
-          onSelect: () => void handleQuickFloatingNote(),
-        },
+        // Floating sticky notes are Windows only
+        ...(isMobile
+          ? []
+          : [
+              {
+                type: "item" as const,
+                id: "new-floating",
+                label: t("Novo Post-it flutuante", "New Floating Note"),
+                icon: <PictureInPicture2 className="w-3.5 h-3.5" />,
+                onSelect: () => void handleQuickFloatingNote(),
+              },
+            ]),
       ],
     });
   };
@@ -990,6 +1026,10 @@ export default function App() {
       pointerPosRef.current = { x: clientX, y: clientY };
 
       const drag: ActiveDrag = {
+        touch: pending.touch,
+        startX: pending.startX,
+        startY: pending.startY,
+        moved: false,
         note: pending.note,
         originSection: pending.originSection,
         initialPinned: pending.note.pinned,
@@ -1006,6 +1046,7 @@ export default function App() {
       setContextMenu(null);
       document.body.style.userSelect = "none";
       document.body.style.cursor = "grabbing";
+      if (pending.touch) navigator.vibrate?.(15);
       startAutoScroll();
     },
     [clearPendingDrag, startAutoScroll]
@@ -1016,6 +1057,10 @@ export default function App() {
     if (!drag) return;
 
     pointerPosRef.current = { x: clientX, y: clientY };
+    if (drag.touch && !drag.moved) {
+      if (Math.hypot(clientX - drag.startX, clientY - drag.startY) < TOUCH_SLOP_PX) return;
+      drag.moved = true;
+    }
 
     if (dragOverlayRef.current) {
       const left = clientX - drag.offsetX;
@@ -1154,6 +1199,7 @@ export default function App() {
     (cancelled: boolean) => {
       clearPendingDrag();
       stopAutoScroll();
+      releaseTouchBlockRef.current?.();
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
 
@@ -1280,6 +1326,14 @@ export default function App() {
       const pending = pendingDragRef.current;
       if (pending && e.pointerId === pending.pointerId) {
         const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY);
+        if (pending.touch) {
+          // Moving before the hold is up is scrolling, not picking the note up
+          if (dist >= TOUCH_SLOP_PX) {
+            clearPendingDrag();
+            releaseTouchBlockRef.current?.();
+          }
+          return;
+        }
         if (dist >= 6) {
           activateDrag(pending, e.clientX, e.clientY);
           updateDragAtPoint(e.clientX, e.clientY);
@@ -1291,7 +1345,14 @@ export default function App() {
       }
     };
 
-    const onPointerUp = () => {
+    const onPointerUp = (e: PointerEvent) => {
+      const drag = activeDragRef.current;
+      if (drag?.touch && !drag.moved) {
+        // Held and released without moving: the note's menu, as a long press opened before
+        finishDrag(true);
+        noteMenuRef.current(e.clientX, e.clientY, drag.note, drag.originSection === "trash");
+        return;
+      }
       if (pendingDragRef.current || activeDragRef.current) {
         finishDrag(false);
       }
@@ -1315,6 +1376,28 @@ export default function App() {
       }
     };
 
+    // Android's long press arrives as `contextmenu`: it picks a held note up, and while a note
+    // is held it opens no menu (the card under the finger may already be its placeholder)
+    const onContextMenu = (e: MouseEvent) => {
+      const pending = pendingDragRef.current;
+      const active = activeDragRef.current;
+      if (!pending?.touch && !active?.touch) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (pending?.touch) {
+        activateDrag(pending, pending.startX, pending.startY);
+      }
+    };
+
+    // While a note is held the finger must not scroll the board. The WebView decides when a touch
+    // starts whether its moves may be cancelled, by whether a blocking listener is there then:
+    // this one always is, and cancels only while a note is held.
+    const onTouchMove = (e: TouchEvent) => {
+      if (activeDragRef.current?.touch && e.cancelable) e.preventDefault();
+    };
+
+    window.addEventListener("contextmenu", onContextMenu, true);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
@@ -1322,6 +1405,8 @@ export default function App() {
     window.addEventListener("blur", onWindowBlur);
 
     return () => {
+      window.removeEventListener("contextmenu", onContextMenu, true);
+      window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
@@ -1343,7 +1428,7 @@ export default function App() {
 
   const handleNoteDragPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>, note: Note) => {
-      if (e.pointerType === "touch" || isMobile) return;
+      const touch = e.pointerType === "touch";
       if (e.button !== 0 || !activeVault?.unlocked) return;
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest("button, a, input, [data-no-drag='true']")) {
@@ -1366,13 +1451,30 @@ export default function App() {
         offsetY,
         width: cardRect.width,
         pointerId: e.pointerId,
+        touch,
         holdTimer: window.setTimeout(() => {
           if (pendingDragRef.current === pending) {
             activateDrag(pending, pending.startX, pending.startY);
           }
-        }, 220),
+        }, touch ? TOUCH_HOLD_MS : 220),
       };
       pendingDragRef.current = pending;
+
+      if (touch && e.target instanceof Element) {
+        // Once the note is picked up the finger must not scroll the board. The touched element
+        // may leave the page (the card becomes a placeholder), and its touch events then no
+        // longer reach the window: the blocker goes on the element itself.
+        releaseTouchBlockRef.current?.();
+        const touched = e.target;
+        const block = (ev: Event) => {
+          if (activeDragRef.current) ev.preventDefault();
+        };
+        touched.addEventListener("touchmove", block, { passive: false });
+        releaseTouchBlockRef.current = () => {
+          touched.removeEventListener("touchmove", block);
+          releaseTouchBlockRef.current = null;
+        };
+      }
     },
     [activeVault?.unlocked, section, clearPendingDrag, activateDrag]
   );

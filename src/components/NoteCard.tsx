@@ -184,7 +184,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
         onContextMenu(e, note);
       }}
       style={appearance.cardStyle}
-      className={`group relative border select-none flex flex-col overflow-hidden ${appearance.cardClass} ${
+      className={`group relative border select-none [-webkit-touch-callout:none] flex flex-col overflow-hidden ${appearance.cardClass} ${
         isOverlay
           ? `${
               theme === "classic" ? "postit-fold rounded-sm" : "rounded-xl"
