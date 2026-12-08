@@ -177,6 +177,13 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Decidido deixar como está:** excluir nota da Lixeira sem confirmação; a senha digitada em Proteção some ao trocar de aba (nada salvo se perde).
 * **Observar no uso:** post-it ancorado que às vezes não se recolhe depois de reabrir o app; janela "Abrir" do Anexar arquivo que abriu recolhida uma vez.
 
+### ✅ Mensagens de erro em inglês (08/12/2026)
+* **Antes:** cerca de 230 mensagens do backend (Rust) e dos ajudantes do Android (Kotlin) estavam só em português, e quem usa o app em inglês as via assim: cofre trancado, arquivo-chave, Windows Hello, biometria, YubiKey, backup, nuvem, rede local, atalhos e post-its.
+* **Agora:** todas têm versão em inglês, pelo `tr(pt, en)` e pela nova macro `trf!(pt, en, valores)` para textos com valores (`i18n.rs`); os tipos de erro (`VaultError`, `CryptoError`) também. Os rótulos que o app grava (forma de abrir "Senha Mestra"/"Master password", "Chave de Recuperação"/"Recovery Key", "Cofre Importado"/"Imported vault") saem no idioma em uso quando são criados. A interface já estava traduzida.
+* **No Android:** os textos do `BiometricHelper`, `AttachmentExport`, `PickedFile` e `LocalSecretCipher` seguem o idioma do celular (`AppText.kt`), porque o Rust não lhes passa o idioma; só diferem do app se o idioma for escolhido nas Configurações. O `Fido2Helper` e o leitor de QR code já recebiam o idioma do app.
+* **Proteção:** o teste `no_message_is_only_in_portuguese` (`i18n.rs`) lê o código Rust e falha se aparecer texto em português fora de `tr`/`trf!`, de um ramo para português ou de um log.
+* **Testado:** 153 testes no Rust e 119 no front; o Rust compila para Android (`cargo check --target aarch64-linux-android`) e o Kotlin compila (`compileUniversalDebugKotlin`). Não conferido no app nem no celular.
+
 ### ✅ Abrir a pasta de um cofre que já está na lista (08/12/2026)
 * **Antes:** "Abrir pasta de cofre neste computador" procurava o cofre pelo id gravado no `vault.snote`. A cópia restaurada de um backup, tirada da lista e aberta de novo, devolvia o cofre original sem aviso e não acrescentava nada.
 * **Agora:** a mesma pasta, mesmo escrita de outro jeito, abre a entrada que já existe; uma cópia (a pasta do cofre da lista ainda tem o cofre) entra como cofre próprio, com id novo, como o restaurar já fazia; e um cofre da lista cuja pasta não tem mais o cofre é tomado como movido: a entrada passa a apontar para a pasta nova e mantém nome e vínculos de nuvem e rede local. Trazer da nuvem ou de um computador pareado continua recusando o cofre que já está aqui. Testes em `vault.rs`.
