@@ -673,3 +673,57 @@ fn importing_a_vault_that_is_already_here_writes_nothing() {
     assert!(target.join(VAULT_FILENAME).exists());
     let _ = fs::remove_dir_all(&target);
 }
+
+#[test]
+fn pinning_on_one_device_and_editing_on_the_other_leaves_no_conflict_copy() {
+    let cloud = FakeCloud::default();
+    let a = Device::new(Some(PASSWORD));
+    a.sync(&cloud).unwrap();
+    let b = Device::copy_of(&a, Some(PASSWORD));
+    b.sync(&cloud).unwrap();
+    let original = a.notes()[0].clone();
+
+    // A pins it from the card (the whole note goes through save_note), B edits its text,
+    // neither has seen the other's change
+    {
+        let mut mgr = a.mgr.lock().unwrap();
+        let note = Note {
+            pinned: !original.pinned,
+            ..original.clone()
+        };
+        mgr.save_note(&a.id, note).unwrap();
+    }
+    {
+        let mut mgr = b.mgr.lock().unwrap();
+        let note = mgr
+            .get_notes(&b.id)
+            .unwrap()
+            .into_iter()
+            .find(|n| n.id == original.id)
+            .unwrap();
+        let note = Note {
+            content_html: "<p>texto de B</p>".into(),
+            plain_text: "texto de B".into(),
+            ..note
+        };
+        mgr.save_note(&b.id, note).unwrap();
+    }
+    a.sync(&cloud).unwrap();
+    b.sync(&cloud).unwrap();
+    a.sync(&cloud).unwrap();
+
+    for (name, device) in [("A", &a), ("B", &b)] {
+        let notes = device.notes();
+        assert_eq!(
+            notes.len(),
+            1,
+            "{name}: no conflict copy, got {:?}",
+            notes.iter().map(|n| &n.title).collect::<Vec<_>>()
+        );
+        assert_eq!(notes[0].pinned, !original.pinned, "{name}: A's pin is kept");
+        assert_eq!(
+            notes[0].content_html, "<p>texto de B</p>",
+            "{name}: B's text is kept"
+        );
+    }
+}

@@ -1406,8 +1406,18 @@ impl VaultManager {
                 existing.layout_at.clone()
             };
             note.edits = edit_vector(existing);
-            *note.edits.entry(device).or_default() += 1;
-            note.revision = existing.revision.saturating_add(1);
+            if same_content(existing, &note) {
+                // Pinning from the card, or a save with nothing new in it: layout only, like
+                // dragging. Counting it as an edit of the content would make it clash with a
+                // text edit made meanwhile on another device and leave a conflict copy. The
+                // revision stays too, so that text arriving from that device is still newer for
+                // an editor or post-it open here; the board takes an equal revision.
+                note.updated_at = existing.updated_at.clone();
+                note.revision = existing.revision;
+            } else {
+                *note.edits.entry(device).or_default() += 1;
+                note.revision = existing.revision.saturating_add(1);
+            }
             *existing = note.clone();
         } else if uv.payload.deleted_notes.iter().any(|t| t.id == note.id) {
             // Late autosave from a window that was still showing a permanently deleted note
