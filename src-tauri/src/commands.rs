@@ -1478,7 +1478,7 @@ pub async fn cloud_import_vault(
     let summary = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         let registered = mgr
-            .register_existing_vault(display_name, target_dir.to_string_lossy().to_string())
+            .register_imported_vault(display_name, target_dir.to_string_lossy().to_string())
             .map_err(err_str)?;
         // Registering returns the existing entry when the vault was added in the meantime: its
         // cloud link is not ours to change

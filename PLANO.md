@@ -177,6 +177,11 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Decidido deixar como está:** excluir nota da Lixeira sem confirmação; a senha digitada em Proteção some ao trocar de aba (nada salvo se perde).
 * **Observar no uso:** post-it ancorado que às vezes não se recolhe depois de reabrir o app; janela "Abrir" do Anexar arquivo que abriu recolhida uma vez.
 
+### ✅ Abrir a pasta de um cofre que já está na lista (08/12/2026)
+* **Antes:** "Abrir pasta de cofre neste computador" procurava o cofre pelo id gravado no `vault.snote`. A cópia restaurada de um backup, tirada da lista e aberta de novo, devolvia o cofre original sem aviso e não acrescentava nada.
+* **Agora:** a mesma pasta, mesmo escrita de outro jeito, abre a entrada que já existe; uma cópia (a pasta do cofre da lista ainda tem o cofre) entra como cofre próprio, com id novo, como o restaurar já fazia; e um cofre da lista cuja pasta não tem mais o cofre é tomado como movido: a entrada passa a apontar para a pasta nova e mantém nome e vínculos de nuvem e rede local. Trazer da nuvem ou de um computador pareado continua recusando o cofre que já está aqui. Testes em `vault.rs`.
+* **Limite:** se a pasta do cofre da lista estiver num disco desconectado, abrir uma cópia dele a toma como a pasta movida. Nada se perde: reabrir a pasta original, com o disco de volta, a acrescenta como cópia.
+
 ### ✅ Decidido — sem ML Kit no leitor de QR code (07/12/2026)
 * **Por quê:** a página de divulgação de dados do ML Kit para Android (developers.google.com/ml-kit/android-data-disclosure) diz que os SDKs enviam ao Google informações do aparelho, do app e métricas de uso, sem opção para desligar; a licença (Termos de Serviço do ML Kit) não é livre; o leitor dependia do Google Play Services; e as bibliotecas traziam cerca de 3,3 MB de textos de licença (o `third-party-notices.json` foi de 1 MB para 4,4 MB).
 * **No lugar:** zxing-cpp (Apache-2.0), que decodifica no aparelho, com CameraX numa tela própria (`QrScanner.kt`). Testado no Galaxy S23 em 07/12/2026: a tela abre, o Cancelar volta sem erro e a leitura do QR do computador pareou de novo.

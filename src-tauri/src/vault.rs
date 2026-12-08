@@ -400,10 +400,34 @@ impl VaultManager {
         })
     }
 
+    /// Adds to the list a vault folder the user picked ("Open vault folder on this computer").
+    /// A copy of a listed vault (a restored backup, a folder copied by hand) gets an entry of its
+    /// own with a new id, as restoring a backup does; a listed vault whose folder is gone is taken
+    /// as moved here.
     pub fn register_existing_vault(
         &mut self,
         name: String,
         folder_path: String,
+    ) -> Result<VaultSummary, VaultError> {
+        self.register_vault_folder(name, folder_path, true)
+    }
+
+    /// Adds to the list a vault just brought from the cloud or a paired computer. If the same
+    /// vault was listed in the meantime, returns that entry instead, and the caller refuses
+    /// the import.
+    pub fn register_imported_vault(
+        &mut self,
+        name: String,
+        folder_path: String,
+    ) -> Result<VaultSummary, VaultError> {
+        self.register_vault_folder(name, folder_path, false)
+    }
+
+    fn register_vault_folder(
+        &mut self,
+        name: String,
+        folder_path: String,
+        copy_if_listed: bool,
     ) -> Result<VaultSummary, VaultError> {
         let dir = PathBuf::from(folder_path.trim());
         let vault_file = dir.join(VAULT_FILENAME);
@@ -416,22 +440,37 @@ impl VaultManager {
         let envelope = read_envelope(&vault_file)?;
         let normalized = dir.to_string_lossy().to_string();
 
-        // Check if already registered
+        // The same folder is already listed: nothing to add
         if let Some(existing) = self
             .registry
             .vaults
             .iter()
-            .find(|v| v.path.eq_ignore_ascii_case(&normalized) || v.id == envelope.vault_id)
+            .find(|v| same_folder(&v.path, &dir))
         {
             let id = existing.id.clone();
-            if !existing.encrypted && !self.unlocked.contains_key(&id) {
-                let _ = self.unlock_vault(&id, None);
+            return self.open_listed_vault(id);
+        }
+
+        // The same vault (the id written in its file) is listed with another folder
+        let mut new_entry_id = envelope.vault_id.clone();
+        if let Some(listed) = self
+            .registry
+            .vaults
+            .iter_mut()
+            .find(|v| v.id == envelope.vault_id)
+        {
+            let id = listed.id.clone();
+            if !PathBuf::from(&listed.path).join(VAULT_FILENAME).exists() {
+                // Its folder no longer has the vault: it was moved here. The entry follows it and
+                // keeps its name and its cloud and local network links.
+                listed.path = normalized;
+                self.save_registry()?;
+                return self.open_listed_vault(id);
             }
-            return self
-                .list_vaults()
-                .into_iter()
-                .find(|v| v.id == id)
-                .ok_or_else(|| VaultError::NotFound(id));
+            if !copy_if_listed {
+                return self.open_listed_vault(id);
+            }
+            new_entry_id = Uuid::new_v4().to_string();
         }
 
         let display_name = if name.trim().is_empty() {
@@ -444,7 +483,7 @@ impl VaultManager {
 
         let now = Utc::now().to_rfc3339();
         let entry = VaultRegistryEntry {
-            id: envelope.vault_id.clone(),
+            id: new_entry_id,
             name: display_name,
             path: normalized,
             encrypted: envelope.encrypted,
@@ -463,6 +502,22 @@ impl VaultManager {
             self.unlock_vault(&id, None)?;
         }
 
+        self.list_vaults()
+            .into_iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| VaultError::NotFound(id))
+    }
+
+    /// Summary of a vault that was already listed, opening it first if it has no encryption.
+    fn open_listed_vault(&mut self, id: String) -> Result<VaultSummary, VaultError> {
+        let open_without_key = self
+            .registry
+            .vaults
+            .iter()
+            .any(|v| v.id == id && !v.encrypted);
+        if open_without_key && !self.unlocked.contains_key(&id) {
+            let _ = self.unlock_vault(&id, None);
+        }
         self.list_vaults()
             .into_iter()
             .find(|v| v.id == id)
@@ -2695,6 +2750,18 @@ fn persist_unlocked_vault_raw(vault_dir: &Path, uv: &mut UnlockedVault) -> Resul
     Ok(())
 }
 
+/// Whether a listed vault path and a folder are the same folder, however each was written
+/// (separators, letter case, a trailing separator).
+fn same_folder(listed: &str, dir: &Path) -> bool {
+    let listed = Path::new(listed);
+    match (fs::canonicalize(listed), fs::canonicalize(dir)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => listed
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&dir.to_string_lossy()),
+    }
+}
+
 fn read_envelope(path: &Path) -> Result<VaultFileEnvelope, VaultError> {
     Ok(read_envelope_with_hash(path)?.0)
 }
@@ -2885,6 +2952,93 @@ mod tests {
             .notes
             .iter()
             .any(|n| n.title.contains("(Conflito/Conflict)")));
+    }
+
+    /// A manager with one passwordless vault in its own temporary folder.
+    fn listed_vault() -> (VaultManager, String, PathBuf) {
+        let base = std::env::temp_dir().join(format!("anote_reg_test_{}", Uuid::new_v4()));
+        let dir = base.join("Original");
+        let mut mgr = VaultManager {
+            registry: RegistryFile::default(),
+            unlocked: HashMap::new(),
+        };
+        let created = mgr
+            .create_vault("Original".into(), Some(dir.to_string_lossy().into()), false, None)
+            .unwrap();
+        (mgr, created.summary.id, dir)
+    }
+
+    fn copy_vault_file(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        fs::copy(from.join(VAULT_FILENAME), to.join(VAULT_FILENAME)).unwrap();
+    }
+
+    #[test]
+    fn opening_a_copy_of_a_listed_vault_adds_it_with_its_own_id() {
+        let (mut mgr, id, dir) = listed_vault();
+        let copy_dir = dir.with_file_name("Copia");
+        copy_vault_file(&dir, &copy_dir);
+
+        let copy = mgr
+            .register_existing_vault("Cópia".into(), copy_dir.to_string_lossy().into())
+            .unwrap();
+
+        assert_ne!(copy.id, id, "the copy must not stand for the original");
+        assert_eq!(copy.name, "Cópia");
+        assert!(copy.unlocked);
+        assert_eq!(mgr.registry.vaults.len(), 2);
+        assert!(same_folder(&mgr.get_vault_entry(&id).unwrap().path, &dir));
+        assert!(same_folder(&mgr.get_vault_entry(&copy.id).unwrap().path, &copy_dir));
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_listed_vault_moved_to_another_folder_keeps_its_entry() {
+        let (mut mgr, id, dir) = listed_vault();
+        let link = CloudSyncConfig::new(CloudProvider::GoogleDrive, "pasta".into(), "A Note".into());
+        mgr.set_cloud_sync(&id, Some(link)).unwrap();
+        let moved = dir.with_file_name("Movido");
+        fs::rename(&dir, &moved).unwrap();
+
+        let reopened = mgr
+            .register_existing_vault(String::new(), moved.to_string_lossy().into())
+            .unwrap();
+
+        assert_eq!(reopened.id, id);
+        assert_eq!(reopened.name, "Original");
+        assert!(reopened.cloud_sync.is_some(), "the move must keep the cloud link");
+        assert_eq!(mgr.registry.vaults.len(), 1);
+        assert!(same_folder(&mgr.get_vault_entry(&id).unwrap().path, &moved));
+        let _ = fs::remove_dir_all(moved.parent().unwrap());
+    }
+
+    #[test]
+    fn the_listed_folder_written_another_way_is_not_added_again() {
+        let (mut mgr, id, dir) = listed_vault();
+        let written_otherwise = format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR);
+
+        let reopened = mgr
+            .register_existing_vault("Outro nome".into(), written_otherwise)
+            .unwrap();
+
+        assert_eq!(reopened.id, id);
+        assert_eq!(mgr.registry.vaults.len(), 1);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn an_import_of_a_listed_vault_returns_the_listed_entry() {
+        let (mut mgr, id, dir) = listed_vault();
+        let import_dir = dir.with_file_name("Nuvem");
+        copy_vault_file(&dir, &import_dir);
+
+        let registered = mgr
+            .register_imported_vault("Da nuvem".into(), import_dir.to_string_lossy().into())
+            .unwrap();
+
+        assert_eq!(registered.id, id, "the caller refuses the import by this id");
+        assert_eq!(mgr.registry.vaults.len(), 1);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]

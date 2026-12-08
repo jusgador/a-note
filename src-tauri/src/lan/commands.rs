@@ -635,7 +635,7 @@ pub async fn lan_import_vault(
     let summary = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         let registered = mgr
-            .register_existing_vault(display_name, target_dir.to_string_lossy().to_string())
+            .register_imported_vault(display_name, target_dir.to_string_lossy().to_string())
             .map_err(err_str)?;
         if registered.lan_sync.is_some() || registered.id != imported.vault_id {
             return Err(cloud::already_on_this_device(
