@@ -85,13 +85,18 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
   // The provider always comes from the folder itself, never from what is selected on screen
   const linkTo = (folder: CloudFolderInfo, replace: boolean) =>
     void run("link", async () => {
-      await api.cloudLinkVault({
-        vaultId: vault.id,
-        provider: folder.provider,
-        folderId: folder.id,
-        replace,
-      });
-      setConfirm(null);
+      try {
+        await api.cloudLinkVault({
+          vaultId: vault.id,
+          provider: folder.provider,
+          folderId: folder.id,
+          replace,
+        });
+      } finally {
+        // Also when the folder is refused: asking again would only offer the same folder. The
+        // folder list stays open to pick another one, as the error message asks.
+        setConfirm(null);
+      }
       setPicking(false);
       onVaultsChanged(vault.id);
       return t(

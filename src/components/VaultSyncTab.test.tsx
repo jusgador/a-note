@@ -174,6 +174,23 @@ describe("choosing the cloud of a vault", () => {
     });
   });
 
+  it("closes the question when the new folder is refused, and keeps the folders to pick another", async () => {
+    const refusal =
+      "Esta pasta da nuvem guarda outro cofre. Nada foi alterado. Escolha outra pasta ou crie uma nova.";
+    vi.spyOn(api, "cloudLinkVault").mockRejectedValue(refusal);
+    await render(vaultWith(linkTo(GOOGLE_FOLDER)));
+    await click("Trocar de nuvem");
+    await click("OneDrive", picker());
+    await answer("oneDrive", [ONEDRIVE_FOLDER]);
+
+    await click("Usar esta pasta");
+    await click("Passar para o OneDrive");
+    expect(api.cloudLinkVault).toHaveBeenCalledOnce();
+    expect(dialog()).toBeNull();
+    expect(el.textContent).toContain("Esta pasta da nuvem guarda outro cofre.");
+    expect(picker().textContent).toContain("Usar esta pasta");
+  });
+
   it("shows why the folders could not be listed instead of saying there are none", async () => {
     await render(vaultWith(null));
     await click("Guardar também numa nuvem");
