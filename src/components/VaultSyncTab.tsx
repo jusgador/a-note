@@ -58,6 +58,9 @@ export const RefusedCopiesNotice: React.FC<{ vault: VaultSummary; isMobile?: boo
   const files = vault.refusedCopies ?? [];
   if (files.length === 0) return null;
   const one = files.length === 1;
+  // Files the vault's key did not open, kept instead of written over; the others had no encryption
+  const unreadable = files.filter((f) => f.toLowerCase().startsWith("vault.snote.unreadable-"));
+  const open = files.length - unreadable.length;
   return (
     <div role="alert" className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 space-y-2 text-xs text-[#44403c]">
       <div className="flex items-center gap-2 font-bold text-amber-900">
@@ -66,17 +69,27 @@ export const RefusedCopiesNotice: React.FC<{ vault: VaultSummary; isMobile?: boo
           ? t("Um arquivo deste cofre foi recusado", "A file of this vault was refused")
           : t(`${files.length} arquivos deste cofre foram recusados`, `${files.length} files of this vault were refused`)}
       </div>
-      <p>
-        {one
-          ? t(
-              "Ele estava sem criptografia: veio de um aparelho que ainda não sabia que o cofre foi criptografado. As edições feitas nele não entraram no cofre, e as notas dele ficam legíveis na pasta enquanto ele existir.",
-              "It was not encrypted: it came from a device that did not know yet that the vault was encrypted. The edits made in it did not reach the vault, and its notes stay readable in the folder while it exists."
-            )
-          : t(
-              "Eles estavam sem criptografia: vieram de um aparelho que ainda não sabia que o cofre foi criptografado. As edições feitas neles não entraram no cofre, e as notas deles ficam legíveis na pasta enquanto eles existirem.",
-              "They were not encrypted: they came from a device that did not know yet that the vault was encrypted. The edits made in them did not reach the vault, and their notes stay readable in the folder while they exist."
-            )}
-      </p>
+      {open > 0 && (
+        <p>
+          {open === 1
+            ? t(
+                "Ele estava sem criptografia: veio de um aparelho que ainda não sabia que o cofre foi criptografado. As edições feitas nele não entraram no cofre, e as notas dele ficam legíveis na pasta enquanto ele existir.",
+                "It was not encrypted: it came from a device that did not know yet that the vault was encrypted. The edits made in it did not reach the vault, and its notes stay readable in the folder while it exists."
+              )
+            : t(
+                "Eles estavam sem criptografia: vieram de um aparelho que ainda não sabia que o cofre foi criptografado. As edições feitas neles não entraram no cofre, e as notas deles ficam legíveis na pasta enquanto eles existirem.",
+                "They were not encrypted: they came from a device that did not know yet that the vault was encrypted. The edits made in them did not reach the vault, and their notes stay readable in the folder while they exist."
+              )}
+        </p>
+      )}
+      {unreadable.length > 0 && (
+        <p>
+          {t(
+            `O arquivo do cofre na pasta não abriu com a chave deste cofre: foi danificado no caminho, gravado com outra chave ou é de outro cofre. Em vez de gravar por cima, o A Note o guardou com outro nome (${unreadable.join(", ")}) e manteve o que este aparelho tinha. O que só existia nele não entrou no cofre.`,
+            `The vault file in the folder did not open with this vault's key: it was damaged on the way, written with another key, or belongs to another vault. Instead of writing over it, A Note kept it under another name (${unreadable.join(", ")}) and went on with what this device had. Whatever was only in it did not reach the vault.`
+          )}
+        </p>
+      )}
       <p>
         {one
           ? t(

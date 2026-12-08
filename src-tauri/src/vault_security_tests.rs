@@ -1842,3 +1842,118 @@ fn a_vault_can_be_replaced_again_and_its_folders_do_not_pile_up_names() {
     remove_new_vault(&first);
     remove_new_vault(&second);
 }
+
+// ---------------------------------------------------------------------------
+// 13. What is in the folder is checked before it is trusted or written over
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_attachment_put_in_the_place_of_another_is_refused_when_read() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let mut note = v.first_note();
+    let one = v.attach(&mut note, b"conteudo UM");
+    let two = v.attach(&mut note, b"conteudo DOIS, outro arquivo");
+    let (h1, h2) = (note.attachments[0].hash.clone(), note.attachments[1].hash.clone());
+    assert_eq!(v.mgr.read_blob_bytes(&v.id, &h1).unwrap(), b"conteudo UM");
+
+    // Both files are genuine and encrypted with the vault key: only their names were swapped
+    let (b1, b2) = (fs::read(&one).unwrap(), fs::read(&two).unwrap());
+    fs::write(&one, &b2).unwrap();
+    fs::write(&two, &b1).unwrap();
+    assert!(v.mgr.read_blob_bytes(&v.id, &h1).is_err());
+    assert!(v.mgr.read_blob_b64(&v.id, &h2).is_err());
+
+    fs::write(&one, &b1).unwrap();
+    assert_eq!(v.mgr.read_blob_bytes(&v.id, &h1).unwrap(), b"conteudo UM");
+}
+
+#[test]
+fn a_damaged_attachment_of_a_vault_without_encryption_is_refused_when_read() {
+    let mut v = TestVault::new(None);
+    let mut note = v.first_note();
+    let file = v.attach(&mut note, b"conteudo sem cifra");
+    let hash = note.attachments[0].hash.clone();
+    assert_eq!(v.mgr.read_blob_bytes(&v.id, &hash).unwrap(), b"conteudo sem cifra");
+    fs::write(&file, b"conteudo sem cifrA").unwrap();
+    assert!(v.mgr.read_blob_bytes(&v.id, &hash).is_err());
+}
+
+/// A complete `vault.snote` of this same vault that its key does not open: written with another
+/// key, and holding a note that exists nowhere else.
+fn file_under_another_key(v: &TestVault) -> Vec<u8> {
+    let (env, mut payload) = {
+        let uv = v.mgr.unlocked.get(&v.id).unwrap();
+        (uv.envelope.clone(), uv.payload.clone())
+    };
+    let other_key = Dek::generate();
+    let slot = create_key_slot(&other_key, NEW_PASSWORD, KeySlotKind::Password, "Senha".into()).unwrap();
+    let mut only_there = payload.notes[0].clone();
+    only_there.id = Uuid::new_v4().to_string();
+    only_there.title = "so existe no arquivo com outra chave".into();
+    payload.notes.push(only_there);
+    payload.key_slot_seals = seal_key_slots(std::slice::from_ref(&slot), &[]);
+    let (nonce, ciphertext) =
+        encrypt_payload_bytes(&other_key, &serde_json::to_vec(&payload).unwrap()).unwrap();
+    serde_json::to_vec(&VaultFileEnvelope {
+        key_slots: vec![slot],
+        nonce_b64: Some(nonce),
+        ciphertext_b64: Some(ciphertext),
+        ..env
+    })
+    .unwrap()
+}
+
+fn kept_unreadable(v: &TestVault) -> Vec<String> {
+    v.mgr
+        .refused_copies(&v.id)
+        .into_iter()
+        .filter(|name| name.starts_with("vault.snote.unreadable-"))
+        .collect()
+}
+
+#[test]
+fn a_vault_file_the_key_does_not_open_is_kept_instead_of_written_over_by_a_save() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let foreign = file_under_another_key(&v);
+    fs::write(v.dir.join(VAULT_FILENAME), &foreign).unwrap();
+
+    let mine = v.mgr.create_quick_note(&v.id).unwrap();
+    let kept = kept_unreadable(&v);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(fs::read(v.dir.join(&kept[0])).unwrap(), foreign, "kept exactly as it came");
+    assert_eq!(v.mgr.refused_copies(&v.id), kept, "and the user is told about it");
+
+    // This device goes on with what it had
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert!(v.mgr.get_note(&v.id, &mine.id).is_ok());
+}
+
+#[test]
+fn the_folder_watcher_also_keeps_a_vault_file_the_key_does_not_open() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let ours = v.mgr.get_notes(&v.id).unwrap();
+    let foreign = file_under_another_key(&v);
+    fs::write(v.dir.join(VAULT_FILENAME), &foreign).unwrap();
+
+    v.mgr.sync_external_disk_change(&v.id).unwrap();
+    let kept = kept_unreadable(&v);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(fs::read(v.dir.join(&kept[0])).unwrap(), foreign);
+    assert_ne!(v.file(), foreign, "our vault is back in its place");
+    assert!(v.opens_with(OLD_PASSWORD));
+    assert_eq!(v.mgr.get_notes(&v.id).unwrap(), ours);
+
+    // Nothing more happens while the folder stays as it is
+    assert!(v.mgr.sync_external_disk_change(&v.id).unwrap().is_none());
+    assert_eq!(kept_unreadable(&v), kept);
+}
+
+#[test]
+fn a_file_cut_short_in_the_folder_is_still_just_replaced() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let whole = v.file();
+    fs::write(v.dir.join(VAULT_FILENAME), &whole[..whole.len() / 2]).unwrap();
+    assert!(v.mgr.create_quick_note(&v.id).is_ok());
+    assert!(v.mgr.refused_copies(&v.id).is_empty(), "nothing in it to keep");
+    assert!(v.opens_with(OLD_PASSWORD));
+}

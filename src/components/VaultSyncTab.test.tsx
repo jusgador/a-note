@@ -334,6 +334,23 @@ describe("copies of the vault the app refused", () => {
     expect(notice.textContent).toContain("vault (1).snote");
   });
 
+  it("says that a file the vault's key did not open was kept, not written over", async () => {
+    await render(refused(["vault.snote.unreadable-9f8e7d6c"]));
+    const notice = el.querySelector('[role="alert"]')!;
+    expect(notice.textContent).toContain("Um arquivo deste cofre foi recusado");
+    expect(notice.textContent).toContain("não abriu com a chave deste cofre");
+    expect(notice.textContent).toContain("Em vez de gravar por cima");
+    expect(notice.textContent).not.toContain("sem criptografia");
+  });
+
+  it("tells both kinds apart when they are there together", async () => {
+    await render(refused(["vault.snote.rejected-1a2b3c4d", "vault.snote.unreadable-9f8e7d6c"]));
+    const notice = el.querySelector('[role="alert"]')!;
+    expect(notice.textContent).toContain("2 arquivos deste cofre foram recusados");
+    expect(notice.textContent).toContain("Ele estava sem criptografia");
+    expect(notice.textContent).toContain("não abriu com a chave deste cofre");
+  });
+
   it("shows why it could not open the folder", async () => {
     vi.spyOn(api, "revealRefusedCopy").mockRejectedValue("Este arquivo não está mais na pasta do cofre.");
     await render(refused(["vault (1).snote"]));

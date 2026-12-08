@@ -1126,7 +1126,11 @@ impl VaultManager {
                         self.mark_vault_encrypted(vault_id)?;
                         return Ok(None);
                     }
-                    ForeignPayload::Unreadable => {}
+                    ForeignPayload::Unreadable => {
+                        set_aside_unreadable_copy(&vault_file, &disk_hash)?;
+                        need_write_back = true;
+                        disk_changed = true;
+                    }
                 }
             }
         }
@@ -1707,6 +1711,17 @@ impl VaultManager {
             Some(dek) => decrypt_blob(dek, &raw)?,
             None => raw,
         };
+        // The name is the SHA-256 of the content. Encryption alone does not tie a file to its
+        // name: whoever writes to the folder could put one attachment in the place of another.
+        if !sha256_hex(&plain).eq_ignore_ascii_case(hash) {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este anexo não confere com o que foi guardado: o arquivo dele na pasta do cofre foi trocado ou está danificado.",
+                    "This attachment is not what was stored: its file in the vault's folder was replaced or is damaged.",
+                )
+                .into(),
+            ));
+        }
         Ok(plain)
     }
 
@@ -2930,10 +2945,12 @@ fn read_foreign_payload(env: &VaultFileEnvelope, uv: &UnlockedVault) -> ForeignP
     }
 }
 
-/// Unencrypted copies of an encrypted vault that the app refused and leaves in its folder: set
-/// aside by the app (`vault.snote.rejected-*`) or left by the program that syncs the folder as a
-/// conflict copy (`vault (1).snote`). The edits in them did not reach the vault and their notes
-/// are readable there, so the user is told. File names, sorted.
+/// Copies of the vault that the app refused and leaves in its folder. Unencrypted copies of an
+/// encrypted vault: set aside by the app (`vault.snote.rejected-*`) or left by the program that
+/// syncs the folder as a conflict copy (`vault (1).snote`); their notes are readable there. And
+/// files this vault's key does not open, set aside instead of written over
+/// (`vault.snote.unreadable-*`). The edits in them did not reach the vault, so the user is told.
+/// File names, sorted.
 pub fn refused_copies_in(dir: &Path, vault_encrypted: bool) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -2944,7 +2961,9 @@ pub fn refused_copies_in(dir: &Path, vault_encrypted: bool) -> Vec<String> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
             let lower = name.to_ascii_lowercase();
-            let refused = if lower.starts_with("vault.snote.rejected-") {
+            let refused = if lower.starts_with("vault.snote.rejected-")
+                || lower.starts_with("vault.snote.unreadable-")
+            {
                 true
             } else if vault_encrypted
                 && lower != VAULT_FILENAME
@@ -2968,10 +2987,22 @@ pub fn refused_copies_in(dir: &Path, vault_encrypted: bool) -> Vec<String> {
 /// Keeps a refused unencrypted `vault.snote` next to the vault instead of destroying it:
 /// it may come from an outdated device and hold edits the user wants to recover by hand.
 fn set_aside_rejected_copy(vault_file: &Path, disk_hash: &str) -> Result<(), VaultError> {
+    set_aside(vault_file, "rejected", disk_hash)
+}
+
+/// Keeps next to the vault a complete `vault.snote` that this vault's key does not open
+/// (`vault.snote.unreadable-*`): damaged on the way, written with another key, or of some other
+/// vault. There is nothing in it this device can merge, but it may be all that is left of
+/// someone's edits, so it is never written over.
+fn set_aside_unreadable_copy(vault_file: &Path, disk_hash: &str) -> Result<(), VaultError> {
+    set_aside(vault_file, "unreadable", disk_hash)
+}
+
+fn set_aside(vault_file: &Path, why: &str, disk_hash: &str) -> Result<(), VaultError> {
     let short = &disk_hash[..8.min(disk_hash.len())];
     fs::rename(
         vault_file,
-        vault_file.with_extension(format!("snote.rejected-{}", short)),
+        vault_file.with_extension(format!("snote.{}-{}", why, short)),
     )?;
     Ok(())
 }
@@ -3295,7 +3326,9 @@ fn persist_unlocked_vault(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<()
                                 .into(),
                             ));
                         }
-                        ForeignPayload::Unreadable => {}
+                        ForeignPayload::Unreadable => {
+                            set_aside_unreadable_copy(&vault_file, &current_hash)?;
+                        }
                     }
                 }
             }
