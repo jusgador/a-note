@@ -85,7 +85,12 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   const [colorId, setColorId] = useState("yellow");
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  const [imageFailed, setImageFailed] = useState<Record<string, boolean>>({});
   const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
+  // Why the last save failed. While it is set the window stays open: closing would drop the text.
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveFailedRef = useRef(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
 
   const [isCollapsed, setIsCollapsed] = useState(initialCollapsed);
   const [showToolbar, setShowToolbar] = useState(false);
@@ -181,8 +186,12 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     }
   }, []);
 
+  /** Saves what is pending. Answers `false` when the save failed: the text is then only here. */
   const persistNow = useCallback(
-    async (editorInstance?: ReturnType<typeof useEditor>, overrides?: Partial<Note>) => {
+    async (
+      editorInstance?: ReturnType<typeof useEditor>,
+      overrides?: Partial<Note>
+    ): Promise<boolean> => {
       if (overrides) {
         if (overrides.title !== undefined) draftRef.current.title = overrides.title;
         if (overrides.color !== undefined) draftRef.current.colorId = overrides.color;
@@ -191,7 +200,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       }
 
       const activeEditor = editorInstance ?? editorRef.current;
-      if (!noteRef.current || !activeEditor) return;
+      if (!noteRef.current || !activeEditor) return true;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -200,7 +209,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       saveRequestedRef.current = true;
       if (activeSaveLoopRef.current) {
         await activeSaveLoopRef.current;
-        return;
+        return !saveFailedRef.current;
       }
 
       const loop = (async () => {
@@ -233,8 +242,14 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           hadError = true;
           console.error("Erro ao salvar post-it:", err);
           setSaveState("dirty");
+          saveFailedRef.current = true;
+          setSaveError(String(err));
         } finally {
           activeSaveLoopRef.current = null;
+          if (!hadError) {
+            saveFailedRef.current = false;
+            setSaveError(null);
+          }
           const bufferedRemote = pendingRemoteNoteRef.current;
           pendingRemoteNoteRef.current = null;
           const hasUnflushedLocalEdits =
@@ -251,6 +266,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
 
       activeSaveLoopRef.current = loop;
       await loop;
+      return !saveFailedRef.current;
     },
     [vaultId, applyRemoteNote]
   );
@@ -375,14 +391,17 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     attachments
       .filter((a) => a.isImage)
       .forEach((att) => {
-        if (imageUrls[att.hash]) return;
+        if (imageUrls[att.hash] || imageFailed[att.hash]) return;
         getBlobDataUrl(vaultId, att.hash, att.mimeType)
           .then((url) => {
             if (active) {
               setImageUrls((prev) => ({ ...prev, [att.hash]: url }));
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            // Missing on this device, damaged or swapped in the vault folder
+            if (active) setImageFailed((prev) => ({ ...prev, [att.hash]: true }));
+          });
       });
     return () => {
       active = false;
@@ -714,8 +733,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       saveTimerRef.current !== null ||
       activeSaveLoopRef.current !== null ||
       localEditSeqRef.current !== lastSavedSeqRef.current;
-    if (hasPending && editorRef.current) {
-      await persistNow(editorRef.current);
+    if (hasPending && editorRef.current && !(await persistNow(editorRef.current))) {
+      // Not saved: the window stays open, with the reason on screen, so the text is not lost
+      closingRef.current = false;
+      return;
     }
     await api.closeStickyNote(noteId);
   }, [noteId, persistNow]);
@@ -736,8 +757,8 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   }, [handleCloseSticky, loadError, noteId]);
 
   const handleExpandToMainBoard = async () => {
-    if (hasPendingLocalChanges() && editorRef.current) {
-      await persistNow(editorRef.current);
+    if (hasPendingLocalChanges() && editorRef.current && !(await persistNow(editorRef.current))) {
+      return;
     }
     await api.focusMainNote(vaultId, noteId);
     await api.closeStickyNote(noteId);
@@ -763,24 +784,29 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   const handleFilesAdded = async (files: FileList | File[]) => {
     const arr = Array.from(files);
     if (arr.length === 0 || !editorRef.current) return;
-    const added: AttachmentMeta[] = [];
-    for (const file of arr) {
-      const b64 = await fileToBase64(file);
-      const mime = file.type || "application/octet-stream";
-      const name = file.name || `${t("print", "screenshot")}-${Date.now()}.png`;
-      const meta = await api.saveBlob(vaultId, name, mime, b64);
-      added.push(meta);
-      if (meta.isImage) {
-        setImageUrls((prev) => ({
-          ...prev,
-          [meta.hash]: `data:${mime};base64,${b64}`,
-        }));
+    setAttachError(null);
+    try {
+      const added: AttachmentMeta[] = [];
+      for (const file of arr) {
+        const b64 = await fileToBase64(file);
+        const mime = file.type || "application/octet-stream";
+        const name = file.name || `${t("print", "screenshot")}-${Date.now()}.png`;
+        const meta = await api.saveBlob(vaultId, name, mime, b64);
+        added.push(meta);
+        if (meta.isImage) {
+          setImageUrls((prev) => ({
+            ...prev,
+            [meta.hash]: `data:${mime};base64,${b64}`,
+          }));
+        }
       }
+      const next = [...draftRef.current.attachments, ...added];
+      draftRef.current.attachments = next;
+      setAttachments(next);
+      await persistNow(editorRef.current, { attachments: next });
+    } catch (err) {
+      setAttachError(String(err));
     }
-    const next = [...draftRef.current.attachments, ...added];
-    draftRef.current.attachments = next;
-    setAttachments(next);
-    await persistNow(editorRef.current, { attachments: next });
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
@@ -851,8 +877,14 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
         }`}
       >
         <div
-          className="w-1.5 h-1.5 rounded-full bg-current opacity-55 shrink-0"
-          title={t("Post-it ancorado na borda", "Sticky note docked to edge")}
+          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+            saveError ? "bg-rose-600 animate-pulse" : "bg-current opacity-55"
+          }`}
+          title={
+            saveError
+              ? t("Não salvo: abra para ver o motivo", "Not saved: open to see why")
+              : t("Post-it ancorado na borda", "Sticky note docked to edge")
+          }
         />
         <span className="writing-vertical text-[10px] font-bold tracking-wide truncate max-h-[75%] opacity-85">
           {title.trim() || t("Post-it", "Sticky Note")}
@@ -931,7 +963,9 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
         <div
           className="flex items-center gap-1 min-w-0 opacity-75"
           title={
-            saveState === "saving"
+            saveError
+              ? t("Não salvo", "Not saved")
+              : saveState === "saving"
               ? t("Salvando...", "Saving...")
               : saveState === "dirty"
               ? t("Alterações pendentes...", "Pending changes...")
@@ -941,7 +975,11 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
           <GripHorizontal className="w-3.5 h-3.5 shrink-0" />
           <span
             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-              saveState === "saved" ? "bg-emerald-600/70" : "bg-amber-600 animate-pulse"
+              saveError
+                ? "bg-rose-600 animate-pulse"
+                : saveState === "saved"
+                ? "bg-emerald-600/70"
+                : "bg-amber-600 animate-pulse"
             }`}
           />
           {!stickyState.dockedEdge && (
@@ -1259,6 +1297,54 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
         </div>
       )}
 
+      {saveError && (
+        <div
+          role="alert"
+          data-no-drag="true"
+          className="px-3 py-1.5 border-b border-rose-300 bg-rose-50 text-[11px] text-rose-900 flex flex-wrap items-center gap-1.5 shrink-0"
+        >
+          <span className="flex-1 min-w-[9rem] select-text">
+            {t(
+              `Não foi possível salvar: ${saveError}`,
+              `Could not save: ${saveError}`
+            )}{" "}
+            {t(
+              "O que você escreveu continua aqui: copie-o antes de fechar, se precisar.",
+              "What you wrote is still here: copy it before closing, if you need it."
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => void api.closeStickyNote(noteId)}
+            className="px-2 py-0.5 rounded bg-rose-200 hover:bg-rose-300 font-semibold"
+          >
+            {t("Fechar sem salvar", "Close without saving")}
+          </button>
+        </div>
+      )}
+      {attachError && (
+        <div
+          role="alert"
+          data-no-drag="true"
+          className="px-3 py-1.5 border-b border-rose-300 bg-rose-50 text-[11px] text-rose-900 flex items-start gap-1.5 shrink-0"
+        >
+          <span className="flex-1 select-text">
+            {t(
+              `Não foi possível anexar o arquivo: ${attachError}`,
+              `Could not attach the file: ${attachError}`
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setAttachError(null)}
+            title={t("Fechar aviso", "Dismiss")}
+            className="p-0.5 rounded hover:bg-rose-200"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
       {/* Post-it Body */}
       <div className="flex-1 overflow-y-auto px-3.5 py-2.5 space-y-2 note-typography">
         {!loaded ? (
@@ -1300,8 +1386,10 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
                           className="w-full h-20 object-cover"
                         />
                       ) : (
-                        <div className="h-20 flex items-center justify-center text-[10px] opacity-60">
-                          ...
+                        <div className="h-20 flex items-center justify-center text-center px-1 text-[10px] opacity-60">
+                          {imageFailed[att.hash]
+                            ? t("Não foi possível abrir esta imagem", "Could not open this image")
+                            : "..."}
                         </div>
                       )}
                     </div>
