@@ -254,6 +254,14 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **No Galaxy S23, pelo ADB por Wi-Fi:** APK instalado por cima da 0.2.7 (`adb install -r`), dados preservados (os três cofres do dono na lista, trancados, com as formas de abrir de antes). Pelas telas, com toques: criar um cofre aberto de teste, nota de boas-vindas no mural, Configurações > Backup > Exportar (a janela do sistema abriu com o nome sugerido, o arquivo foi gravado em Downloads e a tela disse onde), Sobre mostrando 0.2.8, excluir o cofre de teste com os arquivos. O cofre e o arquivo de teste foram apagados no fim.
 * **Não conferido por mim nesta versão assinada:** os cofres do dono destravados (ele mesmo destravou o dele e confirmou), sincronização com a nuvem, e os instaladores do Windows instalados (só compilados). O que mudou em 09/12 foi conferido antes, no celular, com a cópia de teste de depuração (seção "Conferência no Android").
 
+### ✅ Versão 0.2.9 (09/12/2026)
+> Junta o que veio depois da 0.2.8, tudo na nuvem (seção abaixo), para que nenhum binário de nome 0.2.8 traga commits posteriores à etiqueta. Commit `9dad446`. A etiqueta `v0.2.9` fica para depois de o app ser visto aberto no celular.
+
+* **Testes antes de compilar:** 217 no Rust (`cargo test --lib`), 187 no front, `tsc` sem erros. Numa primeira rodada do front, feita ao mesmo tempo que os testes do Rust, 1 dos 187 falhou; não foi identificado qual, e não se repetiu em três rodadas seguintes (duas delas com a compilação de release rodando). Fica para observar.
+* **Binários**, compilados do commit `9dad446` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais além do `acl-manifests.json`, sem mudança nos avisos de licença e sem caminhos da máquina dentro (procurados no `a-note.exe` e nas bibliotecas e no dex do APK): `A Note_0.2.9_x64-setup.exe`, `A Note_0.2.9_x64_en-US.msi` e `app-universal-release.apk` (`com.ricardo.anote`, versionCode 2009, assinado com a chave própria, certificado `0f57d02c…`, o mesmo das versões anteriores).
+* **No Galaxy S23, pelo ADB por Wi-Fi:** APK instalado por cima da 0.2.8 (`adb install -r`); o sistema passou a mostrar a versão 0.2.9, e o app foi aberto e ficou rodando sem erro no registro do aparelho.
+* **Não conferido:** as telas do app no celular (o aparelho estava com a tela bloqueada, e desbloquear é com o dono); sincronização com a nuvem nesta versão; os instaladores do Windows instalados (só compilados).
+
 ### ✅ O cofre volta à conta depois de trocar de conta ou de Client ID (09/12/2026, à tarde)
 > Saiu da troca do Client ID do Google do dono, de um projeto de outro app (Em teste) para um projeto só do A Note (Em produção). Para o Google, um Client ID de outro projeto é outro aplicativo: ele não enxerga as pastas que o antigo criou. As notas continuam nos aparelhos; o que se perde é o vínculo com a pasta.
 
