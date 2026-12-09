@@ -126,4 +126,18 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
+// A test copy next to the installed app: with ANOTE_ANDROID_ID_SUFFIX (".teste", for example) the
+// debug build gets another application id, so it installs beside the real one, with data of its
+// own, and nothing of the installed app is touched. The Java package stays the same, so the
+// classes called from Rust are found as usual. Done here, on the variant, because the Tauri CLI
+// deletes at every build any line of this file that sets the suffix on the build type.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        val suffix = System.getenv("ANOTE_ANDROID_ID_SUFFIX")
+        if (!suffix.isNullOrBlank()) {
+            variant.applicationId.set("com.ricardo.anote$suffix")
+        }
+    }
+}
+
 apply(from = file("tauri.build.gradle.kts"))
