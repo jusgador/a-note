@@ -2586,3 +2586,201 @@ fn the_id_of_a_vault_never_names_a_file_outside_the_folder_of_the_copies() {
         assert_eq!(path.parent(), Some(dir.as_path()), "{id}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Bringing in, at the user's request, the notes of an unencrypted copy the app refused
+// ---------------------------------------------------------------------------
+
+const COPY: &str = "vault (1).snote";
+
+/// A vault encrypted on device A while device B, which does not know it yet, goes on using its
+/// unencrypted copy. Returns both and the note they had in common.
+fn encrypted_here_and_still_open_elsewhere() -> (TestVault, TestVault, Note) {
+    let mut a = TestVault::new(None);
+    let first = a.first_note().id;
+    let common = retitle(&mut a, &first, "comum");
+    let b = a.clone_to_other_device(None);
+    a.mgr.enable_encryption(&a.id, NEW_PASSWORD.into()).unwrap();
+    (a, b, common)
+}
+
+/// The program that syncs the folder leaves B's file next to A's vault as a conflict copy.
+fn leave_copy_of(b: &TestVault, a: &TestVault) {
+    fs::write(a.dir.join(COPY), b.file()).unwrap();
+    assert_eq!(a.mgr.refused_copies(&a.id), vec![COPY.to_string()]);
+}
+
+fn set_text(v: &mut TestVault, note_id: &str, text: &str) -> Note {
+    let mut note = v.mgr.get_note(&v.id, note_id).unwrap();
+    note.content_html = format!("<p>{text}</p>");
+    note.plain_text = text.into();
+    v.mgr.save_note(&v.id, note).unwrap()
+}
+
+#[test]
+fn the_notes_of_a_refused_copy_come_in_without_replacing_anything() {
+    let (mut a, mut b, common) = encrypted_here_and_still_open_elsewhere();
+    add_note(&mut b, "nova em B");
+    set_text(&mut b, &common.id, "texto de B");
+    let ours = set_text(&mut a, &common.id, "texto de A");
+    leave_copy_of(&b, &a);
+    let before = titles(&a);
+
+    // Looking first changes nothing
+    let preview = a.mgr.preview_refused_copy(&a.id, COPY).unwrap();
+    assert_eq!(preview.new_notes, vec!["nova em B".to_string()]);
+    assert_eq!(preview.changed_notes, vec!["comum".to_string()]);
+    assert_eq!(titles(&a), before);
+    assert!(a.dir.join(COPY).exists());
+
+    let done = a.mgr.import_refused_copy(&a.id, COPY).unwrap();
+    assert_eq!(done.new_notes, preview.new_notes);
+    assert_eq!(done.changed_notes, preview.changed_notes);
+    assert!(done.copy_deleted);
+
+    let notes = a.mgr.get_notes(&a.id).unwrap();
+    assert_eq!(notes.len(), 3);
+    assert_eq!(a.mgr.get_note(&a.id, &common.id).unwrap(), ours, "our text is untouched");
+    assert!(notes.iter().any(|n| n.title == "nova em B"));
+    let copy = notes.iter().find(|n| n.title == "comum (Conflito/Conflict)").unwrap();
+    assert_eq!(copy.plain_text, "texto de B");
+
+    // The copy, which held the notes unencrypted, is gone, and so is the warning
+    assert!(!a.dir.join(COPY).exists());
+    assert!(a.mgr.refused_copies(&a.id).is_empty());
+    assert!(a.envelope().encrypted);
+    assert!(!String::from_utf8_lossy(&a.file()).contains("texto de B"));
+
+    // The same copy arriving again brings nothing twice
+    leave_copy_of(&b, &a);
+    let again = a.mgr.import_refused_copy(&a.id, COPY).unwrap();
+    assert!(again.new_notes.is_empty() && again.changed_notes.is_empty());
+    assert_eq!(again.already_there, 2);
+    assert_eq!(a.mgr.get_notes(&a.id).unwrap().len(), 3);
+    assert!(!a.dir.join(COPY).exists());
+}
+
+#[test]
+fn an_older_version_of_a_note_in_a_refused_copy_is_not_brought_in() {
+    let (mut a, b, common) = encrypted_here_and_still_open_elsewhere();
+    set_text(&mut a, &common.id, "editada em A depois");
+    leave_copy_of(&b, &a);
+
+    let done = a.mgr.import_refused_copy(&a.id, COPY).unwrap();
+    assert!(done.new_notes.is_empty() && done.changed_notes.is_empty());
+    assert_eq!(done.already_there, 1);
+    assert_eq!(titles(&a), vec!["comum".to_string()]);
+}
+
+#[test]
+fn a_refused_copy_cannot_delete_notes_or_change_how_the_vault_opens() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let ours = v.first_note();
+    let mut forged = forge_open_copy(&v.envelope(), vec![evil_note(&ours)]);
+    let now = Utc::now().to_rfc3339();
+    let payload = forged.plaintext_payload.as_mut().unwrap();
+    payload.deleted_notes = vec![NoteTombstone {
+        id: ours.id.clone(),
+        deleted_at: "2999-01-01T00:00:00Z".into(),
+        blob_hashes: vec![],
+    }];
+    payload.revoked_key_slots = v
+        .envelope()
+        .key_slots
+        .iter()
+        .map(|s| RevokedKeySlot { id: s.id.clone(), revoked_at: now.clone() })
+        .collect();
+    payload.retired = Some(RetiredVault { retired_at: now, replaced_by: None });
+    forged.key_slots.clear();
+    fs::write(v.dir.join(COPY), serde_json::to_vec(&forged).unwrap()).unwrap();
+
+    let done = v.mgr.import_refused_copy(&v.id, COPY).unwrap();
+    assert_eq!(done.new_notes.len(), 1, "its note comes in, as the user asked");
+    assert_eq!(v.mgr.get_note(&v.id, &ours.id).unwrap(), ours);
+    assert!(v.mgr.create_quick_note(&v.id).is_ok(), "the vault was not retired");
+    assert_eq!(v.envelope().key_slots.len(), 2);
+    assert!(v.opens_with(OLD_PASSWORD));
+}
+
+#[test]
+fn a_note_deleted_from_the_vault_comes_back_from_a_refused_copy_only_as_a_copy() {
+    let (mut a, b, common) = encrypted_here_and_still_open_elsewhere();
+    a.mgr.delete_note_permanently(&a.id, &common.id).unwrap();
+    leave_copy_of(&b, &a);
+
+    let done = a.mgr.import_refused_copy(&a.id, COPY).unwrap();
+    assert_eq!(done.changed_notes, vec!["comum".to_string()]);
+    assert!(a.mgr.get_note(&a.id, &common.id).is_err(), "the deleted note stays deleted");
+    let copy = a.first_note();
+    assert_eq!(copy.title, "comum (Conflito/Conflict)");
+
+    // Deleted in turn, it does not come back with the same copy
+    a.mgr.delete_note_permanently(&a.id, &copy.id).unwrap();
+    leave_copy_of(&b, &a);
+    let again = a.mgr.import_refused_copy(&a.id, COPY).unwrap();
+    assert!(again.new_notes.is_empty() && again.changed_notes.is_empty());
+    assert!(a.mgr.get_notes(&a.id).unwrap().is_empty());
+}
+
+#[test]
+fn attachments_of_a_refused_copy_come_in_only_if_their_file_is_what_its_name_says() {
+    let (mut a, mut b, _) = encrypted_here_and_still_open_elsewhere();
+    let mut note = add_note(&mut b, "com anexos");
+    let good = b.attach(&mut note, b"anexo que chegou");
+    let missing = b.attach(&mut note, b"anexo que nao chegou");
+    let swapped = b.attach(&mut note, b"anexo trocado");
+    assert_eq!(note.attachments.len(), 3);
+    let in_a = |from: &Path| a.dir.join(BLOBS_DIRNAME).join(from.file_name().unwrap());
+    let (good_in_a, missing_in_a, swapped_in_a) = (in_a(&good), in_a(&missing), in_a(&swapped));
+    fs::create_dir_all(good_in_a.parent().unwrap()).unwrap();
+    // B wrote them unencrypted; the program that syncs the folder brought two of them
+    fs::copy(&good, &good_in_a).unwrap();
+    fs::write(&swapped_in_a, b"outro conteudo").unwrap();
+    leave_copy_of(&b, &a);
+
+    let done = a.mgr.import_refused_copy(&a.id, COPY).unwrap();
+    assert_eq!(done.attachments_left_out, 2);
+    let brought = a.mgr.get_note(&a.id, &note.id).unwrap();
+    assert_eq!(brought.attachments.len(), 1);
+    let hash = &brought.attachments[0].hash;
+    assert_eq!(a.mgr.read_blob_bytes(&a.id, hash).unwrap(), b"anexo que chegou");
+    assert!(has_blob_header(&good_in_a), "encrypted now that a note of the vault uses it");
+    assert!(!missing_in_a.exists());
+}
+
+#[test]
+fn only_an_unencrypted_copy_of_this_very_vault_listed_as_refused_is_brought_in() {
+    let (mut a, b, _) = encrypted_here_and_still_open_elsewhere();
+    leave_copy_of(&b, &a);
+    let refuses = |v: &mut TestVault, name: &str| {
+        let before = v.mgr.get_notes(&v.id).unwrap();
+        let refused = v.mgr.preview_refused_copy(&v.id, name).is_err()
+            && v.mgr.import_refused_copy(&v.id, name).is_err();
+        refused && v.mgr.get_notes(&v.id).unwrap() == before
+    };
+
+    // Not a name from the list of refused copies
+    assert!(refuses(&mut a, VAULT_FILENAME));
+    assert!(refuses(&mut a, "../vault (1).snote"));
+    assert!(refuses(&mut a, "nao-existe.snote"));
+
+    // A file this vault's key does not open: there is nothing in it this device can read
+    let other = TestVault::new(Some(OLD_PASSWORD));
+    let unreadable = "vault.snote.unreadable-12345678";
+    fs::write(a.dir.join(unreadable), other.file()).unwrap();
+    assert!(a.mgr.refused_copies(&a.id).contains(&unreadable.to_string()));
+    assert!(refuses(&mut a, unreadable));
+    assert!(a.dir.join(unreadable).exists(), "and it is kept");
+    fs::remove_file(a.dir.join(unreadable)).unwrap();
+
+    // The unencrypted copy of another vault
+    let stranger = TestVault::new(None);
+    fs::write(a.dir.join("vault (2).snote"), stranger.file()).unwrap();
+    assert!(refuses(&mut a, "vault (2).snote"));
+    assert!(a.dir.join("vault (2).snote").exists());
+
+    // A locked vault
+    a.mgr.lock_vault(&a.id);
+    assert!(a.mgr.import_refused_copy(&a.id, COPY).is_err());
+    assert!(a.dir.join(COPY).exists());
+}

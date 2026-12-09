@@ -23,6 +23,7 @@ import type {
   NoteDeletedEvent,
   NoteUpdatedEvent,
   PendingMainAction,
+  RefusedCopyNotes,
   RemoveVaultReport,
   ReplaceVaultKeyResponse,
   SaveSettingsResponse,
@@ -218,6 +219,10 @@ export const api = {
     invoke<SyncMergeReport | null>("sync_vault_folder_now", { vaultId }),
   revealRefusedCopy: (vaultId: string, fileName: string) =>
     invoke<void>("reveal_refused_copy", { vaultId, fileName }),
+  previewRefusedCopy: (vaultId: string, fileName: string) =>
+    invoke<RefusedCopyNotes>("preview_refused_copy", { vaultId, fileName }),
+  importRefusedCopy: (vaultId: string, fileName: string) =>
+    invoke<RefusedCopyNotes>("import_refused_copy", { vaultId, fileName }),
 
   // Phase 3: Key Slots (Keyfile, Windows Hello, FIDO2 / YubiKey)
   getAuthCapabilities: () => invoke<AuthCapabilities>("get_auth_capabilities"),

@@ -486,6 +486,8 @@ export default function App() {
             ? "OneDrive"
             : ev.source === "rede-local"
             ? tRef.current("Rede local", "Local network")
+            : ev.source === "copia-recusada"
+            ? tRef.current("Cópia recusada", "Refused copy")
             : tRef.current("Pasta sincronizada", "Synced folder");
         const parts: string[] = [];
         if (ev.notesAdded > 0)

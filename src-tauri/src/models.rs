@@ -665,6 +665,28 @@ pub struct RestoredFromOwnCopy {
     pub at: String,
 }
 
+/// What bringing in the notes of an unencrypted copy the app refused would do, or did
+/// (`VaultManager::preview_refused_copy`, `import_refused_copy`). Nothing in the vault is
+/// ever replaced or deleted by it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedCopyNotes {
+    pub file_name: String,
+    /// Titles of the notes the vault does not have: they come in as they are.
+    pub new_notes: Vec<String>,
+    /// Titles of the notes that differ from the vault's, or that were deleted from it: they
+    /// come in as "(Conflict)" copies, next to what the vault has.
+    pub changed_notes: Vec<String>,
+    /// Notes the vault already has, as they are in the copy or in a later version.
+    pub already_there: usize,
+    /// Attachments of the notes coming in whose file is not in the vault folder, or is not
+    /// what its name says: the notes come in without them.
+    pub attachments_left_out: usize,
+    /// After bringing the notes in: whether the copy, which holds them unencrypted, is gone.
+    #[serde(default)]
+    pub copy_deleted: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateVaultResponse {

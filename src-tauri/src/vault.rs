@@ -20,7 +20,8 @@ use crate::models::{
     AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, BrokenAttachment,
     CloudProvider, CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind,
     KeySlotSeal, LanSyncConfig, Note, NoteTombstone, RegistryFile, RemovedAttachment,
-    ReplaceVaultKeyResponse, RestoredFromOwnCopy, RetiredVault, RevokedKeySlot, StickyWindowState,
+    RefusedCopyNotes, ReplaceVaultKeyResponse, RestoredFromOwnCopy, RetiredVault, RevokedKeySlot,
+    StickyWindowState,
     SyncMergeReport,
     VaultFileEnvelope, VaultPayload, VaultFormat, VaultRegistryEntry, VaultSummary,
     LEGACY_EDITS_KEY, VAULT_MAGIC, VAULT_SCHEMA_MAX, VAULT_SCHEMA_VERSION,
@@ -255,6 +256,156 @@ impl VaultManager {
             .find(|v| v.id == vault_id)
             .map(|v| refused_copies_in(Path::new(&v.path), v.encrypted))
             .unwrap_or_default()
+    }
+
+    /// What `import_refused_copy` would bring in from `file_name`, for the user to decide.
+    pub fn preview_refused_copy(
+        &self,
+        vault_id: &str,
+        file_name: &str,
+    ) -> Result<RefusedCopyNotes, VaultError> {
+        Ok(self.plan_refused_copy(vault_id, file_name)?.report)
+    }
+
+    /// Brings into the vault the notes of an unencrypted copy of it that the app refused
+    /// (`refused_copies`), at the user's request: the copy came from a device that did not know
+    /// yet that the vault was encrypted, and holds edits that are nowhere else. Nothing in it
+    /// proves who wrote it, so nothing the vault has is replaced or deleted: a note the vault
+    /// lacks is added, a note that differs comes in as a "(Conflict)" copy, and deletions,
+    /// unlock methods and the retired mark of the copy are ignored. Then the copy, which holds
+    /// the notes unencrypted, is deleted.
+    pub fn import_refused_copy(
+        &mut self,
+        vault_id: &str,
+        file_name: &str,
+    ) -> Result<RefusedCopyNotes, VaultError> {
+        let plan = self.plan_refused_copy(vault_id, file_name)?;
+        let vault_path = self.get_vault_path(vault_id)?;
+        let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
+        ensure_not_retired(uv)?;
+        if !plan.notes.is_empty() {
+            let before = uv.before_change();
+            uv.payload.notes.extend(plan.notes);
+            uv.payload.updated_at = Utc::now().to_rfc3339();
+            persist_or_undo(&vault_path, uv, before)?;
+        }
+        if let Some(dek) = &uv.dek {
+            // Attachments the other device wrote unencrypted, now used by a note of the vault
+            encrypt_open_attachments(&vault_path.join(BLOBS_DIRNAME), dek, false);
+        }
+        let mut report = plan.report;
+        report.copy_deleted = fs::remove_file(vault_path.join(file_name)).is_ok();
+        Ok(report)
+    }
+
+    fn plan_refused_copy(
+        &self,
+        vault_id: &str,
+        file_name: &str,
+    ) -> Result<RefusedCopyPlan, VaultError> {
+        let vault_path = self.get_vault_path(vault_id)?;
+        let uv = self.unlocked.get(vault_id).ok_or(VaultError::Locked)?;
+        // Only a name from the list: the page cannot point at any other file
+        if !self.refused_copies(vault_id).iter().any(|f| f == file_name) {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este arquivo não está mais na pasta do cofre.",
+                    "This file is no longer in the vault's folder.",
+                )
+                .into(),
+            ));
+        }
+        let bytes = fs::read(vault_path.join(file_name))?;
+        let copy = match crate::models::peek_vault_format(&bytes) {
+            VaultFormat::Supported => serde_json::from_slice::<VaultFileEnvelope>(&bytes)?,
+            VaultFormat::TooNew => return Err(too_new_error()),
+            VaultFormat::NotAVault => {
+                return Err(VaultError::Invalid(
+                    crate::i18n::tr(
+                        "Arquivo não é um cofre válido do A Note.",
+                        "File is not a valid A Note vault.",
+                    )
+                    .into(),
+                ))
+            }
+        };
+        if copy.encrypted {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este arquivo está criptografado e a chave deste cofre não o abre: não há como ler as notas dele.",
+                    "This file is encrypted and this vault's key does not open it: its notes cannot be read.",
+                )
+                .into(),
+            ));
+        }
+        // Nothing else tells the copy of another vault from one of this vault
+        if copy.vault_id != uv.envelope.vault_id {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Este arquivo é a cópia de outro cofre: as notas dele não são trazidas para este.",
+                    "This file is a copy of another vault: its notes are not brought into this one.",
+                )
+                .into(),
+            ));
+        }
+        let payload = copy.plaintext_payload.ok_or_else(|| {
+            VaultError::Invalid(crate::i18n::tr("Cofre aberto sem payload.", "Unencrypted vault without content.").into())
+        })?;
+        if payload.version > VAULT_SCHEMA_MAX {
+            return Err(too_new_error());
+        }
+
+        let deleted: HashSet<&str> =
+            uv.payload.deleted_notes.iter().map(|t| t.id.as_str()).collect();
+        let in_vault = |id: &str| uv.payload.notes.iter().find(|n| n.id == id);
+        let mut plan = RefusedCopyPlan {
+            notes: Vec::new(),
+            report: RefusedCopyNotes {
+                file_name: file_name.to_string(),
+                new_notes: Vec::new(),
+                changed_notes: Vec::new(),
+                already_there: 0,
+                attachments_left_out: 0,
+                copy_deleted: false,
+            },
+        };
+        for note in &payload.notes {
+            let (mut incoming, is_new) = match in_vault(&note.id) {
+                // The vault has this very text, or a later version of this note
+                Some(ours)
+                    if same_content(ours, note)
+                        || vector_covers(&edit_vector(ours), &edit_vector(note)) =>
+                {
+                    plan.report.already_there += 1;
+                    continue;
+                }
+                Some(_) => (conflict_copy(note), false),
+                // Deleted from the vault: its id cannot come back, its text can
+                None if deleted.contains(note.id.as_str()) => (conflict_copy(note), false),
+                None => (note.clone(), true),
+            };
+            // Brought in before (this copy or another), or brought in and then deleted
+            if (!is_new && (in_vault(&incoming.id).is_some() || deleted.contains(incoming.id.as_str())))
+                || plan.notes.iter().any(|n| n.id == incoming.id)
+            {
+                plan.report.already_there += 1;
+                continue;
+            }
+            let listed = incoming.attachments.len();
+            incoming
+                .attachments
+                .retain(|a| attachment_is_in_folder(&vault_path, uv.dek.as_ref(), &a.hash));
+            plan.report.attachments_left_out += listed - incoming.attachments.len();
+            let titles = if is_new {
+                &mut plan.report.new_notes
+            } else {
+                &mut plan.report.changed_notes
+            };
+// The title the user knows it by: the copy's own, without the "(Conflict)" mark
+            titles.push(note.title.clone());
+            plan.notes.push(incoming);
+        }
+        Ok(plan)
     }
 
     /// Atalho dos testes; o app chama `create_vault_protected` direto.
@@ -3185,6 +3336,32 @@ pub fn refused_copies_in(dir: &Path, vault_encrypted: bool) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// What `VaultManager::import_refused_copy` adds to the vault, and what it tells the user.
+struct RefusedCopyPlan {
+    notes: Vec<Note>,
+    report: RefusedCopyNotes,
+}
+
+/// Whether the file of an attachment is in the vault folder with the content its name (the
+/// SHA-256 of that content) promises. In an encrypted vault it may still be unencrypted, as
+/// the device that did not know about the encryption wrote it: it is encrypted when a note of
+/// the vault comes to use it.
+fn attachment_is_in_folder(vault_dir: &Path, dek: Option<&Dek>, hash: &str) -> bool {
+    if !hash.chars().all(|c| c.is_ascii_hexdigit()) || hash.len() < 16 {
+        return false;
+    }
+    let Ok(raw) = fs::read(vault_dir.join(BLOBS_DIRNAME).join(format!("{}.sblob", hash))) else {
+        return false;
+    };
+    let is = |content: &[u8]| sha256_hex(content).eq_ignore_ascii_case(hash);
+    match dek {
+        Some(dek) if raw.starts_with(BLOB_MAGIC) => {
+            decrypt_blob(dek, &raw).is_ok_and(|plain| is(&plain))
+        }
+        _ => is(&raw),
+    }
 }
 
 /// Keeps a refused unencrypted `vault.snote` next to the vault instead of destroying it:

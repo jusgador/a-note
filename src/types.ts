@@ -271,6 +271,24 @@ export interface VaultSummary {
   restoredFromOwnCopy?: { notes: number; at: string } | null;
 }
 
+/**
+ * What bringing in the notes of an unencrypted copy the app refused would do, or did. Nothing
+ * in the vault is ever replaced or deleted by it.
+ */
+export interface RefusedCopyNotes {
+  fileName: string;
+  /** Titles of the notes the vault does not have: they come in as they are. */
+  newNotes: string[];
+  /** Titles of the notes that differ from the vault's: they come in as "(Conflict)" copies. */
+  changedNotes: string[];
+  /** Notes the vault already has, as they are in the copy or in a later version. */
+  alreadyThere: number;
+  /** Attachments whose file is not in the vault folder or is not what its name says. */
+  attachmentsLeftOut: number;
+  /** After bringing the notes in: whether the copy, which holds them unencrypted, is gone. */
+  copyDeleted?: boolean;
+}
+
 /** An attachment that could not be taken to the new vault (missing here, or damaged). */
 export interface BrokenAttachment {
   noteTitle: string;

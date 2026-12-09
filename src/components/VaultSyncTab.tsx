@@ -13,7 +13,7 @@ import { api } from "../api";
 import { PROVIDER_LABELS } from "../cloud";
 import { connectedMessage, missingClientIdElsewhere, useCloudAccounts } from "../cloudAccounts";
 import { useI18n } from "../i18n";
-import type { CloudFolderInfo, CloudProvider, VaultSummary } from "../types";
+import type { CloudFolderInfo, CloudProvider, RefusedCopyNotes, VaultSummary } from "../types";
 import { CloudFolderPicker } from "./CloudFolderPicker";
 import { ConfirmBox, MessageText } from "./CloudMessages";
 import { LanVaultLink } from "./LanSyncSection";
@@ -44,10 +44,30 @@ type PendingConfirm =
   | { kind: "switch-new"; provider: CloudProvider; name: string; answer: (yes: boolean) => void }
   | { kind: "stop" };
 
+const isUnreadableCopy = (file: string) => file.toLowerCase().startsWith("vault.snote.unreadable-");
+
+/** Some titles of the notes a refused copy would bring, and how many more there are. */
+const TitleList: React.FC<{ titles: string[] }> = ({ titles }) => {
+  const { t } = useI18n();
+  const SHOWN = 12;
+  const more = titles.length - SHOWN;
+  return (
+    <ul className="list-disc pl-5">
+      {titles.slice(0, SHOWN).map((title, i) => (
+        <li key={i} className="break-words">
+          {title.trim() || t("(sem título)", "(untitled)")}
+        </li>
+      ))}
+      {more > 0 && <li className="list-none">{t(`e mais ${more}`, `and ${more} more`)}</li>}
+    </ul>
+  );
+};
+
 /**
  * Unencrypted copies of this encrypted vault that the app refused and left in its folder. Their
  * edits did not reach the vault, so the user is told; the app neither deletes them nor brings
- * their notes in, since nothing proves who wrote them.
+ * their notes in by itself, since nothing proves who wrote them. The user may bring them in,
+ * after seeing which notes they are: nothing the vault has is replaced.
  */
 export const RefusedCopiesNotice: React.FC<{ vault: VaultSummary; isMobile?: boolean }> = ({
   vault,
@@ -55,12 +75,65 @@ export const RefusedCopiesNotice: React.FC<{ vault: VaultSummary; isMobile?: boo
 }) => {
   const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
+  const [looking, setLooking] = useState<string | null>(null);
+  const [preview, setPreview] = useState<RefusedCopyNotes | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const files = vault.refusedCopies ?? [];
-  if (files.length === 0) return null;
+  if (files.length === 0 && !done) return null;
+  if (files.length === 0) {
+    return (
+      <div role="status" className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-300 text-xs text-[#14532d]">
+        {done}
+      </div>
+    );
+  }
   const one = files.length === 1;
   // Files the vault's key did not open, kept instead of written over; the others had no encryption
-  const unreadable = files.filter((f) => f.toLowerCase().startsWith("vault.snote.unreadable-"));
+  const unreadable = files.filter(isUnreadableCopy);
   const open = files.length - unreadable.length;
+  const canBringIn = vault.unlocked && !vault.retired;
+
+  const look = (file: string) => {
+    setError(null);
+    setDone(null);
+    setPreview(null);
+    setLooking(file);
+    api
+      .previewRefusedCopy(vault.id, file)
+      .then(setPreview)
+      .catch((e) => setError(String(e)))
+      .finally(() => setLooking(null));
+  };
+
+  const bringIn = () => {
+    if (!preview) return;
+    setBusy(true);
+    setError(null);
+    api
+      .importRefusedCopy(vault.id, preview.fileName)
+      .then((r) => {
+        const n = r.newNotes.length + r.changedNotes.length;
+        const brought =
+          n === 0
+            ? t("Nenhuma nota precisou ser trazida.", "No note needed to be brought in.")
+            : n === 1
+            ? t("1 nota foi trazida para o cofre.", "1 note was brought into the vault.")
+            : t(`${n} notas foram trazidas para o cofre.`, `${n} notes were brought into the vault.`);
+        const copy = r.copyDeleted
+          ? t("A cópia foi apagada.", "The copy was deleted.")
+          : t(
+              `A cópia não pôde ser apagada: apague o arquivo ${r.fileName} à mão, porque ele guarda as notas sem criptografia.`,
+              `The copy could not be deleted: delete the file ${r.fileName} yourself, since it holds the notes unencrypted.`
+            );
+        setDone(`${brought} ${copy}`);
+        setPreview(null);
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const nothingToBring = !!preview && preview.newNotes.length + preview.changedNotes.length === 0;
   return (
     <div role="alert" className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 space-y-2 text-xs text-[#44403c]">
       <div className="flex items-center gap-2 font-bold text-amber-900">
@@ -101,11 +174,101 @@ export const RefusedCopiesNotice: React.FC<{ vault: VaultSummary; isMobile?: boo
               "A Note neither deletes the files nor brings their notes in by itself, since there is no way to know the content is yours. Check them and delete them when you no longer need them; this warning then goes away."
             )}
       </p>
-      <ul className="font-mono text-[11px] text-[#57534e] break-all">
+      {open > 0 && canBringIn && (
+        <p>
+          {t(
+            "Para recuperar essas edições, veja quais notas a cópia traria e traga-as para o cofre: nada do que o cofre tem é substituído ou apagado, e a cópia é apagada em seguida.",
+            "To get those edits back, see which notes the copy would bring and bring them into the vault: nothing the vault has is replaced or deleted, and the copy is deleted afterwards."
+          )}
+        </p>
+      )}
+      <ul className="space-y-1.5">
         {files.map((f) => (
-          <li key={f}>{f}</li>
+          <li key={f} className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[11px] text-[#57534e] break-all">{f}</span>
+            {canBringIn && !isUnreadableCopy(f) && preview?.fileName !== f && (
+              <button
+                type="button"
+                disabled={busy || looking !== null}
+                onClick={() => look(f)}
+                aria-label={t(`Ver as notas de ${f}`, `See the notes of ${f}`)}
+                className={PLAIN_BUTTON}
+              >
+                {looking === f ? t("Lendo...", "Reading...") : t("Ver as notas desta cópia", "See the notes of this copy")}
+              </button>
+            )}
+          </li>
         ))}
       </ul>
+      {preview && (
+        <ConfirmBox
+          title={t(`O que a cópia ${preview.fileName} traria`, `What the copy ${preview.fileName} would bring`)}
+          confirmLabel={
+            nothingToBring
+              ? t("Apagar a cópia", "Delete the copy")
+              : t("Trazer as notas e apagar a cópia", "Bring the notes in and delete the copy")
+          }
+          busy={busy}
+          onConfirm={bringIn}
+          onCancel={() => setPreview(null)}
+        >
+          {nothingToBring && (
+            <p>
+              {t(
+                "Esta cópia não tem nada que o cofre já não tenha. Ela pode ser apagada.",
+                "This copy has nothing the vault does not already have. It can be deleted."
+              )}
+            </p>
+          )}
+          {preview.newNotes.length > 0 && (
+            <div>
+              <p>
+                {t(
+                  `Notas que o cofre não tem (${preview.newNotes.length}):`,
+                  `Notes the vault does not have (${preview.newNotes.length}):`
+                )}
+              </p>
+              <TitleList titles={preview.newNotes} />
+            </div>
+          )}
+          {preview.changedNotes.length > 0 && (
+            <div>
+              <p>
+                {t(
+                  `Notas diferentes das do cofre (${preview.changedNotes.length}); entram como cópias "(Conflito)", ao lado das que o cofre tem:`,
+                  `Notes that differ from the vault's (${preview.changedNotes.length}); they come in as "(Conflict)" copies, next to the ones the vault has:`
+                )}
+              </p>
+              <TitleList titles={preview.changedNotes} />
+            </div>
+          )}
+          {preview.alreadyThere > 0 && !nothingToBring && (
+            <p>
+              {t(
+                `${preview.alreadyThere} nota(s) o cofre já tem, iguais ou em versão mais nova.`,
+                `${preview.alreadyThere} note(s) the vault already has, the same or in a later version.`
+              )}
+            </p>
+          )}
+          {preview.attachmentsLeftOut > 0 && (
+            <p>
+              {t(
+                `${preview.attachmentsLeftOut} anexo(s) dessas notas ficam de fora: o arquivo não está na pasta do cofre ou não confere com o nome.`,
+                `${preview.attachmentsLeftOut} attachment(s) of those notes are left out: the file is not in the vault folder or is not what its name says.`
+              )}
+            </p>
+          )}
+          {!nothingToBring && (
+            <p>
+              {t(
+                "Nada prova quem escreveu esta cópia: traga as notas só se elas forem suas. Nenhuma nota do cofre é substituída ou apagada.",
+                "Nothing proves who wrote this copy: bring the notes in only if they are yours. No note of the vault is replaced or deleted."
+              )}
+            </p>
+          )}
+        </ConfirmBox>
+      )}
+      {done && <p className="text-emerald-800 font-medium">{done}</p>}
       {!isMobile && (
         <button
           type="button"

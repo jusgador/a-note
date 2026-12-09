@@ -13,7 +13,8 @@ use crate::models::{
     AppSettings, AttachmentMeta, AuthCapabilities, BackupExportReport, BackupImportReport,
     BackupManifest, CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig,
     CloudSyncReport, CreateVaultResponse, KeySlotInfo, KeySlotKind, Note, NoteDeletedEvent,
-    NoteUpdatedEvent, RemoveVaultReport, ReplaceVaultKeyResponse, SaveSettingsResponse,
+    NoteUpdatedEvent, RefusedCopyNotes, RemoveVaultReport, ReplaceVaultKeyResponse,
+    SaveSettingsResponse,
     ShortcutActionStatus, StickyWindowState, SyncMergeReport, VaultNotesReloadedEvent,
     VaultSummary,
 };
@@ -1011,6 +1012,49 @@ pub fn reveal_refused_copy(
         mgr.get_vault_dir(&vault_id).map_err(err_str)?
     };
     tauri_plugin_opener::reveal_item_in_dir(dir.join(file_name)).map_err(err_str)
+}
+
+/// What `import_refused_copy` would bring into the vault, for the user to look at first.
+#[tauri::command(async)]
+pub fn preview_refused_copy(
+    state: State<AppState>,
+    vault_id: String,
+    file_name: String,
+) -> Result<RefusedCopyNotes, String> {
+    let mgr = state.manager.lock().map_err(err_str)?;
+    mgr.preview_refused_copy(&vault_id, &file_name).map_err(err_str)
+}
+
+/// Brings into the vault the notes of an unencrypted copy the app refused, replacing nothing,
+/// and deletes the copy (`VaultManager::import_refused_copy`).
+#[tauri::command(async)]
+pub fn import_refused_copy(
+    app: AppHandle,
+    state: State<AppState>,
+    vault_id: String,
+    file_name: String,
+) -> Result<RefusedCopyNotes, String> {
+    state.background.touch_activity();
+    let report = {
+        let mut mgr = state.manager.lock().map_err(err_str)?;
+        mgr.import_refused_copy(&vault_id, &file_name).map_err(err_str)?
+    };
+    let _ = app.emit("vault:refused-copies", vault_id.clone());
+    if !report.new_notes.is_empty() || !report.changed_notes.is_empty() {
+        let _ = app.emit(
+            "vault:notes-reloaded",
+            VaultNotesReloadedEvent {
+                vault_id: vault_id.clone(),
+                source: "copia-recusada".to_string(),
+                notes_added: report.new_notes.len(),
+                notes_updated: 0,
+                notes_removed: 0,
+                conflicts_created: report.changed_notes.len(),
+            },
+        );
+        background::schedule_cloud_sync_on_save_if_enabled(&app, &vault_id);
+    }
+    Ok(report)
 }
 
 #[tauri::command]

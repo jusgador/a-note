@@ -378,3 +378,96 @@ describe("the cloud of a vault that was replaced by a new one", () => {
     expect(el.textContent).toContain("ligue a sincronização no cofre novo");
   });
 });
+
+describe("bringing in the notes of a copy the app refused", () => {
+  const COPY = "vault (1).snote";
+  const refused = (refusedCopies: string[], extra: Partial<VaultSummary> = {}) => ({
+    ...vaultWith(null),
+    refusedCopies,
+    ...extra,
+  });
+  const notes = (extra: object = {}) => ({
+    fileName: COPY,
+    newNotes: ["Nova em B"],
+    changedNotes: ["Comum"],
+    alreadyThere: 3,
+    attachmentsLeftOut: 1,
+    ...extra,
+  });
+
+  it("shows what the copy would bring, and brings it only after the user says so", async () => {
+    const preview = vi.spyOn(api, "previewRefusedCopy").mockResolvedValue(notes());
+    const bringIn = vi.spyOn(api, "importRefusedCopy").mockResolvedValue(notes({ copyDeleted: true }));
+    await render(refused([COPY]));
+
+    await click("Ver as notas desta cópia");
+    expect(preview).toHaveBeenCalledExactlyOnceWith("v1", COPY);
+    const box = dialog()!;
+    expect(box.textContent).toContain("Notas que o cofre não tem (1)");
+    expect(box.textContent).toContain("Nova em B");
+    expect(box.textContent).toContain('entram como cópias "(Conflito)"');
+    expect(box.textContent).toContain("Comum");
+    expect(box.textContent).toContain("3 nota(s) o cofre já tem");
+    expect(box.textContent).toContain("1 anexo(s) dessas notas ficam de fora");
+    expect(box.textContent).toContain("Nenhuma nota do cofre é substituída ou apagada");
+    expect(bringIn).not.toHaveBeenCalled();
+
+    await click("Trazer as notas e apagar a cópia", box);
+    expect(bringIn).toHaveBeenCalledExactlyOnceWith("v1", COPY);
+    expect(dialog()).toBeNull();
+    expect(el.textContent).toContain("2 notas foram trazidas para o cofre. A cópia foi apagada.");
+  });
+
+  it("brings nothing when the user gives up", async () => {
+    vi.spyOn(api, "previewRefusedCopy").mockResolvedValue(notes());
+    const bringIn = vi.spyOn(api, "importRefusedCopy");
+    await render(refused([COPY]));
+    await click("Ver as notas desta cópia");
+    await click("Cancelar", dialog()!);
+    expect(dialog()).toBeNull();
+    expect(bringIn).not.toHaveBeenCalled();
+  });
+
+  it("only offers to delete a copy that has nothing the vault lacks", async () => {
+    vi.spyOn(api, "previewRefusedCopy").mockResolvedValue(notes({ newNotes: [], changedNotes: [], attachmentsLeftOut: 0 }));
+    const bringIn = vi
+      .spyOn(api, "importRefusedCopy")
+      .mockResolvedValue(notes({ newNotes: [], changedNotes: [], copyDeleted: true }));
+    await render(refused([COPY]));
+    await click("Ver as notas desta cópia");
+    expect(dialog()!.textContent).toContain("não tem nada que o cofre já não tenha");
+    await click("Apagar a cópia", dialog()!);
+    expect(bringIn).toHaveBeenCalledOnce();
+    expect(el.textContent).toContain("Nenhuma nota precisou ser trazida. A cópia foi apagada.");
+  });
+
+  it("says so when the copy could not be deleted", async () => {
+    vi.spyOn(api, "previewRefusedCopy").mockResolvedValue(notes({ changedNotes: [] }));
+    vi.spyOn(api, "importRefusedCopy").mockResolvedValue(notes({ changedNotes: [], copyDeleted: false }));
+    await render(refused([COPY]));
+    await click("Ver as notas desta cópia");
+    await click("Trazer as notas e apagar a cópia", dialog()!);
+    expect(el.textContent).toContain("1 nota foi trazida para o cofre.");
+    expect(el.textContent).toContain(`apague o arquivo ${COPY} à mão`);
+  });
+
+  it("shows why the copy could not be read", async () => {
+    vi.spyOn(api, "previewRefusedCopy").mockRejectedValue("Este arquivo é a cópia de outro cofre.");
+    await render(refused([COPY]));
+    await click("Ver as notas desta cópia");
+    expect(dialog()).toBeNull();
+    expect(el.textContent).toContain("Este arquivo é a cópia de outro cofre.");
+  });
+
+  it("is not offered for a file the vault's key did not open", async () => {
+    await render(refused(["vault.snote.unreadable-9f8e7d6c", COPY]));
+    const offers = [...el.querySelectorAll("button")].filter((b) => b.textContent?.includes("Ver as notas desta cópia"));
+    expect(offers).toHaveLength(1);
+    expect(offers[0].getAttribute("aria-label")).toContain(COPY);
+  });
+
+  it("is not offered in a vault that takes no changes", async () => {
+    await render(refused([COPY], { retired: true }));
+    expect(el.textContent).not.toContain("Ver as notas desta cópia");
+  });
+});
