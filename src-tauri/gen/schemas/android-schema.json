@@ -345,6 +345,1014 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the add_keyfile_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-add-keyfile-slot",
+          "markdownDescription": "Enables the add_keyfile_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the change_vault_password command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-change-vault-password",
+          "markdownDescription": "Enables the change_vault_password command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the check_shortcut_availability command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-check-shortcut-availability",
+          "markdownDescription": "Enables the check_shortcut_availability command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the close_sticky_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-close-sticky-note",
+          "markdownDescription": "Enables the close_sticky_note command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_connect_account command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-connect-account",
+          "markdownDescription": "Enables the cloud_connect_account command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_create_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-create-folder",
+          "markdownDescription": "Enables the cloud_create_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_disconnect_account command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-disconnect-account",
+          "markdownDescription": "Enables the cloud_disconnect_account command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_get_account_statuses command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-get-account-statuses",
+          "markdownDescription": "Enables the cloud_get_account_statuses command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_import_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-import-vault",
+          "markdownDescription": "Enables the cloud_import_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_link_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-link-vault",
+          "markdownDescription": "Enables the cloud_link_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_list_folders command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-list-folders",
+          "markdownDescription": "Enables the cloud_list_folders command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_sync_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-sync-vault",
+          "markdownDescription": "Enables the cloud_sync_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_unlink_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-unlink-vault",
+          "markdownDescription": "Enables the cloud_unlink_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_update_sync_options command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-update-sync-options",
+          "markdownDescription": "Enables the cloud_update_sync_options command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the create_quick_sticky_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-create-quick-sticky-note",
+          "markdownDescription": "Enables the create_quick_sticky_note command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the create_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-create-vault",
+          "markdownDescription": "Enables the create_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_note_permanently command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-note-permanently",
+          "markdownDescription": "Enables the delete_note_permanently command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the empty_trash command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-empty-trash",
+          "markdownDescription": "Enables the empty_trash command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the enable_vault_encryption command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-enable-vault-encryption",
+          "markdownDescription": "Enables the enable_vault_encryption command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the enroll_fido2_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-enroll-fido2-slot",
+          "markdownDescription": "Enables the enroll_fido2_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the enroll_windows_hello_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-enroll-windows-hello-slot",
+          "markdownDescription": "Enables the enroll_windows_hello_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the export_vault_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-export-vault-backup",
+          "markdownDescription": "Enables the export_vault_backup command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the focus_main_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-focus-main-note",
+          "markdownDescription": "Enables the focus_main_note command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the generate_keyfile command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-generate-keyfile",
+          "markdownDescription": "Enables the generate_keyfile command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_active_vault_id command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-active-vault-id",
+          "markdownDescription": "Enables the get_active_vault_id command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_auth_capabilities command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-auth-capabilities",
+          "markdownDescription": "Enables the get_auth_capabilities command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_default_vaults_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-default-vaults-dir",
+          "markdownDescription": "Enables the get_default_vaults_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-note",
+          "markdownDescription": "Enables the get_note command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-settings",
+          "markdownDescription": "Enables the get_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_shortcut_statuses command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-shortcut-statuses",
+          "markdownDescription": "Enables the get_shortcut_statuses command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_sticky_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-sticky-state",
+          "markdownDescription": "Enables the get_sticky_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the import_refused_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-import-refused-copy",
+          "markdownDescription": "Enables the import_refused_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the import_vault_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-import-vault-backup",
+          "markdownDescription": "Enables the import_vault_backup command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the inspect_vault_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-inspect-vault-backup",
+          "markdownDescription": "Enables the inspect_vault_backup command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the is_cursor_inside_sticky command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-cursor-inside-sticky",
+          "markdownDescription": "Enables the is_cursor_inside_sticky command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the is_mobile_platform command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-mobile-platform",
+          "markdownDescription": "Enables the is_mobile_platform command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_cancel_pairing command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-cancel-pairing",
+          "markdownDescription": "Enables the lan_cancel_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_get_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-get-status",
+          "markdownDescription": "Enables the lan_get_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_import_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-import-vault",
+          "markdownDescription": "Enables the lan_import_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_link_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-link-vault",
+          "markdownDescription": "Enables the lan_link_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_list_peer_vaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-list-peer-vaults",
+          "markdownDescription": "Enables the lan_list_peer_vaults command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_open_app_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-open-app-settings",
+          "markdownDescription": "Enables the lan_open_app_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_pair command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-pair",
+          "markdownDescription": "Enables the lan_pair command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_read_pairing_code command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-read-pairing-code",
+          "markdownDescription": "Enables the lan_read_pairing_code command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_remove_device command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-remove-device",
+          "markdownDescription": "Enables the lan_remove_device command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_remove_peer command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-remove-peer",
+          "markdownDescription": "Enables the lan_remove_peer command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_scan_qr_code command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-scan-qr-code",
+          "markdownDescription": "Enables the lan_scan_qr_code command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_set_server_enabled command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-set-server-enabled",
+          "markdownDescription": "Enables the lan_set_server_enabled command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_start_pairing command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-start-pairing",
+          "markdownDescription": "Enables the lan_start_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_take_pending_pair_link command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-take-pending-pair-link",
+          "markdownDescription": "Enables the lan_take_pending_pair_link command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lan_unlink_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lan-unlink-vault",
+          "markdownDescription": "Enables the lan_unlink_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_notes command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-notes",
+          "markdownDescription": "Enables the list_notes command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_open_sticky_ids command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-open-sticky-ids",
+          "markdownDescription": "Enables the list_open_sticky_ids command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_vault_key_slots command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-vault-key-slots",
+          "markdownDescription": "Enables the list_vault_key_slots command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_vaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-vaults",
+          "markdownDescription": "Enables the list_vaults command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lock_all_vaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lock-all-vaults",
+          "markdownDescription": "Enables the lock_all_vaults command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the lock_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lock-vault",
+          "markdownDescription": "Enables the lock_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_existing_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-existing-vault",
+          "markdownDescription": "Enables the open_existing_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_sticky_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-sticky-note",
+          "markdownDescription": "Enables the open_sticky_note command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pick_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-path",
+          "markdownDescription": "Enables the pick_path command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the preview_refused_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-preview-refused-copy",
+          "markdownDescription": "Enables the preview_refused_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_blob command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-blob",
+          "markdownDescription": "Enables the read_blob command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the regenerate_recovery_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-regenerate-recovery-key",
+          "markdownDescription": "Enables the regenerate_recovery_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-remove-vault",
+          "markdownDescription": "Enables the remove_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_vault_key_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-remove-vault-key-slot",
+          "markdownDescription": "Enables the remove_vault_key_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the rename_vault_key_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-rename-vault-key-slot",
+          "markdownDescription": "Enables the rename_vault_key_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the reorder_notes command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-reorder-notes",
+          "markdownDescription": "Enables the reorder_notes command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the replace_vault_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-replace-vault-key",
+          "markdownDescription": "Enables the replace_vault_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the report_user_activity command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-user-activity",
+          "markdownDescription": "Enables the report_user_activity command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the reveal_refused_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-reveal-refused-copy",
+          "markdownDescription": "Enables the reveal_refused_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_attachment_to_downloads command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-attachment-to-downloads",
+          "markdownDescription": "Enables the save_attachment_to_downloads command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_blob command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-blob",
+          "markdownDescription": "Enables the save_blob command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-note",
+          "markdownDescription": "Enables the save_note command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-settings",
+          "markdownDescription": "Enables the save_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_sticky_geometry command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-sticky-geometry",
+          "markdownDescription": "Enables the save_sticky_geometry command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_active_vault_id command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-active-vault-id",
+          "markdownDescription": "Enables the set_active_vault_id command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_sticky_dock_expanded command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-sticky-dock-expanded",
+          "markdownDescription": "Enables the set_sticky_dock_expanded command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the sync_vault_folder_now command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sync-vault-folder-now",
+          "markdownDescription": "Enables the sync_vault_folder_now command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the take_pending_main_action command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-take-pending-main-action",
+          "markdownDescription": "Enables the take_pending_main_action command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the unlock_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-unlock-vault",
+          "markdownDescription": "Enables the unlock_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the unlock_vault_with_fido2 command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-unlock-vault-with-fido2",
+          "markdownDescription": "Enables the unlock_vault_with_fido2 command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the unlock_vault_with_keyfile command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-unlock-vault-with-keyfile",
+          "markdownDescription": "Enables the unlock_vault_with_keyfile command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the unlock_vault_with_windows_hello command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-unlock-vault-with-windows-hello",
+          "markdownDescription": "Enables the unlock_vault_with_windows_hello command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update_sticky_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-sticky-state",
+          "markdownDescription": "Enables the update_sticky_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the add_keyfile_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-add-keyfile-slot",
+          "markdownDescription": "Denies the add_keyfile_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the change_vault_password command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-change-vault-password",
+          "markdownDescription": "Denies the change_vault_password command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the check_shortcut_availability command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-check-shortcut-availability",
+          "markdownDescription": "Denies the check_shortcut_availability command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the close_sticky_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-close-sticky-note",
+          "markdownDescription": "Denies the close_sticky_note command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_connect_account command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-connect-account",
+          "markdownDescription": "Denies the cloud_connect_account command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_create_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-create-folder",
+          "markdownDescription": "Denies the cloud_create_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_disconnect_account command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-disconnect-account",
+          "markdownDescription": "Denies the cloud_disconnect_account command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_get_account_statuses command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-get-account-statuses",
+          "markdownDescription": "Denies the cloud_get_account_statuses command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_import_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-import-vault",
+          "markdownDescription": "Denies the cloud_import_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_link_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-link-vault",
+          "markdownDescription": "Denies the cloud_link_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_list_folders command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-list-folders",
+          "markdownDescription": "Denies the cloud_list_folders command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_sync_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-sync-vault",
+          "markdownDescription": "Denies the cloud_sync_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_unlink_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-unlink-vault",
+          "markdownDescription": "Denies the cloud_unlink_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_update_sync_options command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-update-sync-options",
+          "markdownDescription": "Denies the cloud_update_sync_options command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the create_quick_sticky_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-create-quick-sticky-note",
+          "markdownDescription": "Denies the create_quick_sticky_note command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the create_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-create-vault",
+          "markdownDescription": "Denies the create_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_note_permanently command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-note-permanently",
+          "markdownDescription": "Denies the delete_note_permanently command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the empty_trash command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-empty-trash",
+          "markdownDescription": "Denies the empty_trash command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the enable_vault_encryption command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-enable-vault-encryption",
+          "markdownDescription": "Denies the enable_vault_encryption command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the enroll_fido2_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-enroll-fido2-slot",
+          "markdownDescription": "Denies the enroll_fido2_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the enroll_windows_hello_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-enroll-windows-hello-slot",
+          "markdownDescription": "Denies the enroll_windows_hello_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the export_vault_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-export-vault-backup",
+          "markdownDescription": "Denies the export_vault_backup command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the focus_main_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-focus-main-note",
+          "markdownDescription": "Denies the focus_main_note command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the generate_keyfile command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-generate-keyfile",
+          "markdownDescription": "Denies the generate_keyfile command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_active_vault_id command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-active-vault-id",
+          "markdownDescription": "Denies the get_active_vault_id command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_auth_capabilities command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-auth-capabilities",
+          "markdownDescription": "Denies the get_auth_capabilities command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_default_vaults_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-default-vaults-dir",
+          "markdownDescription": "Denies the get_default_vaults_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-note",
+          "markdownDescription": "Denies the get_note command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-settings",
+          "markdownDescription": "Denies the get_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_shortcut_statuses command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-shortcut-statuses",
+          "markdownDescription": "Denies the get_shortcut_statuses command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_sticky_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-sticky-state",
+          "markdownDescription": "Denies the get_sticky_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the import_refused_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-import-refused-copy",
+          "markdownDescription": "Denies the import_refused_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the import_vault_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-import-vault-backup",
+          "markdownDescription": "Denies the import_vault_backup command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the inspect_vault_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-inspect-vault-backup",
+          "markdownDescription": "Denies the inspect_vault_backup command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the is_cursor_inside_sticky command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-cursor-inside-sticky",
+          "markdownDescription": "Denies the is_cursor_inside_sticky command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the is_mobile_platform command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-mobile-platform",
+          "markdownDescription": "Denies the is_mobile_platform command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_cancel_pairing command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-cancel-pairing",
+          "markdownDescription": "Denies the lan_cancel_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_get_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-get-status",
+          "markdownDescription": "Denies the lan_get_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_import_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-import-vault",
+          "markdownDescription": "Denies the lan_import_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_link_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-link-vault",
+          "markdownDescription": "Denies the lan_link_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_list_peer_vaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-list-peer-vaults",
+          "markdownDescription": "Denies the lan_list_peer_vaults command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_open_app_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-open-app-settings",
+          "markdownDescription": "Denies the lan_open_app_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_pair command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-pair",
+          "markdownDescription": "Denies the lan_pair command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_read_pairing_code command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-read-pairing-code",
+          "markdownDescription": "Denies the lan_read_pairing_code command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_remove_device command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-remove-device",
+          "markdownDescription": "Denies the lan_remove_device command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_remove_peer command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-remove-peer",
+          "markdownDescription": "Denies the lan_remove_peer command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_scan_qr_code command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-scan-qr-code",
+          "markdownDescription": "Denies the lan_scan_qr_code command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_set_server_enabled command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-set-server-enabled",
+          "markdownDescription": "Denies the lan_set_server_enabled command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_start_pairing command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-start-pairing",
+          "markdownDescription": "Denies the lan_start_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_take_pending_pair_link command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-take-pending-pair-link",
+          "markdownDescription": "Denies the lan_take_pending_pair_link command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lan_unlink_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lan-unlink-vault",
+          "markdownDescription": "Denies the lan_unlink_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_notes command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-notes",
+          "markdownDescription": "Denies the list_notes command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_open_sticky_ids command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-open-sticky-ids",
+          "markdownDescription": "Denies the list_open_sticky_ids command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_vault_key_slots command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-vault-key-slots",
+          "markdownDescription": "Denies the list_vault_key_slots command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_vaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-vaults",
+          "markdownDescription": "Denies the list_vaults command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lock_all_vaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lock-all-vaults",
+          "markdownDescription": "Denies the lock_all_vaults command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the lock_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lock-vault",
+          "markdownDescription": "Denies the lock_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_existing_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-existing-vault",
+          "markdownDescription": "Denies the open_existing_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_sticky_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-sticky-note",
+          "markdownDescription": "Denies the open_sticky_note command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-path",
+          "markdownDescription": "Denies the pick_path command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the preview_refused_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-preview-refused-copy",
+          "markdownDescription": "Denies the preview_refused_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_blob command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-blob",
+          "markdownDescription": "Denies the read_blob command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the regenerate_recovery_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-regenerate-recovery-key",
+          "markdownDescription": "Denies the regenerate_recovery_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-remove-vault",
+          "markdownDescription": "Denies the remove_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_vault_key_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-remove-vault-key-slot",
+          "markdownDescription": "Denies the remove_vault_key_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the rename_vault_key_slot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-rename-vault-key-slot",
+          "markdownDescription": "Denies the rename_vault_key_slot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the reorder_notes command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-reorder-notes",
+          "markdownDescription": "Denies the reorder_notes command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the replace_vault_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-replace-vault-key",
+          "markdownDescription": "Denies the replace_vault_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the report_user_activity command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-user-activity",
+          "markdownDescription": "Denies the report_user_activity command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the reveal_refused_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-reveal-refused-copy",
+          "markdownDescription": "Denies the reveal_refused_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_attachment_to_downloads command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-attachment-to-downloads",
+          "markdownDescription": "Denies the save_attachment_to_downloads command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_blob command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-blob",
+          "markdownDescription": "Denies the save_blob command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-note",
+          "markdownDescription": "Denies the save_note command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-settings",
+          "markdownDescription": "Denies the save_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_sticky_geometry command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-sticky-geometry",
+          "markdownDescription": "Denies the save_sticky_geometry command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_active_vault_id command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-active-vault-id",
+          "markdownDescription": "Denies the set_active_vault_id command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_sticky_dock_expanded command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-sticky-dock-expanded",
+          "markdownDescription": "Denies the set_sticky_dock_expanded command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_vault_folder_now command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sync-vault-folder-now",
+          "markdownDescription": "Denies the sync_vault_folder_now command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the take_pending_main_action command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-take-pending-main-action",
+          "markdownDescription": "Denies the take_pending_main_action command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the unlock_vault command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-unlock-vault",
+          "markdownDescription": "Denies the unlock_vault command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the unlock_vault_with_fido2 command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-unlock-vault-with-fido2",
+          "markdownDescription": "Denies the unlock_vault_with_fido2 command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the unlock_vault_with_keyfile command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-unlock-vault-with-keyfile",
+          "markdownDescription": "Denies the unlock_vault_with_keyfile command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the unlock_vault_with_windows_hello command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-unlock-vault-with-windows-hello",
+          "markdownDescription": "Denies the unlock_vault_with_windows_hello command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_sticky_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-sticky-state",
+          "markdownDescription": "Denies the update_sticky_state command without any pre-configured scope."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",
