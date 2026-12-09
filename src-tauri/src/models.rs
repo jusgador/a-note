@@ -648,6 +648,21 @@ pub struct VaultSummary {
     /// Id of the vault that replaced it, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_by: Option<String>,
+    /// Set, until the vault is locked, when unlocking found the file in the vault folder
+    /// without what this device had last saved, and brought it back from the device's own copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_from_own_copy: Option<RestoredFromOwnCopy>,
+}
+
+/// What the device's own copy of the vault file gave back on unlock: the file in the vault
+/// folder was older than the last one this device saved (rolled back, or replaced by the copy
+/// of a device that had not received it).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoredFromOwnCopy {
+    /// Notes that came back or went back to their later version.
+    pub notes: usize,
+    pub at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -264,6 +264,11 @@ export interface VaultSummary {
   retired?: boolean;
   /** Id of the vault that replaced it, when known. */
   replacedBy?: string | null;
+  /**
+   * Set, until the vault is locked, when unlocking found the file in the vault folder without
+   * what this device had last saved, and brought it back from the device's own copy.
+   */
+  restoredFromOwnCopy?: { notes: number; at: string } | null;
 }
 
 /** An attachment that could not be taken to the new vault (missing here, or damaged). */

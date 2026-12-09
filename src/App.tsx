@@ -30,6 +30,7 @@ import { api, clearAllBlobCache, clearBlobCacheForVault } from "./api";
 import { ContextMenu, type ContextMenuEntry } from "./components/ContextMenu";
 import { NoteCard } from "./components/NoteCard";
 import { NoteEditorModal } from "./components/NoteEditorModal";
+import { RestoredNotice } from "./components/RestoredNotice";
 import { PROVIDER_LABELS, splitError } from "./cloud";
 import { CloudImportModal, LanImportModal } from "./components/ImportVaultModals";
 import { LanPairPrompt } from "./components/LanSyncSection";
@@ -2078,6 +2079,8 @@ export default function App() {
             )}
           </div>
         </header>
+
+        <RestoredNotice vault={activeVault} />
 
         {activeVault?.retired && (
           <div

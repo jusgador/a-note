@@ -20,13 +20,16 @@ use crate::models::{
     AppSettings, AttachmentMeta, BackupExportReport, BackupImportReport, BrokenAttachment,
     CloudProvider, CloudSyncConfig, CreateVaultResponse, KeySlot, KeySlotInfo, KeySlotKind,
     KeySlotSeal, LanSyncConfig, Note, NoteTombstone, RegistryFile, RemovedAttachment,
-    ReplaceVaultKeyResponse, RetiredVault, RevokedKeySlot, StickyWindowState, SyncMergeReport,
+    ReplaceVaultKeyResponse, RestoredFromOwnCopy, RetiredVault, RevokedKeySlot, StickyWindowState,
+    SyncMergeReport,
     VaultFileEnvelope, VaultPayload, VaultFormat, VaultRegistryEntry, VaultSummary,
     LEGACY_EDITS_KEY, VAULT_MAGIC, VAULT_SCHEMA_MAX, VAULT_SCHEMA_VERSION,
 };
 
 pub const VAULT_FILENAME: &str = "vault.snote";
 pub const BLOBS_DIRNAME: &str = "blobs";
+/// Folder, in the app's own settings, of the copies described in `UnlockedVault::own_copy`.
+pub const OWN_COPIES_DIRNAME: &str = "last-saved";
 
 #[derive(Debug, Error)]
 pub enum VaultError {
@@ -53,6 +56,16 @@ pub struct UnlockedVault {
     pub envelope: VaultFileEnvelope,
     pub payload: VaultPayload,
     pub last_disk_hash: String,
+    /// Where this device keeps its own copy of the vault file, written after every save and
+    /// outside the vault folder. Whoever can write to that folder (the program that syncs it,
+    /// someone in the cloud account behind it) can put an older `vault.snote` there while the
+    /// vault is locked; unlocking merges this copy back, so what this device had saved, and
+    /// the passwords it had revoked, do not go away with it. Only for encrypted vaults: in an
+    /// open one nothing is authenticated, and the copy would be a second place holding the
+    /// notes in clear. `None`: no copy is kept.
+    pub own_copy: Option<PathBuf>,
+    /// See `VaultSummary::restored_from_own_copy`.
+    pub restored: Option<RestoredFromOwnCopy>,
 }
 
 /// One of the places a vault syncs with. Each keeps its own state.
@@ -101,6 +114,9 @@ pub enum NewVaultProtection {
 pub struct VaultManager {
     pub registry: RegistryFile,
     pub unlocked: HashMap<String, UnlockedVault>,
+    /// Folder of the copies described in `UnlockedVault::own_copy`. `None` keeps no copy
+    /// (the tests that are not about them).
+    pub own_copies_dir: Option<PathBuf>,
 }
 
 impl VaultManager {
@@ -109,6 +125,7 @@ impl VaultManager {
         let mut mgr = Self {
             registry,
             unlocked: HashMap::new(),
+            own_copies_dir: Some(crate::paths::app_config_dir().join(OWN_COPIES_DIRNAME)),
         };
         // Auto-open any passwordless vaults that exist on disk
         let open_ids: Vec<String> = mgr
@@ -155,6 +172,21 @@ impl VaultManager {
         self.registry.device_id.clone()
     }
 
+    /// File of this device's own copy of a listed vault (`UnlockedVault::own_copy`). The id may
+    /// have been read from a file someone else wrote, so it never becomes part of the path as
+    /// it is.
+    fn own_copy_path(&self, vault_id: &str) -> Option<PathBuf> {
+        let name = format!("{}.snote", &sha256_hex(vault_id.as_bytes())[..32]);
+        self.own_copies_dir.as_ref().map(|dir| dir.join(name))
+    }
+
+    /// The vault left the list: its copy goes too.
+    fn forget_own_copy(&self, vault_id: &str) {
+        if let Some(path) = self.own_copy_path(vault_id) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
     pub fn list_vaults(&self) -> Vec<VaultSummary> {
         self.registry
             .vaults
@@ -173,8 +205,8 @@ impl VaultManager {
                 let key_slots: Vec<KeySlotInfo> = if let Some(u) = unlocked_ref {
                     u.envelope.key_slots.iter().map(KeySlotInfo::from).collect()
                 } else if exists {
-                    read_envelope(&vault_file)
-                        .map(|e| e.key_slots.iter().map(KeySlotInfo::from).collect())
+                    self.read_vault_envelope_with_hash(&entry.id)
+                        .map(|(e, _)| e.key_slots.iter().map(KeySlotInfo::from).collect())
                         .unwrap_or_default()
                 } else {
                     vec![]
@@ -209,6 +241,7 @@ impl VaultManager {
                         Some(u) => u.payload.retired.as_ref().and_then(|r| r.replaced_by.clone()),
                         None => entry.replaced_by.clone(),
                     },
+                    restored_from_own_copy: unlocked_ref.and_then(|u| u.restored.clone()),
                 }
             })
             .collect()
@@ -402,15 +435,16 @@ impl VaultManager {
         self.registry.active_vault_id = Some(vault_id.clone());
         self.save_registry()?;
 
-        self.unlocked.insert(
-            vault_id.clone(),
-            UnlockedVault {
-                dek,
-                envelope,
-                payload,
-                last_disk_hash: disk_hash,
-            },
-        );
+        let created = UnlockedVault {
+            dek,
+            envelope,
+            payload,
+            last_disk_hash: disk_hash,
+            own_copy: self.own_copy_path(&vault_id).filter(|_| encrypted),
+            restored: None,
+        };
+        write_own_copy(&created);
+        self.unlocked.insert(vault_id.clone(), created);
 
         let summary = self
             .list_vaults()
@@ -540,6 +574,7 @@ impl VaultManager {
 
     pub fn remove_vault_from_registry(&mut self, vault_id: &str) -> Result<(), VaultError> {
         self.unlocked.remove(vault_id);
+        self.forget_own_copy(vault_id);
         self.registry.vaults.retain(|v| v.id != vault_id);
         self.registry
             .sticky_windows
@@ -564,9 +599,7 @@ impl VaultManager {
         vault_id: &str,
         secret: Option<String>,
     ) -> Result<VaultSummary, VaultError> {
-        let vault_path = self.get_vault_path(vault_id)?;
-        let vault_file = vault_path.join(VAULT_FILENAME);
-        let (envelope, disk_hash) = read_envelope_with_hash(&vault_file)?;
+        let (envelope, disk_hash) = self.read_vault_envelope_with_hash(vault_id)?;
 
         if !envelope.encrypted {
             return self.finish_unlock_vault(vault_id, envelope, None, disk_hash);
@@ -696,6 +729,7 @@ impl VaultManager {
         key: Option<UnwrappedKey>,
         disk_hash: String,
     ) -> Result<VaultSummary, VaultError> {
+        let own_copy = self.own_copy_path(vault_id).filter(|_| envelope.encrypted);
         let entry = self
             .registry
             .vaults
@@ -715,12 +749,12 @@ impl VaultManager {
             ));
         }
 
-        let (payload, dek) = if !envelope.encrypted {
+        let (payload, dek, used_slot) = if !envelope.encrypted {
             let payload = envelope
                 .plaintext_payload
                 .clone()
                 .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Cofre aberto sem payload.", "Unencrypted vault without content.").into()))?;
-            (payload, None)
+            (payload, None, None)
         } else {
             let key = key.ok_or(VaultError::Crypto(CryptoError::DecryptionFailed))?;
             let mut payload = decrypt_envelope_payload(&envelope, &key.dek)?;
@@ -733,37 +767,55 @@ impl VaultManager {
             );
             envelope.key_slots = live_key_slots(envelope.key_slots, &payload.revoked_key_slots);
             payload.key_slot_seals = seal_key_slots(&envelope.key_slots, &payload.key_slot_seals);
-            if !envelope.key_slots.iter().any(|s| s.id == key.slot_id) {
-                return Err(VaultError::Invalid(
-                    crate::i18n::tr(
-                        "Esta senha ou chave foi revogada. Use o método de desbloqueio atual do cofre.",
-                        "This password or key was revoked. Use the vault's current unlock method.",
-                    )
-                    .into(),
-                ));
-            }
-            (payload, Some(key.dek))
+            (payload, Some(key.dek), Some(key.slot_id))
         };
 
-        entry.encrypted = envelope.encrypted;
-        entry.last_opened_at = Utc::now().to_rfc3339();
-        entry.retired = payload.retired.is_some();
-        entry.replaced_by = payload.retired.as_ref().and_then(|r| r.replaced_by.clone());
-        remove_all_dead_blobs(Path::new(&entry.path), &payload);
-        if let Some(dek) = &dek {
-            // Finishes an encryption that stopped halfway, when it was enabled
-            encrypt_open_attachments(&Path::new(&entry.path).join(BLOBS_DIRNAME), dek, false);
+        let mut uv = UnlockedVault {
+            dek,
+            envelope,
+            payload,
+            last_disk_hash: disk_hash,
+            own_copy,
+            restored: None,
+        };
+        // Before the check below: a file put back to an older version would let a password
+        // that was changed since open the vault again
+        let brought_back = merge_own_copy(&mut uv);
+        if used_slot.is_some_and(|id| !uv.envelope.key_slots.iter().any(|s| s.id == id)) {
+            return Err(VaultError::Invalid(
+                crate::i18n::tr(
+                    "Esta senha ou chave foi revogada. Use o método de desbloqueio atual do cofre.",
+                    "This password or key was revoked. Use the vault's current unlock method.",
+                )
+                .into(),
+            ));
         }
 
-        self.unlocked.insert(
-            vault_id.to_string(),
-            UnlockedVault {
-                dek,
-                envelope,
-                payload,
-                last_disk_hash: disk_hash,
-            },
-        );
+        let vault_dir = PathBuf::from(&entry.path);
+        match brought_back {
+            Some(stats) => {
+                uv.restored = Some(RestoredFromOwnCopy {
+                    notes: stats.notes_added + stats.notes_updated + stats.conflicts_created,
+                    at: Utc::now().to_rfc3339(),
+                });
+                // The folder gets the whole vault again. Should this fail, the vault opens all
+                // the same, the next save writes it, and the copy stays as it was until then.
+                let _ = persist_unlocked_vault(&vault_dir, &mut uv);
+            }
+            None => refresh_own_copy(&uv),
+        }
+
+        entry.encrypted = uv.envelope.encrypted;
+        entry.last_opened_at = Utc::now().to_rfc3339();
+        entry.retired = uv.payload.retired.is_some();
+        entry.replaced_by = uv.payload.retired.as_ref().and_then(|r| r.replaced_by.clone());
+        remove_all_dead_blobs(&vault_dir, &uv.payload);
+        if let Some(dek) = &uv.dek {
+            // Finishes an encryption that stopped halfway, when it was enabled
+            encrypt_open_attachments(&vault_dir.join(BLOBS_DIRNAME), dek, false);
+        }
+
+        self.unlocked.insert(vault_id.to_string(), uv);
         self.registry.active_vault_id = Some(vault_id.to_string());
         self.save_registry()?;
 
@@ -773,12 +825,27 @@ impl VaultManager {
             .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))
     }
 
+    /// The vault file as it is in its folder, to be unlocked. Its unlock methods are joined by
+    /// those of this device's own copy (`UnlockedVault::own_copy`): if the file was put back to
+    /// an older version, the password set since is not in it. None of them is trusted for
+    /// being listed here: one that releases the vault key still has to open the content, and
+    /// `finish_unlock_vault` keeps only the ones the content vouches for.
     pub fn read_vault_envelope_with_hash(
         &self,
         vault_id: &str,
     ) -> Result<(VaultFileEnvelope, String), VaultError> {
         let vault_path = self.get_vault_path(vault_id)?;
-        read_envelope_with_hash(&vault_path.join(VAULT_FILENAME))
+        let (mut envelope, hash) = read_envelope_with_hash(&vault_path.join(VAULT_FILENAME))?;
+        let own_copy = self
+            .own_copy_path(vault_id)
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| own_copy_of(&bytes, &envelope));
+        for slot in own_copy.map(|copy| copy.key_slots).unwrap_or_default() {
+            if !envelope.key_slots.iter().any(|s| s.id == slot.id) {
+                envelope.key_slots.push(slot);
+            }
+        }
+        Ok((envelope, hash))
     }
 
     pub fn get_vault_dek_clone(&self, vault_id: &str) -> Result<Dek, VaultError> {
@@ -1830,6 +1897,7 @@ impl VaultManager {
             NewVaultProtection::RecoveryKeyOnly => None,
         };
         let vault_path = self.get_vault_path(vault_id)?;
+        let own_copy = self.own_copy_path(vault_id);
         // Last chance to merge pending unencrypted edits: after this point they are refused.
         self.sync_external_disk_change(vault_id)?;
         let uv = self.unlocked.get_mut(vault_id).ok_or(VaultError::Locked)?;
@@ -1858,9 +1926,12 @@ impl VaultManager {
         uv.envelope.key_slots = pass_slot.into_iter().chain([rec_slot]).collect();
         uv.envelope.plaintext_payload = None;
         uv.dek = Some(dek.clone());
+        // From now on this device keeps its own copy of the file: written by the same save
+        uv.own_copy = own_copy;
         if let Err(e) = persist_or_undo(&vault_path, uv, before) {
             uv.envelope.encrypted = false;
             uv.dek = None;
+            uv.own_copy = None;
             return Err(e);
         }
         let envelope_id = uv.envelope.vault_id.clone();
@@ -2056,11 +2127,13 @@ impl VaultManager {
             }
         };
         let ReplacementVault {
-            unlocked: new_unlocked,
+            unlocked: mut new_unlocked,
             recovery_key,
             attachments_copied,
             broken_attachments,
         } = new_vault;
+        new_unlocked.own_copy = self.own_copy_path(&new_id);
+        write_own_copy(&new_unlocked);
 
         // The new vault takes the name and the post-its; the old one stays listed, marked
         let registry_before = self.registry.clone();
@@ -2104,6 +2177,7 @@ impl VaultManager {
                 uv.payload.retired = None;
             }
             self.unlocked.remove(&new_id);
+            self.forget_own_copy(&new_id);
             self.registry = registry_before;
             let _ = self.save_registry();
             let _ = delete_vault_files_on_disk(&new_dir);
@@ -3358,6 +3432,9 @@ fn write_replacement_vault(
             envelope,
             payload,
             last_disk_hash: disk_hash,
+            // Set by the manager, which knows where the copies are kept
+            own_copy: None,
+            restored: None,
         },
         recovery_key,
         attachments_copied,
@@ -3544,7 +3621,67 @@ fn persist_unlocked_vault_raw(vault_dir: &Path, uv: &mut UnlockedVault) -> Resul
     }
     let vault_file = vault_dir.join(VAULT_FILENAME);
     uv.last_disk_hash = write_envelope(&vault_file, &uv.envelope)?;
+    write_own_copy(uv);
     Ok(())
+}
+
+/// Keeps this device's own copy of the vault file equal to what has just been saved
+/// (`UnlockedVault::own_copy`). Best effort: the vault itself is already saved, and a copy left
+/// behind only brings back, at the next unlock, things the vault file already has.
+fn write_own_copy(uv: &UnlockedVault) {
+    let Some(path) = &uv.own_copy else {
+        return;
+    };
+    if !uv.envelope.encrypted {
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let _ = write_envelope(path, &uv.envelope);
+}
+
+/// After an unlock that needed nothing from the own copy: the copy takes what the vault file
+/// has, which other devices may have changed while the vault was locked here.
+fn refresh_own_copy(uv: &UnlockedVault) {
+    let Some(path) = &uv.own_copy else {
+        return;
+    };
+    let same = fs::read(path).is_ok_and(|copy| sha256_hex(&copy) == uv.last_disk_hash);
+    if !same {
+        write_own_copy(uv);
+    }
+}
+
+/// What was read from this device's own copy of the vault file, if it is a copy of the vault
+/// in `file`.
+fn own_copy_of(bytes: &[u8], file: &VaultFileEnvelope) -> Option<VaultFileEnvelope> {
+    let copy = parse_envelope(bytes)?;
+    (copy.encrypted && file.encrypted && copy.vault_id == file.vault_id).then_some(copy)
+}
+
+/// Merges this device's own copy of the vault file (`UnlockedVault::own_copy`) into the vault
+/// just read from its folder, note by note, as any other copy of it. Returns what the merge
+/// did when the file lacked something the copy had: it was put back to an older version, or
+/// replaced by the file of a device that had not received what this one saved. A copy the
+/// vault key does not open, or of another vault, is not used.
+fn merge_own_copy(uv: &mut UnlockedVault) -> Option<MergeStats> {
+    let bytes = fs::read(uv.own_copy.as_ref()?).ok()?;
+    // The usual case: nothing touched the file since this device saved it
+    if sha256_hex(&bytes) == uv.last_disk_hash {
+        return None;
+    }
+    let copy = own_copy_of(&bytes, &uv.envelope)?;
+    let payload = decrypt_envelope_payload(&copy, uv.dek.as_ref()?).ok()?;
+    let before = uv.before_change();
+    let stats = merge_foreign_copy(uv, &copy, &payload);
+    if stats.local_changed {
+        return Some(stats);
+    }
+    // The file has all the copy had: it stays exactly as it was read
+    uv.envelope.key_slots = before.key_slots;
+    uv.payload = before.payload;
+    None
 }
 
 /// Whether a listed vault path and a folder are the same folder, however each was written
@@ -3764,6 +3901,7 @@ mod tests {
         let mut mgr = VaultManager {
             registry: RegistryFile::default(),
             unlocked: HashMap::new(),
+            own_copies_dir: None,
         };
         let created = mgr
             .create_vault("Original".into(), Some(dir.to_string_lossy().into()), false, None)

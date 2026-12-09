@@ -15,10 +15,21 @@ struct TestVault {
 
 impl TestVault {
     fn new(password: Option<&str>) -> Self {
+        Self::create(password, None)
+    }
+
+    /// A vault on a device that keeps its own copy of the vault file, as the app does.
+    fn keeping_own_copy(password: Option<&str>) -> Self {
+        let copies = std::env::temp_dir().join(format!("anote_sec_test_copies_{}", Uuid::new_v4()));
+        Self::create(password, Some(copies))
+    }
+
+    fn create(password: Option<&str>, own_copies_dir: Option<PathBuf>) -> Self {
         let dir = std::env::temp_dir().join(format!("anote_sec_test_{}", Uuid::new_v4()));
         let mut mgr = VaultManager {
             registry: RegistryFile::default(),
             unlocked: HashMap::new(),
+            own_copies_dir,
         };
         let created = mgr
             .create_vault(
@@ -43,6 +54,7 @@ impl TestVault {
         let mut mgr = VaultManager {
             registry: RegistryFile::default(),
             unlocked: HashMap::new(),
+            own_copies_dir: None,
         };
         let summary = mgr
             .register_existing_vault("Outro".into(), dir.to_string_lossy().into())
@@ -131,6 +143,9 @@ impl TestVault {
 impl Drop for TestVault {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
+        if let Some(copies) = &self.mgr.own_copies_dir {
+            let _ = fs::remove_dir_all(copies);
+        }
     }
 }
 
@@ -1558,6 +1573,7 @@ fn passwordless_vault() -> (TestVault, String) {
     let mut mgr = VaultManager {
         registry: RegistryFile::default(),
         unlocked: HashMap::new(),
+        own_copies_dir: None,
     };
     let created = mgr
         .create_vault_protected(
@@ -2356,4 +2372,217 @@ fn what_a_newer_app_saved_is_recognised_even_when_this_one_cannot_read_it() {
     // Locked, it does not open either, and says why
     v.mgr.lock_vault(&v.id);
     assert!(says_to_update(v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).err().unwrap()));
+}
+
+// ---------------------------------------------------------------------------
+// The device's own copy of the vault file, against a file put back to an older version
+// ---------------------------------------------------------------------------
+
+fn own_copy_file(v: &TestVault) -> PathBuf {
+    let dir = v.mgr.own_copies_dir.as_ref().unwrap();
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    files.retain(|f| f.extension().is_some_and(|e| e == "snote"));
+    assert!(files.len() <= 1, "one copy per vault");
+    files.pop().unwrap_or_else(|| dir.join("none.snote"))
+}
+
+fn add_note(v: &mut TestVault, title: &str) -> Note {
+    let note = v.mgr.create_quick_note(&v.id).unwrap();
+    retitle(v, &note.id, title)
+}
+
+/// What someone able to write to the vault folder does while the vault is locked.
+fn put_back(v: &mut TestVault, older_file: &[u8]) {
+    v.mgr.lock_vault(&v.id);
+    fs::write(v.dir.join(VAULT_FILENAME), older_file).unwrap();
+}
+
+#[test]
+fn a_vault_file_put_back_to_an_older_version_gets_its_notes_back_on_unlock() {
+    let mut v = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    let edited = add_note(&mut v, "antes");
+    let older = v.file();
+    add_note(&mut v, "depois");
+    let kept = retitle(&mut v, &edited.id, "editada depois");
+    let before = titles(&v);
+
+    put_back(&mut v, &older);
+    let summary = v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).unwrap();
+
+    assert_eq!(titles(&v), before, "nothing this device had saved is missing");
+    assert_eq!(v.mgr.get_note(&v.id, &kept.id).unwrap().title, "editada depois");
+    let restored = summary.restored_from_own_copy.expect("the user is told");
+    assert_eq!(restored.notes, 2, "one note back, one back to its later version");
+
+    // The folder has the whole vault again: a device with no copy of its own reads it there
+    let elsewhere = v.clone_to_other_device(Some(OLD_PASSWORD));
+    assert_eq!(titles(&elsewhere), before);
+    assert_eq!(fs::read(own_copy_file(&v)).unwrap(), v.file());
+
+    // Told once: the next unlock finds the file as this device left it
+    v.mgr.lock_vault(&v.id);
+    let again = v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).unwrap();
+    assert!(again.restored_from_own_copy.is_none());
+    assert_eq!(titles(&v), before);
+}
+
+#[test]
+fn a_password_changed_since_does_not_open_a_file_put_back_to_an_older_version() {
+    let mut v = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    let older = v.file();
+    v.mgr.change_password(&v.id, NEW_PASSWORD.into()).unwrap();
+    add_note(&mut v, "depois da troca");
+    let before = titles(&v);
+
+    put_back(&mut v, &older);
+    assert!(
+        v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).is_err(),
+        "the old password stays revoked"
+    );
+    assert_eq!(v.file(), older, "a refused unlock writes nothing");
+
+    // The new password is not in the older file: it is known from the device's own copy
+    v.mgr.unlock_vault(&v.id, Some(NEW_PASSWORD.into())).unwrap();
+    assert_eq!(titles(&v), before);
+
+    // And the file in the folder no longer opens with the old one, here or anywhere else
+    assert!(!v.opens_with(OLD_PASSWORD));
+    let mut elsewhere = v.clone_to_other_device(None);
+    assert!(elsewhere.mgr.unlock_vault(&elsewhere.id, Some(OLD_PASSWORD.into())).is_err());
+    assert!(elsewhere.mgr.unlock_vault(&elsewhere.id, Some(NEW_PASSWORD.into())).is_ok());
+}
+
+#[test]
+fn a_locked_vault_lists_the_unlock_methods_of_its_own_copy_too() {
+    let mut v = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    let older = v.file();
+    let keyfile = v.dir.join("chave.key");
+    crate::keyslots::generate_keyfile_to_path(&keyfile).unwrap();
+    let dek = v.mgr.get_vault_dek_clone(&v.id).unwrap();
+    let slot = crate::keyslots::create_keyfile_slot(&dek, &keyfile, "Arquivo".into(), None).unwrap();
+    v.mgr.add_key_slot(&v.id, slot).unwrap();
+
+    put_back(&mut v, &older);
+    let listed = v.mgr.list_vaults().into_iter().find(|s| s.id == v.id).unwrap();
+    assert!(
+        listed.key_slot_kinds.contains(&KeySlotKind::Keyfile),
+        "the keyfile added since is still offered"
+    );
+}
+
+#[test]
+fn a_note_deleted_since_stays_deleted_when_the_file_is_put_back() {
+    let mut v = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    let gone = add_note(&mut v, "apagada depois");
+    let older = v.file();
+    v.mgr.delete_note_permanently(&v.id, &gone.id).unwrap();
+
+    put_back(&mut v, &older);
+    v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).unwrap();
+    assert!(v.mgr.get_note(&v.id, &gone.id).is_err());
+}
+
+#[test]
+fn a_newer_file_from_another_device_is_taken_as_it_is() {
+    let mut a = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    add_note(&mut a, "de A");
+    let mut b = a.clone_to_other_device(Some(OLD_PASSWORD));
+    add_note(&mut b, "de B");
+    let from_b = b.file();
+
+    // The program that syncs the folder brings B's file while the vault is locked here
+    put_back(&mut a, &from_b);
+    let summary = a.mgr.unlock_vault(&a.id, Some(OLD_PASSWORD.into())).unwrap();
+
+    assert!(summary.restored_from_own_copy.is_none(), "B's file had all that A had saved");
+    assert_eq!(titles(&a), titles(&b));
+    assert_eq!(a.file(), from_b, "nothing to write back");
+    assert_eq!(fs::read(own_copy_file(&a)).unwrap(), from_b, "the copy follows the file");
+}
+
+#[test]
+fn a_file_from_a_device_that_had_not_received_the_last_save_loses_nothing() {
+    let mut a = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    let mut b = a.clone_to_other_device(Some(OLD_PASSWORD));
+    add_note(&mut a, "de A, que B não recebeu");
+    add_note(&mut b, "de B");
+
+    put_back(&mut a, &b.file());
+    let summary = a.mgr.unlock_vault(&a.id, Some(OLD_PASSWORD.into())).unwrap();
+
+    assert!(titles(&a).contains(&"de A, que B não recebeu".to_string()));
+    assert!(titles(&a).contains(&"de B".to_string()));
+    assert_eq!(summary.restored_from_own_copy.map(|r| r.notes), Some(1));
+}
+
+#[test]
+fn an_open_vault_keeps_no_copy_and_the_copy_of_an_encrypted_one_is_encrypted() {
+    let mut v = TestVault::keeping_own_copy(None);
+    add_note(&mut v, "texto que não pode ficar em claro");
+    assert!(!own_copy_file(&v).exists(), "an open vault has no second place with its notes");
+
+    v.mgr.enable_encryption(&v.id, NEW_PASSWORD.into()).unwrap();
+    let copy = fs::read(own_copy_file(&v)).unwrap();
+    assert_eq!(copy, v.file());
+    assert!(!String::from_utf8_lossy(&copy).contains("texto que não pode ficar em claro"));
+
+    // A vault created encrypted has its copy from the start
+    let created = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    assert_eq!(fs::read(own_copy_file(&created)).unwrap(), created.file());
+}
+
+#[test]
+fn the_copy_goes_when_the_vault_leaves_the_list() {
+    let mut v = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    let copy = own_copy_file(&v);
+    assert!(copy.exists());
+    v.mgr.remove_vault_from_registry(&v.id).unwrap();
+    assert!(!copy.exists());
+}
+
+#[test]
+fn a_copy_that_is_damaged_or_of_another_vault_is_not_used() {
+    let mut v = TestVault::keeping_own_copy(Some(OLD_PASSWORD));
+    add_note(&mut v, "nota");
+    let before = titles(&v);
+    let copy = own_copy_file(&v);
+
+    // Damaged
+    v.mgr.lock_vault(&v.id);
+    fs::write(&copy, b"{ cortado").unwrap();
+    let summary = v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).unwrap();
+    assert!(summary.restored_from_own_copy.is_none());
+    assert_eq!(titles(&v), before);
+    assert_eq!(fs::read(&copy).unwrap(), v.file(), "and is written again");
+
+    // Of another vault, with another key
+    let other = TestVault::new(Some(NEW_PASSWORD));
+    v.mgr.lock_vault(&v.id);
+    fs::write(&copy, other.file()).unwrap();
+    assert!(v.mgr.unlock_vault(&v.id, Some(NEW_PASSWORD.into())).is_err());
+    let summary = v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).unwrap();
+    assert!(summary.restored_from_own_copy.is_none());
+    assert_eq!(titles(&v), before);
+
+    // Of this vault's id, but encrypted with a key that is not this vault's
+    v.mgr.lock_vault(&v.id);
+    let mut forged = other.envelope();
+    forged.vault_id = v.envelope().vault_id;
+    fs::write(&copy, serde_json::to_vec(&forged).unwrap()).unwrap();
+    assert!(v.mgr.unlock_vault(&v.id, Some(NEW_PASSWORD.into())).is_err());
+    let summary = v.mgr.unlock_vault(&v.id, Some(OLD_PASSWORD.into())).unwrap();
+    assert!(summary.restored_from_own_copy.is_none());
+    assert_eq!(titles(&v), before);
+}
+
+#[test]
+fn the_id_of_a_vault_never_names_a_file_outside_the_folder_of_the_copies() {
+    let v = TestVault::keeping_own_copy(None);
+    let dir = v.mgr.own_copies_dir.clone().unwrap();
+    for id in ["../../fora", "C:\\Windows\\x", "a/b", ""] {
+        let path = v.mgr.own_copy_path(id).unwrap();
+        assert_eq!(path.parent(), Some(dir.as_path()), "{id}");
+    }
 }

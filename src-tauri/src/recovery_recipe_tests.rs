@@ -116,6 +116,7 @@ fn make_sample(dir: &Path) -> Sample {
     let mut mgr = VaultManager {
         registry: RegistryFile::default(),
         unlocked: HashMap::new(),
+        own_copies_dir: None,
     };
     let created = mgr
         .create_vault(

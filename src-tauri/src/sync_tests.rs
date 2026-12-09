@@ -239,6 +239,7 @@ impl Device {
         VaultManager {
             registry: RegistryFile::default(),
             unlocked: HashMap::new(),
+            own_copies_dir: None,
         }
     }
 
