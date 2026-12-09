@@ -235,6 +235,66 @@ mod desktop {
         Ok(())
     }
 
+    /// How long a lock waits for the sticky notes to save.
+    const FLUSH_LIMIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+    /// Before these vaults are locked: asks their floating sticky notes to save what they still
+    /// hold, and waits for each one to answer. A sticky note saves by itself only 450 ms after
+    /// the last keystroke, and locking destroys its window at once, so what was typed just
+    /// before a lock would be lost. A sticky note that does not answer within `FLUSH_LIMIT`,
+    /// or whose save fails, does not keep the vault open: it is locked all the same.
+    ///
+    /// Never call it on the main thread: the answers arrive through it.
+    pub fn flush_stickies_for_vaults(app: &AppHandle, vault_ids: &[String]) {
+        use std::collections::HashSet;
+        use std::time::Instant;
+        use tauri::Listener;
+
+        let mut waiting: HashSet<String> = {
+            let Some(app_state) = app.try_state::<AppState>() else {
+                return;
+            };
+            let Ok(mgr) = app_state.manager.lock() else {
+                return;
+            };
+            mgr.registry
+                .sticky_windows
+                .iter()
+                .filter(|s| vault_ids.iter().any(|v| v == &s.vault_id))
+                .map(|s| s.note_id.clone())
+                .filter(|note_id| app.get_webview_window(&sticky_label(note_id)).is_some())
+                .collect()
+        };
+        if waiting.is_empty() {
+            return;
+        }
+
+        let (answered, answers) = std::sync::mpsc::channel::<String>();
+        let listener = app.listen_any("sticky:flushed", move |event| {
+            let note_id = serde_json::from_str::<serde_json::Value>(event.payload())
+                .ok()
+                .and_then(|v| v["noteId"].as_str().map(str::to_string));
+            if let Some(note_id) = note_id {
+                let _ = answered.send(note_id);
+            }
+        });
+        let _ = app.emit("sticky:flush", vault_ids.to_vec());
+
+        let deadline = Instant::now() + FLUSH_LIMIT;
+        while !waiting.is_empty() {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            match answers.recv_timeout(left) {
+                Ok(note_id) => {
+                    waiting.remove(&note_id);
+                }
+                Err(_) => break,
+            }
+        }
+        app.unlisten(listener);
+    }
+
     pub fn hide_stickies_for_vaults(app: &AppHandle, vault_ids: &[String]) {
         let note_ids: Vec<String> = {
             let Some(app_state) = app.try_state::<AppState>() else {
@@ -333,7 +393,8 @@ mod desktop {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use desktop::{
-    close_sticky_window, hide_stickies_for_vaults, list_currently_open_sticky_ids,
+    close_sticky_window, flush_stickies_for_vaults, hide_stickies_for_vaults,
+    list_currently_open_sticky_ids,
     open_sticky_window, position_docked_window, restore_all_unlocked_stickies_async,
     restore_stickies_for_vault_async,
 };
@@ -358,6 +419,10 @@ pub fn close_sticky_window(
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn hide_stickies_for_vaults(_app: &AppHandle, _vault_ids: &[String]) {}
+
+/// No floating sticky notes on a phone: nothing to wait for.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn flush_stickies_for_vaults(_app: &AppHandle, _vault_ids: &[String]) {}
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn restore_stickies_for_vault_async(

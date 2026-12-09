@@ -299,6 +299,14 @@ pub fn trigger_quick_floating_note(app: &AppHandle) {
 
 #[allow(dead_code)]
 pub fn trigger_lock_all_vaults(app: &AppHandle) {
+    // Every caller runs this off the main thread (tray, global shortcut, auto-lock), as the
+    // wait for the sticky notes requires
+    let about_to_lock = app
+        .try_state::<AppState>()
+        .and_then(|state| state.manager.lock().ok().map(|mgr| mgr.unlocked_encrypted_vault_ids()))
+        .unwrap_or_default();
+    sticky::flush_stickies_for_vaults(app, &about_to_lock);
+
     let locked_ids = {
         let Some(state) = app.try_state::<AppState>() else {
             return;

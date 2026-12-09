@@ -133,3 +133,61 @@ describe("a floating note with an image that cannot be read", () => {
     expect(el.textContent).toContain("Não foi possível abrir esta imagem");
   });
 });
+
+describe("a floating note when its vault is about to be locked", () => {
+  let askToFlush: (vaultIds: string[]) => void;
+  let answered: ReturnType<typeof spyOnAnswer>;
+  const spyOnAnswer = () => vi.spyOn(api, "stickyFlushed").mockResolvedValue(undefined);
+  const flush = (vaultIds: string[]) =>
+    act(async () => {
+      askToFlush(vaultIds);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+  beforeEach(() => {
+    vi.spyOn(api, "onStickyFlush").mockImplementation(async (handler) => {
+      askToFlush = handler;
+      return () => {};
+    });
+    answered = spyOnAnswer();
+  });
+
+  it("saves at once what was typed and not saved yet, and then answers", async () => {
+    const save = vi.spyOn(api, "saveNote").mockImplementation(async (_vault, n) => ({ ...n, revision: 2 }));
+    await open();
+    await typeTitle("digitado agora");
+    expect(save).not.toHaveBeenCalled();
+
+    await flush(["v1"]);
+
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0][1].title).toBe("digitado agora");
+    expect(answered).toHaveBeenCalledExactlyOnceWith("n1");
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(answered.mock.invocationCallOrder[0]);
+  });
+
+  it("answers without saving when there is nothing pending", async () => {
+    const save = vi.spyOn(api, "saveNote");
+    await open();
+    await flush(["v1"]);
+    expect(save).not.toHaveBeenCalled();
+    expect(answered).toHaveBeenCalledExactlyOnceWith("n1");
+  });
+
+  it("answers even when the save fails, so the vault is locked all the same", async () => {
+    vi.spyOn(api, "saveNote").mockRejectedValue("sem espaço em disco");
+    await open();
+    await typeTitle("digitado agora");
+    await flush(["v1"]);
+    expect(answered).toHaveBeenCalledExactlyOnceWith("n1");
+  });
+
+  it("ignores the lock of another vault", async () => {
+    const save = vi.spyOn(api, "saveNote");
+    await open();
+    await typeTitle("digitado agora");
+    await flush(["outro-cofre"]);
+    expect(save).not.toHaveBeenCalled();
+    expect(answered).not.toHaveBeenCalled();
+  });
+});

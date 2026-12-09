@@ -1690,6 +1690,16 @@ impl VaultManager {
         self.unlocked.remove(vault_id);
     }
 
+    /// The vaults `lock_all_encrypted_vaults` would lock now: encrypted and unlocked.
+    pub fn unlocked_encrypted_vault_ids(&self) -> Vec<String> {
+        self.registry
+            .vaults
+            .iter()
+            .filter(|v| v.encrypted && self.unlocked.contains_key(&v.id))
+            .map(|v| v.id.clone())
+            .collect()
+    }
+
     pub fn lock_all_encrypted_vaults(&mut self) -> Vec<String> {
         let encrypted_ids: Vec<String> = self
             .registry

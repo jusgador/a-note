@@ -273,12 +273,27 @@ pub async fn unlock_vault(
     Ok(summary)
 }
 
+/// `sticky::flush_stickies_for_vaults`, off the thread that runs the commands: it blocks while
+/// it waits for the sticky notes to answer.
+async fn flush_stickies_before_lock(app: &AppHandle, vault_ids: Vec<String>) {
+    if vault_ids.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        sticky::flush_stickies_for_vaults(&app, &vault_ids);
+    })
+    .await;
+}
+
 #[tauri::command]
 pub async fn lock_vault(
     app: AppHandle,
     state: State<'_, AppState>,
     vault_id: String,
 ) -> Result<(), String> {
+    // What was typed in a floating sticky note just before is saved first
+    flush_stickies_before_lock(&app, vec![vault_id.clone()]).await;
     state.watcher.unwatch_vault(&vault_id);
     state.background.clear_vault_timers(&vault_id);
     {
@@ -295,6 +310,11 @@ pub async fn lock_all_vaults(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    let about_to_lock = {
+        let mgr = state.manager.lock().map_err(err_str)?;
+        mgr.unlocked_encrypted_vault_ids()
+    };
+    flush_stickies_before_lock(&app, about_to_lock).await;
     let locked_ids = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         mgr.lock_all_encrypted_vaults()

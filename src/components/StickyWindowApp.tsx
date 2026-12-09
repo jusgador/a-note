@@ -285,6 +285,8 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
   }, [persistNow]);
 
   scheduleSaveRef.current = scheduleSave;
+  const persistNowRef = useRef(persistNow);
+  persistNowRef.current = persistNow;
 
   const editorPlaceholder = t(
     "Anote aqui... (Ctrl+V para colar prints)",
@@ -414,6 +416,24 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
     let unNoteDel: (() => void) | undefined;
     let unSettings: (() => void) | undefined;
     let unStickySt: (() => void) | undefined;
+    let unFlush: (() => void) | undefined;
+
+    // The vault is about to be locked, which closes this window at once: what was typed in
+    // the last half second, and not saved yet, is saved now. The lock waits for the answer.
+    api
+      .onStickyFlush(async (vaultIds) => {
+        if (!vaultIds.includes(vaultId)) return;
+        try {
+          const pending =
+            saveTimerRef.current !== null || localEditSeqRef.current !== lastSavedSeqRef.current;
+          if (pending) await persistNowRef.current();
+          else if (activeSaveLoopRef.current) await activeSaveLoopRef.current;
+        } finally {
+          // Answered even when the save failed: the vault is locked all the same
+          void api.stickyFlushed(noteId);
+        }
+      })
+      .then((fn) => (unFlush = fn));
 
     api
       .onNoteUpdated((ev) => {
@@ -475,6 +495,7 @@ export const StickyWindowApp: React.FC<StickyWindowAppProps> = ({
       .then((fn) => (unStickySt = fn));
 
     return () => {
+      unFlush?.();
       unNoteUpd?.();
       unNoteDel?.();
       unSettings?.();

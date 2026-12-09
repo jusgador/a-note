@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
   AttachmentMeta,
@@ -337,6 +337,19 @@ export const api = {
   onSettingsUpdated: async (handler: (settings: AppSettings) => void): Promise<UnlistenFn> => {
     if (!isTauriRuntime()) return () => {};
     return listen<AppSettings>("settings:updated", (e) => handler(e.payload));
+  },
+
+  /**
+   * These vaults are about to be locked: their floating sticky notes save what they still hold
+   * and answer with `stickyFlushed`. The lock waits for the answers, for a short while.
+   */
+  onStickyFlush: async (handler: (vaultIds: string[]) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<string[]>("sticky:flush", (e) => handler(e.payload));
+  },
+  stickyFlushed: async (noteId: string): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    await emit("sticky:flushed", { noteId });
   },
 
   onStickyStateUpdated: async (
