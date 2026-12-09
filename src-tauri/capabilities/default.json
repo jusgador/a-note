@@ -1,11 +1,27 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Cross-platform default permissions for A Note (Windows and Android)",
-  "windows": ["main", "sticky-*"],
+  "description": "What every window may call (Windows and Android): the main window and the floating sticky notes. A sticky note window gets nothing else, so it cannot change passwords, export backups, delete vaults or reach the cloud.",
+  "windows": [
+    "main",
+    "sticky-*"
+  ],
   "permissions": [
     "core:default",
     "dialog:allow-message",
-    "opener:default"
+    "opener:default",
+    "allow-close-sticky-note",
+    "allow-focus-main-note",
+    "allow-get-note",
+    "allow-get-settings",
+    "allow-get-sticky-state",
+    "allow-is-cursor-inside-sticky",
+    "allow-read-blob",
+    "allow-report-user-activity",
+    "allow-save-blob",
+    "allow-save-note",
+    "allow-save-sticky-geometry",
+    "allow-set-sticky-dock-expanded",
+    "allow-update-sticky-state"
   ]
 }

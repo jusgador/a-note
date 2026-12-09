@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod acl_tests;
 mod android_biometric;
 mod android_export;
 mod android_fido2;
