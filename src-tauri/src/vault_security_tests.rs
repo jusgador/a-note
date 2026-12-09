@@ -2069,6 +2069,37 @@ fn the_folder_watcher_also_keeps_a_vault_file_the_key_does_not_open() {
 }
 
 #[test]
+fn a_conflict_copy_the_key_does_not_open_is_kept_under_the_name_the_user_is_warned_about() {
+    let mut v = TestVault::new(Some(OLD_PASSWORD));
+    let ours = v.mgr.get_notes(&v.id).unwrap();
+    let on_disk = v.file();
+    let foreign = file_under_another_key(&v);
+    let conflict = v.dir.join("vault (1).snote");
+    fs::write(&conflict, &foreign).unwrap();
+    assert!(v.mgr.refused_copies(&v.id).is_empty(), "not known to be unreadable before it is tried");
+
+    v.mgr.sync_external_disk_change(&v.id).unwrap();
+    let kept = kept_unreadable(&v);
+    assert_eq!(kept.len(), 1, "the user is told: {:?}", v.mgr.refused_copies(&v.id));
+    assert_eq!(fs::read(v.dir.join(&kept[0])).unwrap(), foreign, "kept exactly as it came");
+    assert!(!conflict.exists());
+    assert_eq!(v.mgr.get_notes(&v.id).unwrap(), ours);
+    assert_eq!(v.file(), on_disk, "our vault file had nothing to do with it");
+
+    // Nothing more happens while the folder stays as it is
+    assert!(v.mgr.sync_external_disk_change(&v.id).unwrap().is_none());
+    assert_eq!(kept_unreadable(&v), kept);
+
+    // A copy saved by a newer app is not unreadable for good: it waits there for the update
+    let newer = file_from_a_newer_app(&v, one_more_note);
+    fs::write(&conflict, &newer).unwrap();
+    let _ = v.mgr.sync_external_disk_change(&v.id);
+    assert_eq!(fs::read(&conflict).unwrap(), newer);
+    assert_eq!(kept_unreadable(&v), kept);
+    assert_eq!(v.mgr.get_notes(&v.id).unwrap(), ours);
+}
+
+#[test]
 fn a_file_cut_short_in_the_folder_is_still_just_replaced() {
     let mut v = TestVault::new(Some(OLD_PASSWORD));
     let whole = v.file();

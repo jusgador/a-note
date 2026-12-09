@@ -1178,7 +1178,7 @@ impl VaultManager {
                     // Another device already saved with a newer app: left as it is
                     ForeignPayload::TooNew => return Err(too_new_error()),
                     ForeignPayload::Unreadable => {
-                        set_aside_unreadable_copy(&vault_file, &disk_hash)?;
+                        set_aside_unreadable_copy(&vault_file, &vault_file, &disk_hash)?;
                         need_write_back = true;
                         disk_changed = true;
                     }
@@ -1204,18 +1204,35 @@ impl VaultManager {
                 if !lower.starts_with("vault") || !lower.ends_with(".snote") {
                     continue;
                 }
-                let Some(conflict_env) = fs::read(&p).ok().and_then(|b| parse_envelope(&b)) else {
+                let Ok(conflict_bytes) = fs::read(&p) else {
                     continue;
                 };
-                if let ForeignPayload::Readable(conflict_payload) =
-                    read_foreign_payload(&conflict_env, uv)
-                {
-                    total.absorb(merge_foreign_copy(uv, &conflict_env, &conflict_payload));
-                    need_write_back = true;
-                    disk_changed = true;
-                    // Archive conflict copy so it isn't re-merged repeatedly
-                    let archived = p.with_extension("snote.merged");
-                    let _ = fs::rename(&p, &archived);
+                let Some(conflict_env) = parse_envelope(&conflict_bytes) else {
+                    continue;
+                };
+                match read_foreign_payload(&conflict_env, uv) {
+                    ForeignPayload::Readable(conflict_payload) => {
+                        total.absorb(merge_foreign_copy(uv, &conflict_env, &conflict_payload));
+                        need_write_back = true;
+                        disk_changed = true;
+                        // Archive conflict copy so it isn't re-merged repeatedly
+                        let archived = p.with_extension("snote.merged");
+                        let _ = fs::rename(&p, &archived);
+                    }
+                    // Nothing in it this device can merge, but it may be all that is left of
+                    // someone's edits. Left under its own name it would be ignored for ever
+                    // without a word: it goes where the user is warned about it, as the vault
+                    // file itself does. If it cannot be moved now, the next pass tries again.
+                    ForeignPayload::Unreadable => {
+                        let _ = set_aside_unreadable_copy(
+                            &vault_file,
+                            &p,
+                            &sha256_hex(&conflict_bytes),
+                        );
+                    }
+                    // An unencrypted copy of an encrypted vault is already reported where it
+                    // is; one saved by a newer app waits for this device to be updated
+                    _ => {}
                 }
             }
         }
@@ -3094,21 +3111,29 @@ pub fn refused_copies_in(dir: &Path, vault_encrypted: bool) -> Vec<String> {
 /// Keeps a refused unencrypted `vault.snote` next to the vault instead of destroying it:
 /// it may come from an outdated device and hold edits the user wants to recover by hand.
 fn set_aside_rejected_copy(vault_file: &Path, disk_hash: &str) -> Result<(), VaultError> {
-    set_aside(vault_file, "rejected", disk_hash)
+    set_aside(vault_file, vault_file, "rejected", disk_hash)
 }
 
 /// Keeps next to the vault a complete `vault.snote` that this vault's key does not open
 /// (`vault.snote.unreadable-*`): damaged on the way, written with another key, or of some other
 /// vault. There is nothing in it this device can merge, but it may be all that is left of
 /// someone's edits, so it is never written over.
-fn set_aside_unreadable_copy(vault_file: &Path, disk_hash: &str) -> Result<(), VaultError> {
-    set_aside(vault_file, "unreadable", disk_hash)
+/// `copy` is that file: the vault file itself, or a conflict copy of it left by the program that
+/// syncs the folder.
+fn set_aside_unreadable_copy(
+    vault_file: &Path,
+    copy: &Path,
+    copy_hash: &str,
+) -> Result<(), VaultError> {
+    set_aside(vault_file, copy, "unreadable", copy_hash)
 }
 
-fn set_aside(vault_file: &Path, why: &str, disk_hash: &str) -> Result<(), VaultError> {
-    let short = &disk_hash[..8.min(disk_hash.len())];
+/// Moves `copy` next to the vault file, under the vault file's name followed by `why` and the
+/// start of the copy's hash: the names `refused_copies_in` reports.
+fn set_aside(vault_file: &Path, copy: &Path, why: &str, copy_hash: &str) -> Result<(), VaultError> {
+    let short = &copy_hash[..8.min(copy_hash.len())];
     fs::rename(
-        vault_file,
+        copy,
         vault_file.with_extension(format!("snote.{}-{}", why, short)),
     )?;
     Ok(())
@@ -3482,7 +3507,7 @@ fn persist_unlocked_vault(vault_dir: &Path, uv: &mut UnlockedVault) -> Result<()
                         // Writing would undo what the newer app saved, as above
                         ForeignPayload::TooNew => return Err(too_new_error()),
                         ForeignPayload::Unreadable => {
-                            set_aside_unreadable_copy(&vault_file, &current_hash)?;
+                            set_aside_unreadable_copy(&vault_file, &vault_file, &current_hash)?;
                         }
                     }
                 }
