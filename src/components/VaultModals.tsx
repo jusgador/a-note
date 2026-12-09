@@ -20,8 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useAndroidBack } from "../androidBack";
-import { api, pickFolderDialog, pickOpenFileDialog } from "../api";
-import { isContentUri, usePickedFileLabel } from "../pickedFile";
+import { api, pickedName } from "../api";
 import { useI18n } from "../i18n";
 import { PasswordStrengthMeter } from "./PasswordStrengthMeter";
 import type {
@@ -29,6 +28,7 @@ import type {
   BackupImportReport,
   BackupManifest,
   CreateVaultResponse,
+  Picked,
   RemoveVaultReport,
   VaultSummary,
 } from "../types";
@@ -50,7 +50,7 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
   // Android's Back closes it, unless it is creating the vault
   useAndroidBack(true, () => (busy ? false : onClose()));
   const [name, setName] = useState(() => t("Pessoal", "Personal"));
-  const [folderPath, setFolderPath] = useState("");
+  const [folder, setFolder] = useState<Picked | null>(null);
   const [mode, setMode] = useState<"password" | "passwordless" | "open">("password");
   const encrypted = mode !== "open";
   const [password, setPassword] = useState("");
@@ -59,13 +59,8 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const handlePickFolder = async () => {
-    const picked = await pickFolderDialog(
-      t(
-        "Escolher pasta para o novo cofre (Local, Drive ou OneDrive)",
-        "Choose folder for the new vault (Local, Drive, or OneDrive)"
-      )
-    );
-    if (picked) setFolderPath(picked);
+    const picked = await api.pickPath("newVaultFolder");
+    if (picked) setFolder(picked);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -95,7 +90,7 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
     try {
       const res = await api.createVault({
         name: name.trim(),
-        folderPath: folderPath.trim() || null,
+        folderToken: folder?.token ?? null,
         encrypted,
         password: mode === "password" ? password : null,
         passwordless: mode === "passwordless",
@@ -163,11 +158,22 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
               <div className="flex gap-2">
                 <input
                   type="text"
-                  value={folderPath}
-                  onChange={(e) => setFolderPath(e.target.value)}
+                  value={folder?.label ?? ""}
+                  readOnly
                   placeholder={`${defaultDir}\\${name.trim() || t("MeuCofre", "MyVault")}`}
                   className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400"
                 />
+                {folder && (
+                  <button
+                    type="button"
+                    onClick={() => setFolder(null)}
+                    title={t("Voltar à pasta padrão", "Back to the default folder")}
+                    aria-label={t("Voltar à pasta padrão", "Back to the default folder")}
+                    className="px-2 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 shrink-0"
+                  >
+                    <X className="w-4 h-4 text-[#57534e]" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handlePickFolder}
@@ -179,8 +185,8 @@ export const CreateVaultModal: React.FC<CreateVaultModalProps> = ({
               </div>
               <p className="text-[11px] text-[#78716c] mt-1">
                 {t(
-                  "Deixe em branco para salvar automaticamente em Documentos\\A Note.",
-                  "Leave blank to save automatically in Documents\\A Note."
+                  "Sem escolher uma pasta, o cofre é salvo em Documentos\\A Note.",
+                  "With no folder chosen, the vault is saved in Documents\\A Note."
                 )}
               </p>
             </div>
@@ -671,27 +677,22 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
   const { t, locale } = useI18n();
   useAndroidBack(true, () => (busy ? false : onClose()));
   const [name, setName] = useState("");
-  const [folderPath, setFolderPath] = useState("");
+  const [folder, setFolder] = useState<Picked | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handlePick = async () => {
-    const picked = await pickFolderDialog(
-      t("Selecione a pasta que contém vault.snote", "Select the folder containing vault.snote")
-    );
+    const picked = await api.pickPath("existingVaultFolder");
     if (picked) {
-      setFolderPath(picked);
-      if (!name.trim()) {
-        const parts = picked.split(/[/\\]/).filter(Boolean);
-        if (parts.length > 0) setName(parts[parts.length - 1]);
-      }
+      setFolder(picked);
+      if (!name.trim()) setName(pickedName(picked));
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!folderPath.trim()) {
+    if (!folder) {
       setError(
         t(
           "Escolha a pasta onde está o arquivo vault.snote.",
@@ -702,7 +703,7 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
     }
     setBusy(true);
     try {
-      const summary = await api.openExistingVault(name.trim(), folderPath.trim());
+      const summary = await api.openExistingVault(name.trim(), folder.token);
       onOpened(summary);
     } catch (err) {
       setError(String(err));
@@ -749,8 +750,8 @@ export const OpenExistingVaultModal: React.FC<OpenExistingVaultModalProps> = ({
             <div className="flex gap-2">
               <input
                 type="text"
-                value={folderPath}
-                onChange={(e) => setFolderPath(e.target.value)}
+                value={folder?.label ?? ""}
+                readOnly
                 placeholder={t(
                   "C:\\Users\\...\\OneDrive\\MeuCofre",
                   "C:\\Users\\...\\OneDrive\\MyVault"
@@ -824,7 +825,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
 }) => {
   const { t, locale } = useI18n();
   const [secret, setSecret] = useState("");
-  const [keyfilePath, setKeyfilePath] = useState<string | null>(null);
+  const [keyfile, setKeyfile] = useState<Picked | null>(null);
   const [busyMode, setBusyMode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -841,17 +842,17 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
     setBusyMode("password");
     try {
       let updated: VaultSummary;
-      if (vault.encrypted && keyfilePath) {
+      if (vault.encrypted && keyfile) {
         updated = await api.unlockVaultWithKeyfile(
           vault.id,
-          keyfilePath,
+          keyfile.token,
           secret.trim() ? secret : null
         );
       } else {
         updated = await api.unlockVault(vault.id, vault.encrypted ? secret : null);
       }
       setSecret("");
-      setKeyfilePath(null);
+      setKeyfile(null);
       onUnlocked(updated);
     } catch (err) {
       setError(String(err));
@@ -862,15 +863,8 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
 
   const handlePickKeyfile = async () => {
     setError(null);
-    const picked = await pickOpenFileDialog(
-      t(
-        "Selecionar Arquivo-Chave (.skey ou arquivo vinculado)",
-        "Select Keyfile (.skey or linked file)"
-      )
-    );
-    if (picked) {
-      setKeyfilePath(picked);
-    }
+    const picked = await api.pickPath("keyfileToRead");
+    if (picked) setKeyfile(picked);
   };
 
   const handleUnlockWindowsHello = async () => {
@@ -900,12 +894,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
   };
 
   const busy = busyMode !== null;
-  const pickedKeyfileLabel = usePickedFileLabel(keyfilePath ?? "");
-  const keyfileBasename = keyfilePath
-    ? isContentUri(keyfilePath)
-      ? pickedKeyfileLabel
-      : keyfilePath.split(/[/\\]/).filter(Boolean).pop() ?? keyfilePath
-    : null;
+  const keyfileBasename = keyfile ? pickedName(keyfile) : null;
 
   return (
     <div className="flex-1 flex items-center justify-center p-6">
@@ -956,7 +945,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
               <>
                 <div>
                   <label className="block text-xs font-semibold mb-1 opacity-85">
-                    {keyfilePath
+                    {keyfile
                       ? has2faKeyfile
                         ? t(
                             "Senha do arquivo-chave (a que foi combinada com ele, não a senha-mestra)",
@@ -978,7 +967,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                     value={secret}
                     onChange={(e) => setSecret(e.target.value)}
                     placeholder={
-                      keyfilePath
+                      keyfile
                         ? t(
                             "Digite a senha combinada com o arquivo (ou deixe vazio se ele não tiver senha)...",
                             "Enter the password combined with the file (or leave blank if it has none)..."
@@ -1007,7 +996,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                       disabled={busy}
                       onClick={() => void handlePickKeyfile()}
                       className={`flex-1 px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border transition ${
-                        keyfilePath
+                        keyfile
                           ? isModern
                             ? "bg-sky-500/25 border-sky-400/50 text-sky-100"
                             : "bg-sky-100 border-sky-400 text-sky-950"
@@ -1023,10 +1012,10 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
                           : t("Usar Arquivo-Chave (.skey)", "Use Keyfile (.skey)")}
                       </span>
                     </button>
-                    {keyfilePath && (
+                    {keyfile && (
                       <button
                         type="button"
-                        onClick={() => setKeyfilePath(null)}
+                        onClick={() => setKeyfile(null)}
                         title={t("Remover arquivo-chave selecionado", "Remove selected keyfile")}
                         className="p-2 rounded-lg bg-black/10 hover:bg-black/20"
                       >
@@ -1085,7 +1074,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
 
             <button
               type="submit"
-              disabled={busy || (vault.encrypted && !secret.trim() && !keyfilePath)}
+              disabled={busy || (vault.encrypted && !secret.trim() && !keyfile)}
               className={`w-full py-2.5 rounded-lg text-xs font-bold transition shadow-sm disabled:opacity-50 ${
                 isModern
                   ? "bg-gradient-to-r from-cyan-500 to-indigo-500 text-white"
@@ -1094,7 +1083,7 @@ export const UnlockVaultView: React.FC<UnlockVaultViewProps> = ({
             >
               {busyMode === "password"
                 ? t("Derivando chave (Argon2id)...", "Deriving key (Argon2id)...")
-                : keyfilePath
+                : keyfile
                 ? t("Destravar com Arquivo-Chave", "Unlock with Keyfile")
                 : t("Destravar Cofre", "Unlock Vault")}
             </button>
@@ -1168,24 +1157,20 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
   const { t, locale } = useI18n();
   // Android's Back closes it, unless it is restoring
   useAndroidBack(true, () => (busy ? false : onClose()));
-  const [backupPath, setBackupPath] = useState("");
-  const backupLabel = usePickedFileLabel(backupPath);
+  const [backup, setBackup] = useState<Picked | null>(null);
   const [manifest, setManifest] = useState<BackupManifest | null>(null);
   const [customName, setCustomName] = useState("");
-  const [targetFolder, setTargetFolder] = useState("");
+  const [targetFolder, setTargetFolder] = useState<Picked | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handlePickBackup = async () => {
     setError(null);
-    const picked = await pickOpenFileDialog(
-      t("Selecionar arquivo de backup (.sbackup)", "Select backup file (.sbackup)"),
-      [{ name: t("Backup A Note (.sbackup)", "A Note Backup (.sbackup)"), extensions: ["sbackup"] }]
-    );
+    const picked = await api.pickPath("backupToRead");
     if (!picked) return;
-    setBackupPath(picked);
+    setBackup(picked);
     try {
-      const m = await api.inspectVaultBackup(picked);
+      const m = await api.inspectVaultBackup(picked.token);
       setManifest(m);
       setCustomName(m.vaultName);
     } catch (err) {
@@ -1195,18 +1180,13 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
   };
 
   const handlePickFolder = async () => {
-    const picked = await pickFolderDialog(
-      t(
-        "Escolher pasta vazia de destino para restaurar o cofre",
-        "Choose an empty destination folder to restore the vault"
-      )
-    );
+    const picked = await api.pickPath("restoreFolder");
     if (picked) setTargetFolder(picked);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!backupPath.trim()) {
+    if (!backup) {
       setError(t("Selecione um arquivo .sbackup primeiro.", "Please select a .sbackup file first."));
       return;
     }
@@ -1214,8 +1194,8 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
     setError(null);
     try {
       const report = await api.importVaultBackup({
-        backupPath: backupPath.trim(),
-        targetFolder: targetFolder.trim() || null,
+        backupToken: backup.token,
+        targetFolderToken: targetFolder?.token ?? null,
         customName: customName.trim() || null,
       });
       onRestored(report);
@@ -1261,7 +1241,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
             <div className="flex gap-2">
               <input
                 type="text"
-                value={backupLabel}
+                value={backup?.label ?? ""}
                 readOnly
                 placeholder={t("Selecione um arquivo .sbackup...", "Select a .sbackup file...")}
                 className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono"
@@ -1317,11 +1297,22 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
               <div className="flex gap-2">
                 <input
                   type="text"
-                  value={targetFolder}
-                  onChange={(e) => setTargetFolder(e.target.value)}
+                  value={targetFolder?.label ?? ""}
+                  readOnly
                   placeholder={`${defaultDir}\\${customName.trim() || t("Restaurado", "Restored")}`}
                   className="flex-1 px-3 py-2 rounded-lg bg-white border border-[#d6cfc2] text-xs font-mono"
                 />
+                {targetFolder && (
+                  <button
+                    type="button"
+                    onClick={() => setTargetFolder(null)}
+                    title={t("Voltar à pasta padrão", "Back to the default folder")}
+                    aria-label={t("Voltar à pasta padrão", "Back to the default folder")}
+                    className="px-2 py-2 rounded-lg bg-white border border-[#d6cfc2] hover:bg-amber-50 shrink-0"
+                  >
+                    <X className="w-4 h-4 text-[#57534e]" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handlePickFolder()}
@@ -1350,7 +1341,7 @@ export const ImportBackupModal: React.FC<ImportBackupModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={busy || !backupPath}
+              disabled={busy || !backup}
               className="px-4 py-2 rounded-lg text-xs font-bold bg-[#eab308] hover:bg-[#ca8a04] text-[#422006] disabled:opacity-50"
             >
               {busy ? t("Restaurando...", "Restoring...") : t("Restaurar Cofre", "Restore Vault")}

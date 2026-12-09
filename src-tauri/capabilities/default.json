@@ -5,7 +5,7 @@
   "windows": ["main", "sticky-*"],
   "permissions": [
     "core:default",
-    "dialog:default",
+    "dialog:allow-message",
     "opener:default"
   ]
 }

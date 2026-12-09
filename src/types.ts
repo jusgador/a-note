@@ -272,6 +272,16 @@ export interface VaultSummary {
 }
 
 /**
+ * A file or folder the user picked in a dialog opened by the Rust side, which keeps the path:
+ * the page hands `token` back to the command that uses it and shows `label` (the path on a
+ * computer, the file's name on Android).
+ */
+export interface Picked {
+  token: string;
+  label: string;
+}
+
+/**
  * What bringing in the notes of an unencrypted copy the app refused would do, or did. Nothing
  * in the vault is ever replaced or deleted by it.
  */

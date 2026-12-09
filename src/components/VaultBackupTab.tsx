@@ -1,6 +1,6 @@
 import React from "react";
 import { Archive, HardDriveDownload, HardDriveUpload } from "lucide-react";
-import { api, formatBytes, pickSaveFileDialog } from "../api";
+import { api, formatBytes } from "../api";
 import { useI18n } from "../i18n";
 import type { VaultSummary } from "../types";
 import { FeedbackBox, MAIN_BUTTON, PLAIN_BUTTON, SECTION_TITLE, useActionRunner } from "./settingsUi";
@@ -19,14 +19,10 @@ export const VaultBackupTab: React.FC<VaultBackupTabProps> = ({ vault, onOpenImp
   const handleExport = async () => {
     const slug = vault.name.replace(/[^a-zA-Z0-9_-]/g, "_") || t("cofre", "vault");
     const dateStamp = new Date().toISOString().slice(0, 10);
-    const dest = await pickSaveFileDialog(
-      t(`Exportar backup de "${vault.name}"`, `Export backup of "${vault.name}"`),
-      `${slug}_${dateStamp}.sbackup`,
-      [{ name: t("Backup A Note (.sbackup)", "A Note Backup (.sbackup)"), extensions: ["sbackup"] }]
-    );
+    const dest = await api.pickPath("backupToSave", `${slug}_${dateStamp}.sbackup`);
     if (!dest) return;
     await run("export", async () => {
-      const rep = await api.exportVaultBackup(vault.id, dest);
+      const rep = await api.exportVaultBackup(vault.id, dest.token);
       return t(
         `Backup exportado (${formatBytes(rep.totalBytes)}, ${rep.blobCount} anexo(s)) em: ${rep.backupPath}`,
         `Backup exported (${formatBytes(rep.totalBytes)}, ${rep.blobCount} attachment(s)) to: ${rep.backupPath}`

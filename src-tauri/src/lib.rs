@@ -176,6 +176,7 @@ pub fn run() {
             last_main_geometry: Mutex::new(None),
             pending_main_action: Mutex::new(None),
             lan: lan::LanRuntime::default(),
+            picks: picked_file::Picks::default(),
         });
 
         // Start Rust background service (inactivity auto-lock + periodic & on-save cloud sync)
@@ -372,7 +373,7 @@ pub fn run() {
             commands::get_auth_capabilities,
             commands::list_vault_key_slots,
             commands::generate_keyfile,
-            commands::picked_file_name,
+            commands::pick_path,
             commands::add_keyfile_slot,
             commands::unlock_vault_with_keyfile,
             commands::enroll_windows_hello_slot,

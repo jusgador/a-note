@@ -5,9 +5,112 @@
 //! which `std::fs` cannot open: there the picked file is copied into a private folder of the app
 //! (`PickedFile.kt`) for reading, or written there first and then copied into the picked
 //! document. The copy is removed as soon as it is no longer needed.
+//!
+//! The dialog is opened by this side of the app (`commands::pick_path`), never by the page, and
+//! what the user picked stays here (`Picks`): the page gets a token and a name to show. No
+//! command takes a path from the page, so a script running in a window cannot have a keyfile
+//! or a backup written over a file of its choice, nor a vault created or read where it says.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// What a pick is for. A token only works with the commands that take that kind of pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PickPurpose {
+    /// Folder for a vault about to be created.
+    NewVaultFolder,
+    /// Folder that already holds a `vault.snote`.
+    ExistingVaultFolder,
+    /// Folder a backup is restored into.
+    RestoreFolder,
+    KeyfileToRead,
+    /// A keyfile about to be generated: once written, it can also be read.
+    KeyfileToSave,
+    BackupToRead,
+    BackupToSave,
+}
+
+impl PickPurpose {
+    pub fn is_folder(self) -> bool {
+        matches!(
+            self,
+            Self::NewVaultFolder | Self::ExistingVaultFolder | Self::RestoreFolder
+        )
+    }
+
+    pub fn is_save(self) -> bool {
+        matches!(self, Self::KeyfileToSave | Self::BackupToSave)
+    }
+}
+
+/// What the page gets for a pick: the token to hand back, and what to show the user (the path
+/// on a computer, the file's name for an Android address).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Picked {
+    pub token: String,
+    pub label: String,
+}
+
+/// The files and folders the user picked since the app started, most recent last. Kept in
+/// memory only; the oldest go when there are more than `MAX_HELD`.
+#[derive(Default)]
+pub struct Picks {
+    held: Mutex<VecDeque<Held>>,
+}
+
+struct Held {
+    token: String,
+    purpose: PickPurpose,
+    /// A path, or on Android a `content://` address.
+    target: String,
+}
+
+const MAX_HELD: usize = 32;
+
+impl Picks {
+    /// Keeps what the dialog answered and returns what the page may know of it.
+    pub fn hold(&self, purpose: PickPurpose, target: String) -> Picked {
+        let picked = Picked {
+            token: uuid::Uuid::new_v4().to_string(),
+            label: if is_content_uri(&target) {
+                display_name(&target)
+            } else {
+                target.clone()
+            },
+        };
+        if let Ok(mut held) = self.held.lock() {
+            held.push_back(Held {
+                token: picked.token.clone(),
+                purpose,
+                target,
+            });
+            while held.len() > MAX_HELD {
+                held.pop_front();
+            }
+        }
+        picked
+    }
+
+    /// The path or address behind `token`, if it was picked for one of `purposes`. A token
+    /// keeps working until the app closes: the same keyfile serves several unlock attempts.
+    pub fn target(&self, token: &str, purposes: &[PickPurpose]) -> Result<String, String> {
+        let held = self.held.lock().map_err(|e| e.to_string())?;
+        held.iter()
+            .find(|h| h.token == token && purposes.contains(&h.purpose))
+            .map(|h| h.target.clone())
+            .ok_or_else(|| {
+                crate::i18n::tr(
+                    "Escolha o arquivo ou a pasta de novo.",
+                    "Choose the file or folder again.",
+                )
+                .to_string()
+            })
+    }
+}
 
 /// Whether `picked` is an Android document address rather than a path.
 pub fn is_content_uri(picked: &str) -> bool {
@@ -83,7 +186,7 @@ pub fn display_name(picked: &str) -> String {
 }
 
 /// A name usable as one file name: no folders, nothing hidden, never empty.
-fn safe_file_name(name: &str) -> String {
+pub(crate) fn safe_file_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| {
@@ -262,6 +365,45 @@ mod tests {
         assert_eq!(safe_file_name(".oculto"), "oculto");
         assert_eq!(safe_file_name("  "), "file");
         assert_eq!(safe_file_name(".."), "file");
+    }
+
+    #[test]
+    fn a_pick_is_found_only_by_its_token_and_for_what_it_was_picked() {
+        let picks = Picks::default();
+        let folder = picks.hold(PickPurpose::NewVaultFolder, "D:\\Cofres\\Novo".into());
+        let backup = picks.hold(PickPurpose::BackupToSave, "D:\\Backups\\a.sbackup".into());
+        assert_eq!(folder.label, "D:\\Cofres\\Novo");
+        assert_ne!(folder.token, backup.token);
+
+        assert_eq!(
+            picks.target(&folder.token, &[PickPurpose::NewVaultFolder]).unwrap(),
+            "D:\\Cofres\\Novo"
+        );
+        // More than once: the token is not spent by being used
+        assert!(picks.target(&folder.token, &[PickPurpose::NewVaultFolder]).is_ok());
+
+        // A folder picked for a new vault is not a place to write a backup or a keyfile
+        assert!(picks
+            .target(&folder.token, &[PickPurpose::BackupToSave, PickPurpose::KeyfileToSave])
+            .is_err());
+        assert!(picks.target(&backup.token, &[PickPurpose::KeyfileToSave]).is_err());
+
+        // What the page could try instead of a token
+        for forged in ["", "D:\\Backups\\a.sbackup", "C:\\Windows\\win.ini", "../x"] {
+            assert!(picks.target(forged, &[PickPurpose::BackupToSave]).is_err(), "{forged}");
+        }
+    }
+
+    #[test]
+    fn only_the_most_recent_picks_are_kept() {
+        let picks = Picks::default();
+        let first = picks.hold(PickPurpose::KeyfileToRead, "primeiro".into());
+        let mut last = first.clone();
+        for i in 0..MAX_HELD {
+            last = picks.hold(PickPurpose::KeyfileToRead, format!("arquivo {i}"));
+        }
+        assert!(picks.target(&first.token, &[PickPurpose::KeyfileToRead]).is_err());
+        assert!(picks.target(&last.token, &[PickPurpose::KeyfileToRead]).is_ok());
     }
 
     #[test]

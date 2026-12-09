@@ -13,13 +13,12 @@ import {
   Trash2,
   Usb,
 } from "lucide-react";
-import { api, pickOpenFileDialog, pickSaveFileDialog } from "../api";
+import { api } from "../api";
 import { useI18n } from "../i18n";
 import { confirmDialog } from "../dialogs";
-import { isContentUri, pickedFileLabel, usePickedFileLabel } from "../pickedFile";
 import { PasswordStrengthMeter } from "./PasswordStrengthMeter";
 import { DETAILS, DETAILS_SUMMARY, SECTION_TITLE } from "./settingsUi";
-import type { AuthCapabilities, KeySlotInfo, KeySlotKind, VaultSummary } from "../types";
+import type { AuthCapabilities, KeySlotInfo, KeySlotKind, Picked, VaultSummary } from "../types";
 
 interface ProtectionTabProps {
   /** The open vault; `null` when there is none. A locked one shows only what is for all vaults. */
@@ -94,8 +93,7 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
   const [slotBusy, setSlotBusy] = useState<string | null>(null);
 
   // Keyfile form
-  const [keyfilePath, setKeyfilePath] = useState("");
-  const keyfilePathLabel = usePickedFileLabel(keyfilePath);
+  const [keyfile, setKeyfile] = useState<Picked | null>(null);
   const [keyfileLabel, setKeyfileLabel] = useState("");
   const [keyfile2fa, setKeyfile2fa] = useState(false);
   const [fidoRequirePin, setFidoRequirePin] = useState(true);
@@ -331,16 +329,12 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
     setSlotErr(null);
     setSlotMsg(null);
     const defaultName = `${open?.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "anote"}_${t("chave", "key")}.skey`;
-    const dest = await pickSaveFileDialog(
-      t("Salvar novo arquivo-chave (.skey)", "Save new keyfile (.skey)"),
-      defaultName,
-      [{ name: t("Arquivo-chave A Note", "A Note Keyfile"), extensions: ["skey"] }]
-    );
+    const dest = await api.pickPath("keyfileToSave", defaultName);
     if (!dest) return;
     try {
-      const savedPath = await api.generateKeyfile(dest);
-      const savedLabel = await pickedFileLabel(savedPath);
-      setKeyfilePath(savedPath);
+      await api.generateKeyfile(dest.token);
+      const savedLabel = dest.label;
+      setKeyfile(dest);
       if (!keyfileLabel.trim()) setKeyfileLabel(t("Chave .skey gerada", "Generated .skey key"));
       setSlotMsg(
         t(
@@ -354,10 +348,8 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
   };
 
   const handlePickExistingKeyfile = async () => {
-    const picked = await pickOpenFileDialog(
-      t("Escolher arquivo-chave (.skey ou qualquer arquivo)", "Choose keyfile (.skey or any file)")
-    );
-    if (picked) setKeyfilePath(picked);
+    const picked = await api.pickPath("keyfileToRead");
+    if (picked) setKeyfile(picked);
   };
 
   const handleAddKeyfileSlot = async (e: React.FormEvent) => {
@@ -365,7 +357,7 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
     if (!open) return;
     setSlotErr(null);
     setSlotMsg(null);
-    if (!keyfilePath.trim()) {
+    if (!keyfile) {
       setSlotErr(
         t("Gere um novo .skey ou escolha um arquivo primeiro.", "Generate a new .skey or choose a file first.")
       );
@@ -384,7 +376,7 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
     try {
       const info = await api.addKeyfileSlot({
         vaultId: open.id,
-        keyfilePath: keyfilePath.trim(),
+        keyfileToken: keyfile.token,
         label: keyfileLabel.trim() || t("Arquivo-chave", "Keyfile"),
         passwordFor2fa: keyfile2fa ? keyfilePwd : null,
       });
@@ -394,7 +386,7 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
           `Keyfile "${info.label}" added. Keep the file in a safe place.`
         )
       );
-      setKeyfilePath("");
+      setKeyfile(null);
       setKeyfileLabel("");
       setKeyfilePwd("");
       setKeyfile2fa(false);
@@ -882,10 +874,9 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
-                value={isContentUri(keyfilePath) ? keyfilePathLabel : keyfilePath}
-                readOnly={isContentUri(keyfilePath)}
-                onChange={(e) => setKeyfilePath(e.target.value)}
-                placeholder={t("Caminho do arquivo-chave", "Keyfile path")}
+                value={keyfile?.label ?? ""}
+                readOnly
+                placeholder={t("Gere ou escolha um arquivo-chave", "Generate or choose a keyfile")}
                 className="px-2.5 py-1.5 rounded-md border border-[#d6cfc2] text-[11px] font-mono"
               />
               <input
@@ -929,7 +920,7 @@ export const ProtectionTab: React.FC<ProtectionTabProps> = ({
             )}
             <button
               type="submit"
-              disabled={slotBusy !== null || !keyfilePath.trim()}
+              disabled={slotBusy !== null || !keyfile}
               className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold disabled:opacity-45"
             >
               {slotBusy === "keyfile" ? t("Cadastrando...", "Adding...") : t("Cadastrar arquivo-chave", "Add keyfile")}

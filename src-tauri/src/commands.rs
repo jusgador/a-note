@@ -20,6 +20,7 @@ use crate::models::{
 };
 use crate::shortcuts;
 use crate::sticky;
+use crate::picked_file::{PickPurpose, Picked};
 use crate::vault::{self, NewVaultProtection, VaultManager};
 use crate::watcher::VaultWatcherManager;
 
@@ -36,6 +37,8 @@ pub struct AppState {
     pub last_main_geometry: Mutex<Option<MainWindowGeometry>>,
     pub pending_main_action: Mutex<Option<PendingMainAction>>,
     pub lan: crate::lan::LanRuntime,
+    /// Files and folders the user picked in a dialog opened by `pick_path`.
+    pub picks: picked_file::Picks,
 }
 
 fn err_str<E: std::fmt::Display>(e: E) -> String {
@@ -133,11 +136,16 @@ pub fn create_vault(
     app: AppHandle,
     state: State<AppState>,
     name: String,
-    folder_path: Option<String>,
+    folder_token: Option<String>,
     encrypted: bool,
     password: Option<String>,
     passwordless: Option<bool>,
 ) -> Result<CreateVaultResponse, String> {
+    // No folder: the default one. A folder: only one the user picked in `pick_path`
+    let folder_path = folder_token
+        .filter(|token| !token.is_empty())
+        .map(|token| state.picks.target(&token, &[PickPurpose::NewVaultFolder]))
+        .transpose()?;
     // Asked for explicitly, never inferred from a missing password
     let protection = match (encrypted, passwordless.unwrap_or(false)) {
         (false, _) => NewVaultProtection::Open,
@@ -158,8 +166,11 @@ pub async fn open_existing_vault(
     app: AppHandle,
     state: State<'_, AppState>,
     name: String,
-    folder_path: String,
+    folder_token: String,
 ) -> Result<VaultSummary, String> {
+    let folder_path = state
+        .picks
+        .target(&folder_token, &[PickPurpose::ExistingVaultFolder])?;
     let summary = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
         mgr.register_existing_vault(name, folder_path)
@@ -948,8 +959,9 @@ pub async fn focus_main_note(
 pub fn export_vault_backup(
     state: State<AppState>,
     vault_id: String,
-    dest_path: String,
+    dest_token: String,
 ) -> Result<BackupExportReport, String> {
+    let dest_path = state.picks.target(&dest_token, &[PickPurpose::BackupToSave])?;
     let mgr = state.manager.lock().map_err(err_str)?;
     let mut report = picked_file::write_output(&dest_path, |path| {
         mgr.export_backup(&vault_id, path).map_err(err_str)
@@ -961,7 +973,11 @@ pub fn export_vault_backup(
 }
 
 #[tauri::command(async)]
-pub fn inspect_vault_backup(backup_path: String) -> Result<BackupManifest, String> {
+pub fn inspect_vault_backup(
+    state: State<AppState>,
+    backup_token: String,
+) -> Result<BackupManifest, String> {
+    let backup_path = state.picks.target(&backup_token, &[PickPurpose::BackupToRead])?;
     let input = picked_file::open_input(&backup_path)?;
     backup::inspect_sbackup(input.path()).map_err(err_str)
 }
@@ -970,10 +986,15 @@ pub fn inspect_vault_backup(backup_path: String) -> Result<BackupManifest, Strin
 pub async fn import_vault_backup(
     app: AppHandle,
     state: State<'_, AppState>,
-    backup_path: String,
-    target_folder: Option<String>,
+    backup_token: String,
+    target_folder_token: Option<String>,
     custom_name: Option<String>,
 ) -> Result<BackupImportReport, String> {
+    let backup_path = state.picks.target(&backup_token, &[PickPurpose::BackupToRead])?;
+    let target_folder = target_folder_token
+        .filter(|token| !token.is_empty())
+        .map(|token| state.picks.target(&token, &[PickPurpose::RestoreFolder]))
+        .transpose()?;
     let input = picked_file::open_input(&backup_path)?;
     let report = {
         let mut mgr = state.manager.lock().map_err(err_str)?;
@@ -1135,25 +1156,126 @@ pub fn list_vault_key_slots(
 /// Returns what the interface keeps as the keyfile's location: the path, or on Android the
 /// `content://` address it was saved to.
 #[tauri::command(async)]
-pub fn generate_keyfile(dest_path: String) -> Result<String, String> {
+pub fn generate_keyfile(state: State<AppState>, dest_token: String) -> Result<(), String> {
+    let dest_path = state.picks.target(&dest_token, &[PickPurpose::KeyfileToSave])?;
     picked_file::write_output(&dest_path, keyslots::generate_keyfile_to_path)?;
-    Ok(dest_path)
+    Ok(())
 }
 
-/// The name to show for a picked file: on Android the dialog gives an address, not a path.
+/// Opens the system dialog for the user to pick a file or a folder, keeps the answer on this
+/// side (`picked_file::Picks`) and gives the page a token for it. It is the only way a path
+/// reaches the commands that read or write outside the vaults: the page never names one.
+/// `suggested_name` is only a file name to offer in a "Save as" dialog.
 #[tauri::command(async)]
-pub fn picked_file_name(path: String) -> String {
-    picked_file::display_name(&path)
+pub fn pick_path(
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+    purpose: PickPurpose,
+    suggested_name: Option<String>,
+) -> Result<Option<Picked>, String> {
+    use tauri_plugin_dialog::{DialogExt, FilePath};
+    let tr = crate::i18n::tr;
+
+    let (title, filter): (&str, Option<(&str, &str)>) = match purpose {
+        PickPurpose::NewVaultFolder => (
+            tr(
+                "Escolher pasta para o novo cofre (Local, Drive ou OneDrive)",
+                "Choose folder for the new vault (Local, Drive, or OneDrive)",
+            ),
+            None,
+        ),
+        PickPurpose::ExistingVaultFolder => (
+            tr(
+                "Selecione a pasta que contém vault.snote",
+                "Select the folder containing vault.snote",
+            ),
+            None,
+        ),
+        PickPurpose::RestoreFolder => (
+            tr(
+                "Escolher pasta vazia de destino para restaurar o cofre",
+                "Choose an empty destination folder to restore the vault",
+            ),
+            None,
+        ),
+        PickPurpose::KeyfileToRead => (
+            tr(
+                "Selecionar arquivo-chave (.skey ou qualquer arquivo)",
+                "Select keyfile (.skey or any file)",
+            ),
+            None,
+        ),
+        PickPurpose::KeyfileToSave => (
+            tr("Salvar novo arquivo-chave (.skey)", "Save new keyfile (.skey)"),
+            Some((tr("Arquivo-chave A Note", "A Note Keyfile"), "skey")),
+        ),
+        PickPurpose::BackupToRead => (
+            tr(
+                "Selecionar arquivo de backup (.sbackup)",
+                "Select backup file (.sbackup)",
+            ),
+            Some((tr("Backup A Note (.sbackup)", "A Note Backup (.sbackup)"), "sbackup")),
+        ),
+        PickPurpose::BackupToSave => (
+            tr("Exportar backup (.sbackup)", "Export backup (.sbackup)"),
+            Some((tr("Backup A Note (.sbackup)", "A Note Backup (.sbackup)"), "sbackup")),
+        ),
+    };
+
+    let mut dialog = window.dialog().file().set_title(title);
+    #[cfg(desktop)]
+    {
+        dialog = dialog.set_parent(&window);
+    }
+    if let Some((name, extension)) = filter {
+        dialog = dialog.add_filter(name, &[extension]);
+    }
+    let answer = if purpose.is_folder() {
+        #[cfg(desktop)]
+        {
+            dialog.blocking_pick_folder()
+        }
+        #[cfg(not(desktop))]
+        {
+            let _ = dialog;
+            return Err(tr(
+                "Neste aparelho os cofres ficam no armazenamento interno do app.",
+                "On this device vaults are kept in the app's internal storage.",
+            )
+            .into());
+        }
+    } else if purpose.is_save() {
+        if let Some(name) = suggested_name.filter(|n| !n.trim().is_empty()) {
+            // Only ever a file name: where it goes is chosen in the dialog
+            dialog = dialog.set_file_name(picked_file::safe_file_name(&name));
+        }
+        dialog.blocking_save_file()
+    } else {
+        dialog.blocking_pick_file()
+    };
+
+    Ok(answer.map(|picked| {
+        let target = match picked {
+            FilePath::Url(url) => url.to_string(),
+            FilePath::Path(path) => path.to_string_lossy().to_string(),
+        };
+        state.picks.hold(purpose, target)
+    }))
 }
 
 #[tauri::command]
 pub async fn add_keyfile_slot(
     state: State<'_, AppState>,
     vault_id: String,
-    keyfile_path: String,
+    keyfile_token: String,
     label: String,
     password_for_2fa: Option<String>,
 ) -> Result<KeySlotInfo, String> {
+    // A keyfile just generated here is picked "to save"; it is then read like any other
+    let keyfile_path = state.picks.target(
+        &keyfile_token,
+        &[PickPurpose::KeyfileToRead, PickPurpose::KeyfileToSave],
+    )?;
     let dek = {
         let mgr = state.manager.lock().map_err(err_str)?;
         mgr.get_vault_dek_clone(&vault_id).map_err(err_str)?
@@ -1174,9 +1296,13 @@ pub async fn unlock_vault_with_keyfile(
     app: AppHandle,
     state: State<'_, AppState>,
     vault_id: String,
-    keyfile_path: String,
+    keyfile_token: String,
     password: Option<String>,
 ) -> Result<VaultSummary, String> {
+    let keyfile_path = state.picks.target(
+        &keyfile_token,
+        &[PickPurpose::KeyfileToRead, PickPurpose::KeyfileToSave],
+    )?;
     let (envelope, disk_hash) = {
         let mgr = state.manager.lock().map_err(err_str)?;
         mgr.read_vault_envelope_with_hash(&vault_id)
@@ -1559,7 +1685,6 @@ pub async fn cloud_import_vault(
     provider: CloudProvider,
     folder_id: String,
     folder_name: String,
-    local_folder: Option<String>,
     custom_name: Option<String>,
 ) -> Result<VaultSummary, String> {
     let (oauth, known_vaults, used_paths) = {
@@ -1580,10 +1705,8 @@ pub async fn cloud_import_vault(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| folder_name.clone());
 
-    let target_dir = match local_folder {
-        Some(p) if !p.trim().is_empty() => PathBuf::from(p.trim()),
-        _ => import_target_dir(&display_name, &used_paths, crate::i18n::tr("Nuvem", "Cloud")),
-    };
+    let target_dir =
+        import_target_dir(&display_name, &used_paths, crate::i18n::tr("Nuvem", "Cloud"));
 
     let files = cloud::CloudFiles::connect(&provider, &oauth).await?;
     let imported = cloud::download_cloud_vault_to_dir(&files, &folder_id, &target_dir, |id| {

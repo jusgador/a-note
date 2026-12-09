@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
@@ -23,6 +22,7 @@ import type {
   NoteDeletedEvent,
   NoteUpdatedEvent,
   PendingMainAction,
+  Picked,
   RefusedCopyNotes,
   RemoveVaultReport,
   ReplaceVaultKeyResponse,
@@ -38,45 +38,31 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export async function pickFolderDialog(title = "Escolher pasta do cofre"): Promise<string | null> {
-  if (!isTauriRuntime()) return null;
-  const selected = await open({
-    directory: true,
-    multiple: false,
-    title,
-  });
-  return typeof selected === "string" ? selected : null;
-}
+/** What a file or folder is picked for; a pick only works with the commands of its purpose. */
+export type PickPurpose =
+  | "newVaultFolder"
+  | "existingVaultFolder"
+  | "restoreFolder"
+  | "keyfileToRead"
+  | "keyfileToSave"
+  | "backupToRead"
+  | "backupToSave";
 
-export async function pickOpenFileDialog(
-  title: string,
-  filters?: { name: string; extensions: string[] }[]
-): Promise<string | null> {
-  if (!isTauriRuntime()) return null;
-  const selected = await open({
-    directory: false,
-    multiple: false,
-    title,
-    filters,
-  });
-  return typeof selected === "string" ? selected : null;
-}
-
-export async function pickSaveFileDialog(
-  title: string,
-  defaultPath?: string,
-  filters?: { name: string; extensions: string[] }[]
-): Promise<string | null> {
-  if (!isTauriRuntime()) return null;
-  const selected = await save({
-    title,
-    defaultPath,
-    filters,
-  });
-  return typeof selected === "string" ? selected : null;
+/** The last part of a picked path, to show where only the name fits. */
+export function pickedName(picked: Picked): string {
+  return picked.label.split(/[/\\]/).filter(Boolean).pop() ?? picked.label;
 }
 
 export const api = {
+  /**
+   * Asks the user for a file or a folder. The system dialog is opened by the Rust side, which
+   * keeps the answer: the page gets a token to hand back and a label to show, and never names
+   * a path itself. `suggestedName` is only the file name offered in a "Save as" dialog.
+   */
+  pickPath: async (purpose: PickPurpose, suggestedName?: string): Promise<Picked | null> => {
+    if (!isTauriRuntime()) return null;
+    return invoke<Picked | null>("pick_path", { purpose, suggestedName: suggestedName ?? null });
+  },
   isMobilePlatform: () => invoke<boolean>("is_mobile_platform").catch(() => false),
   getDefaultVaultsDir: () => invoke<string>("get_default_vaults_dir"),
   listVaults: () => invoke<VaultSummary[]>("list_vaults"),
@@ -88,7 +74,8 @@ export const api = {
     invoke<PendingMainAction | null>("take_pending_main_action").catch(() => null),
   createVault: (params: {
     name: string;
-    folderPath?: string | null;
+    /** From `pickPath("newVaultFolder")`; none for the default folder. */
+    folderToken?: string | null;
     encrypted: boolean;
     password?: string | null;
     /** Encrypted with no password slot: only the recovery key, until other methods are added. */
@@ -96,13 +83,13 @@ export const api = {
   }) =>
     invoke<CreateVaultResponse>("create_vault", {
       name: params.name,
-      folderPath: params.folderPath ?? null,
+      folderToken: params.folderToken ?? null,
       encrypted: params.encrypted,
       password: params.password ?? null,
       passwordless: params.passwordless ?? false,
     }),
-  openExistingVault: (name: string, folderPath: string) =>
-    invoke<VaultSummary>("open_existing_vault", { name, folderPath }),
+  openExistingVault: (name: string, folderToken: string) =>
+    invoke<VaultSummary>("open_existing_vault", { name, folderToken }),
   removeVault: (params: {
     vaultId: string;
     deleteLocalFiles?: boolean;
@@ -199,18 +186,18 @@ export const api = {
     invoke<void>("focus_main_note", { vaultId, noteId }),
 
   // Phase 3: Backup (.sbackup)
-  exportVaultBackup: (vaultId: string, destPath: string) =>
-    invoke<BackupExportReport>("export_vault_backup", { vaultId, destPath }),
-  inspectVaultBackup: (backupPath: string) =>
-    invoke<BackupManifest>("inspect_vault_backup", { backupPath }),
+  exportVaultBackup: (vaultId: string, destToken: string) =>
+    invoke<BackupExportReport>("export_vault_backup", { vaultId, destToken }),
+  inspectVaultBackup: (backupToken: string) =>
+    invoke<BackupManifest>("inspect_vault_backup", { backupToken }),
   importVaultBackup: (params: {
-    backupPath: string;
-    targetFolder?: string | null;
+    backupToken: string;
+    targetFolderToken?: string | null;
     customName?: string | null;
   }) =>
     invoke<BackupImportReport>("import_vault_backup", {
-      backupPath: params.backupPath,
-      targetFolder: params.targetFolder ?? null,
+      backupToken: params.backupToken,
+      targetFolderToken: params.targetFolderToken ?? null,
       customName: params.customName ?? null,
     }),
 
@@ -228,23 +215,23 @@ export const api = {
   getAuthCapabilities: () => invoke<AuthCapabilities>("get_auth_capabilities"),
   listVaultKeySlots: (vaultId: string) =>
     invoke<KeySlotInfo[]>("list_vault_key_slots", { vaultId }),
-  generateKeyfile: (destPath: string) => invoke<string>("generate_keyfile", { destPath }),
+  generateKeyfile: (destToken: string) => invoke<void>("generate_keyfile", { destToken }),
   addKeyfileSlot: (params: {
     vaultId: string;
-    keyfilePath: string;
+    keyfileToken: string;
     label: string;
     passwordFor2fa?: string | null;
   }) =>
     invoke<KeySlotInfo>("add_keyfile_slot", {
       vaultId: params.vaultId,
-      keyfilePath: params.keyfilePath,
+      keyfileToken: params.keyfileToken,
       label: params.label,
       passwordFor2fa: params.passwordFor2fa ?? null,
     }),
-  unlockVaultWithKeyfile: (vaultId: string, keyfilePath: string, password?: string | null) =>
+  unlockVaultWithKeyfile: (vaultId: string, keyfileToken: string, password?: string | null) =>
     invoke<VaultSummary>("unlock_vault_with_keyfile", {
       vaultId,
-      keyfilePath,
+      keyfileToken,
       password: password ?? null,
     }),
   enrollWindowsHelloSlot: (vaultId: string, label?: string | null) =>
@@ -294,14 +281,12 @@ export const api = {
     provider: CloudProvider;
     folderId: string;
     folderName: string;
-    localFolder?: string | null;
     customName?: string | null;
   }) =>
     invoke<VaultSummary>("cloud_import_vault", {
       provider: params.provider,
       folderId: params.folderId,
       folderName: params.folderName,
-      localFolder: params.localFolder ?? null,
       customName: params.customName ?? null,
     }),
 
