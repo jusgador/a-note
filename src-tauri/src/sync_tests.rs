@@ -695,6 +695,23 @@ fn folder_holding_another_vault_is_refused_but_the_vaults_own_folder_is_not() {
 }
 
 #[test]
+fn the_vault_in_a_cloud_folder_is_known_by_its_id_even_locked_and_never_fails_the_list() {
+    for password in [None, Some(PASSWORD)] {
+        let cloud = FakeCloud::default();
+        let a = Device::new(password);
+        a.sync(&cloud).unwrap();
+        a.mgr.lock().unwrap().lock_vault(&a.id);
+        let id = a.mgr.lock().unwrap().envelope_vault_id(&a.id).unwrap();
+        assert_eq!(run(cloud::remote_vault_id(&cloud, ROOT)), Some(id));
+
+        // A folder without a vault, or with a file that is not one, gives no id instead of an error
+        assert_eq!(run(cloud::remote_vault_id(&cloud, "folder-without-vault")), None);
+        cloud.put("folder-with-junk", crate::vault::VAULT_FILENAME, b"not a vault");
+        assert_eq!(run(cloud::remote_vault_id(&cloud, "folder-with-junk")), None);
+    }
+}
+
+#[test]
 fn unencrypted_vaults_linked_to_the_same_folder_never_mix_their_notes() {
     let cloud = FakeCloud::default();
     let a = Device::new(None);

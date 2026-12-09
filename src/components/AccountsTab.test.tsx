@@ -111,6 +111,39 @@ describe("cloud accounts", () => {
     expect(changed).toHaveBeenCalledWith("v2");
   });
 
+  it("knows its own vault in a folder it does not sync with, and does not offer to bring it", async () => {
+    // A new Client ID cannot see the folder the vault syncs with: another device put the same
+    // vault in a new folder, and only the vault's id says it is this one
+    vi.spyOn(api, "cloudGetAccountStatuses").mockResolvedValue(accountsWith(["googleDrive"]));
+    const moved: CloudFolderInfo = { ...AWAY, id: "g-new", name: "A-Note", vaultId: "v1" };
+    vi.spyOn(api, "cloudListFolders").mockResolvedValue([moved, EMPTY]);
+    const bring = vi.spyOn(api, "cloudImportVault");
+    await render();
+
+    await click("Ver cofres", card("googleDrive"));
+    const list = card("googleDrive").querySelector("[data-cloud-vaults]")!;
+    expect(list.textContent).toContain('Já está aqui: "Pessoal", guardado em outra pasta');
+    expect(list.textContent).toContain("Trocar de nuvem");
+    expect(() => button("Trazer para este aparelho", list)).toThrow();
+    expect(bring).not.toHaveBeenCalled();
+  });
+
+  it("after connecting, does not count as missing a vault that is here under another folder", async () => {
+    const statuses = vi
+      .spyOn(api, "cloudGetAccountStatuses")
+      .mockResolvedValue(accountsWith([]));
+    vi.spyOn(api, "cloudConnectAccount").mockImplementation(async (provider) => {
+      statuses.mockResolvedValue(accountsWith([provider]));
+      return accountsWith([provider])[0];
+    });
+    vi.spyOn(api, "cloudListFolders").mockResolvedValue([
+      { ...AWAY, id: "g-new", name: "A-Note", vaultId: "v1" },
+    ]);
+    await render();
+    await click("Conectar Google Drive");
+    expect(el.querySelector('[role="status"]')!.textContent).not.toContain("Encontramos");
+  });
+
   it("after connecting, says which vaults of the account are not on this device", async () => {
     const statuses = vi
       .spyOn(api, "cloudGetAccountStatuses")

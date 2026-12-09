@@ -28,11 +28,26 @@ export function useCloudAccounts() {
   return { accounts, refresh, accountOf };
 }
 
-/** The vault of this device kept in this cloud folder, if any. */
+/** Whether this vault of the device syncs with this very cloud folder. */
+export const syncsWith = (vault: VaultSummary, folder: CloudFolderInfo) =>
+  vault.cloudSync?.provider === folder.provider && vault.cloudSync.remoteFolderId === folder.id;
+
+/** The vault of this device kept in this cloud folder, if any: the one that syncs with it, or
+ *  the same vault (by its id) linked to another folder or to none. */
 export const localVaultIn = (folder: CloudFolderInfo, vaults: VaultSummary[]) =>
-  vaults.find(
-    (v) => v.cloudSync?.provider === folder.provider && v.cloudSync.remoteFolderId === folder.id
-  ) ?? null;
+  vaults.find((v) => syncsWith(v, folder)) ??
+  (folder.vaultId ? vaults.find((v) => v.id === folder.vaultId) : undefined) ??
+  null;
+
+/** Says that the vault of this folder is already on this device, and how to make it use this
+ *  folder when it syncs with another one (or with none). */
+export const alreadyHereText = (t: T, local: VaultSummary, folder: CloudFolderInfo) =>
+  syncsWith(local, folder)
+    ? t(`Já está aqui: "${local.name}"`, `Already here: "${local.name}"`)
+    : t(
+        `Já está aqui: "${local.name}", guardado em outra pasta. Para usar esta, abra o cofre e use Trocar de nuvem.`,
+        `Already here: "${local.name}", kept in another folder. To use this one, open the vault and use Switch cloud.`
+      );
 
 /** Folders of the account that hold a vault not on this device. */
 export const vaultsNotHere = (folders: CloudFolderInfo[], vaults: VaultSummary[]) =>

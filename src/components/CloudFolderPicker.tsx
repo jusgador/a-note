@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FolderPlus, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { CLOUD_PROVIDERS, PROVIDER_LABELS } from "../cloud";
-import { localVaultIn } from "../cloudAccounts";
+import { alreadyHereText, localVaultIn } from "../cloudAccounts";
 import { useI18n } from "../i18n";
 import type {
   CloudAccountStatus,
@@ -241,11 +241,8 @@ export const CloudFolderPicker: React.FC<CloudFolderPickerProps> = ({
                         {t("Pasta atual", "Current folder")}
                       </span>
                     ) : alreadyHere ? (
-                      <span className="text-[11px] text-emerald-700 font-semibold shrink-0">
-                        {t(
-                          `Já está aqui: "${alreadyHere.name}"`,
-                          `Already here: "${alreadyHere.name}"`
-                        )}
+                      <span className="text-[11px] text-emerald-700 font-semibold min-w-0 text-right">
+                        {alreadyHereText(t, alreadyHere, folder)}
                       </span>
                     ) : (
                       <button

@@ -1257,6 +1257,29 @@ pub async fn list_cloud_folders(
     provider: &CloudProvider,
     oauth: &OAuthClientSettings,
 ) -> Result<Vec<CloudFolderInfo>, String> {
+    let mut out = list_cloud_folders_plain(provider, oauth).await?;
+    if out.iter().any(|f| f.has_vault_file) {
+        // The same vault may be on this device linked to another folder (a new Client ID, for
+        // instance, cannot see the folders the old one made): only its id tells it apart
+        let files = CloudFiles::connect(provider, oauth).await?;
+        for folder in out.iter_mut().filter(|f| f.has_vault_file) {
+            folder.vault_id = remote_vault_id(&files, &folder.id).await;
+        }
+    }
+    Ok(out)
+}
+
+/// The id of the vault kept in a cloud folder. `None` when the folder has no vault or its file
+/// cannot be read: a list of folders must not fail because of one of them.
+pub async fn remote_vault_id(files: &impl RemoteFiles, folder_id: &str) -> Option<String> {
+    let (_, bytes) = fetch_remote_vault(files, folder_id).await.ok()??;
+    read_remote_envelope(&bytes).ok().map(|e| e.vault_id)
+}
+
+async fn list_cloud_folders_plain(
+    provider: &CloudProvider,
+    oauth: &OAuthClientSettings,
+) -> Result<Vec<CloudFolderInfo>, String> {
     let http = build_transfer_client();
     let token = get_valid_access_token(&http, provider, oauth).await?;
 
@@ -1274,6 +1297,7 @@ pub async fn list_cloud_folders(
                     id: f.id,
                     name: f.name,
                     has_vault_file: has_vault,
+                    vault_id: None,
                 });
             }
             Ok(out)
@@ -1291,6 +1315,7 @@ pub async fn list_cloud_folders(
                         id: item.id,
                         name: item.name,
                         has_vault_file: has_vault,
+                        vault_id: None,
                     });
                 }
             }
@@ -1330,6 +1355,7 @@ pub async fn create_cloud_vault_folder(
                     id: existing.id,
                     name: existing.name,
                     has_vault_file: has_vault,
+                    vault_id: None,
                 });
             }
             let created = gdrive_create_folder(&http, &token, Some(&root_id), clean).await?;
@@ -1338,6 +1364,7 @@ pub async fn create_cloud_vault_folder(
                 id: created.id,
                 name: created.name,
                 has_vault_file: false,
+                vault_id: None,
             })
         }
         CloudProvider::OneDrive => {
@@ -1353,6 +1380,7 @@ pub async fn create_cloud_vault_folder(
                     id: existing.id,
                     name: existing.name,
                     has_vault_file: inner.iter().any(|c| c.name == VAULT_FILENAME),
+                    vault_id: None,
                 });
             }
             let created = onedrive_create_subfolder(&http, &token, &root_id, clean).await?;
@@ -1361,6 +1389,7 @@ pub async fn create_cloud_vault_folder(
                 id: created.id,
                 name: created.name,
                 has_vault_file: false,
+                vault_id: None,
             })
         }
     }

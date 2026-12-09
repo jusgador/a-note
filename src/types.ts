@@ -169,6 +169,8 @@ export interface CloudFolderInfo {
   id: string;
   name: string;
   hasVaultFile: boolean;
+  /** Id of the vault kept in the folder; absent when it has none or its file could not be read. */
+  vaultId?: string | null;
 }
 
 export interface CloudSyncReport {

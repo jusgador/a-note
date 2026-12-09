@@ -439,6 +439,10 @@ pub struct CloudFolderInfo {
     pub id: String,
     pub name: String,
     pub has_vault_file: bool,
+    /// Id of the vault kept in the folder, read from its `vault.snote`. `None` when the folder
+    /// has no vault or its file could not be read: the folder is then told apart by its id alone.
+    #[serde(default)]
+    pub vault_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -3,6 +3,7 @@ import { CloudDownload, CloudOff, KeyRound, RefreshCw, Users } from "lucide-reac
 import { api } from "../api";
 import { CLOUD_PROVIDERS, PROVIDER_LABELS } from "../cloud";
 import {
+  alreadyHereText,
   connectedMessage,
   importedMessage,
   importFromCloud,
@@ -207,7 +208,7 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
                 <span className="font-semibold">{folder.name}</span>
                 {local ? (
                   <span className="text-emerald-700 font-semibold">
-                    {t(`Já está aqui: "${local.name}"`, `Already here: "${local.name}"`)}
+                    {alreadyHereText(t, local, folder)}
                   </span>
                 ) : (
                   <button
