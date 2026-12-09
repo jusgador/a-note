@@ -210,6 +210,12 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Agora:** `VaultManager::ensure_may_link_cloud` recusa vincular um cofre aposentado a uma pasta da nuvem em que ele não está (sem nuvem, ou trocando de pasta ou de provedor), com o cofre destravado ou trancado (a lista de cofres lembra a marca). O comando confere antes de falar com a conta, e `link_cloud_folder` confere de novo. O aposentado que já está numa nuvem continua sincronizando ali, e o vínculo pela rede local não mudou (só é aceito quando o computador já tem o cofre).
 * **Testado:** 1 teste novo em `vault_security_tests.rs` (186 no Rust), que falha sem a correção. Não conferido no app: a tela já não oferece o caminho.
 
+### ✅ Notas só com contador de edições não perdem a versão que não fica (08/12/2026)
+* **Antes:** notas que nenhum aparelho salvou desde a 0.2.0 não têm o registro de quem editou (`edits`), só o contador `revision`. Quando duas cópias assim eram diferentes, ficava a de contador maior e a outra sumia, sem cópia de conflito. O contador não distingue "versão mais nova" de "editada nos dois aparelhos": uma edição paralela feita na época da 0.1.0 se perdia em silêncio.
+* **Agora (`merge_note_versions`):** a regra antiga continua dizendo qual versão fica no lugar (contador maior; no empate, a mais recente), mas, se o conteúdo é diferente, a outra vira uma nota "(Conflito/Conflict)", com o mesmo id nos dois aparelhos. Cópias com o mesmo conteúdo continuam sem gerar nada. Nada muda para notas que já têm `edits`.
+* **Testado:** 1 teste novo em `vault_security_tests.rs` (188 no Rust), que falha sem a correção: dois aparelhos, cada um encontrando a cópia do outro, chegam ao mesmo resultado, com uma cópia só e sem vaivém. O teste antigo `merge_payloads_resolves_revisions_and_true_conflicts` esperava o descarte e foi ajustado. Não conferido no app nem no celular.
+* **Efeito esperado:** um aparelho ou uma nuvem parados desde a 0.1.0 podem gerar, na primeira sincronização, algumas notas "(Conflito)" com versões velhas; acontece uma vez.
+
 ### 📌 Limitações declaradas na reanálise das falhas conhecidas (08/12/2026)
 > Itens que o dono decidiu não corrigir agora: ficam descritos em "Limitações de segurança" dos dois READMEs e viram issue quando o repositório for aberto.
 

@@ -1072,6 +1072,52 @@ fn exact_tie_is_settled_the_same_way_on_both_devices() {
 }
 
 #[test]
+fn copies_with_only_a_revision_counter_never_lose_the_one_that_is_not_kept() {
+    let (mut a, mut b, target, _) = two_devices();
+    // As the previous version of the app left them: the same note edited on both devices, no
+    // version vectors, saved more times on A. The counter cannot tell a newer copy from one
+    // edited in parallel.
+    let by_old_app = |v: &mut TestVault, title: &str, saves: u64, at: &str| {
+        let uv = v.mgr.unlocked.get_mut(&v.id).unwrap();
+        for note in &mut uv.payload.notes {
+            note.edits.clear();
+            if note.id == target.id {
+                note.title = title.into();
+                note.revision += saves;
+                note.updated_at = at.into();
+            }
+        }
+        persist_unlocked_vault_raw(&v.dir, uv).unwrap();
+    };
+    by_old_app(&mut a, "escrita em A", 5, "2026-01-02T10:00:00Z");
+    by_old_app(&mut b, "escrita em B", 1, "2026-01-02T11:00:00Z");
+    let (a_before, b_before) = (a.file(), b.file());
+
+    // Each device meets the other's copy on its own
+    let outcome = a.merge(&b_before).unwrap();
+    assert_eq!(outcome.report.conflicts_created, 1);
+    b.merge(&a_before).unwrap();
+
+    for v in [&a, &b] {
+        assert_eq!(
+            v.mgr.get_note(&v.id, &target.id).unwrap().title,
+            "escrita em A",
+            "the counter still says which one stays in place"
+        );
+        assert!(
+            titles(v).contains(&"escrita em B (Conflito/Conflict)".to_string()),
+            "and the other is kept: {:?}",
+            titles(v)
+        );
+        assert_eq!(v.mgr.get_notes(&v.id).unwrap().len(), 3);
+    }
+    assert!(!a.merge(&b.file()).unwrap().should_upload, "must not ping-pong");
+    assert!(!b.merge(&a.file()).unwrap().should_upload, "must not ping-pong");
+    assert_eq!(titles(&a), titles(&b));
+    assert_eq!(a.mgr.get_notes(&a.id).unwrap().len(), 3, "one copy, not one per device");
+}
+
+#[test]
 fn notes_from_previous_versions_merge_with_edited_ones_without_loss() {
     let (mut a, mut b, target, _) = two_devices();
     // What both devices hold right after updating the app: no version vectors yet

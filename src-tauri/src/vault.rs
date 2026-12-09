@@ -2751,6 +2751,11 @@ fn merge_note_versions(local: &Note, remote: &Note) -> (Note, Option<Note>) {
             local_later
         }
     };
+    // A revision counter alone cannot tell a newer copy from one edited in parallel: it still
+    // says which one stays in place, but the other is kept as well, never dropped
+    if both_legacy && conflict.is_none() && !same_content(local, remote) {
+        conflict = Some(conflict_copy(if local_is_base { remote } else { local }));
+    }
     let mut merged = if local_is_base { local.clone() } else { remote.clone() };
 
     merged.revision = local.revision.max(remote.revision);
@@ -3733,9 +3738,11 @@ mod tests {
         let (merged, stats) = merge_payloads_detailed(&local, &remote);
         assert_eq!(stats.notes_added, 1); // n4
         assert_eq!(stats.notes_updated, 1); // n1
-        assert_eq!(stats.conflicts_created, 1); // n3 conflict copy
+        // n3 (same revision) and n1: these notes have no version vector, so the lower
+        // revision of n1 may be an older copy or a parallel edit, and is kept as a copy too
+        assert_eq!(stats.conflicts_created, 2);
         assert!(stats.local_had_newer); // n2 only existed locally
-        assert_eq!(merged.notes.len(), 5);
+        assert_eq!(merged.notes.len(), 6);
         assert_eq!(
             merged.notes.iter().find(|n| n.id == "n1").unwrap().title,
             "Remoto mais novo"
@@ -3743,7 +3750,11 @@ mod tests {
         assert!(merged
             .notes
             .iter()
-            .any(|n| n.title.contains("(Conflito/Conflict)")));
+            .any(|n| n.title == "Local antigo (Conflito/Conflict)"));
+        assert!(merged
+            .notes
+            .iter()
+            .any(|n| n.title == "Empate (Conflito/Conflict)"));
     }
 
     /// A manager with one passwordless vault in its own temporary folder.
