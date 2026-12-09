@@ -39,14 +39,14 @@ export const localVaultIn = (folder: CloudFolderInfo, vaults: VaultSummary[]) =>
   (folder.vaultId ? vaults.find((v) => v.id === folder.vaultId) : undefined) ??
   null;
 
-/** Says that the vault of this folder is already on this device, and how to make it use this
- *  folder when it syncs with another one (or with none). */
+/** Says that the vault of this folder is already on this device, and whether it is kept in
+ *  another folder (or in none). */
 export const alreadyHereText = (t: T, local: VaultSummary, folder: CloudFolderInfo) =>
   syncsWith(local, folder)
     ? t(`Já está aqui: "${local.name}"`, `Already here: "${local.name}"`)
     : t(
-        `Já está aqui: "${local.name}", guardado em outra pasta. Para usar esta, abra o cofre e use Trocar de nuvem.`,
-        `Already here: "${local.name}", kept in another folder. To use this one, open the vault and use Switch cloud.`
+        `Já está aqui: "${local.name}", guardado em outra pasta.`,
+        `Already here: "${local.name}", kept in another folder.`
       );
 
 /** Folders of the account that hold a vault not on this device. */

@@ -411,6 +411,12 @@
           "markdownDescription": "Enables the cloud_list_folders command without any pre-configured scope."
         },
         {
+          "description": "Enables the cloud_send_vault_to_new_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-send-vault-to-new-folder",
+          "markdownDescription": "Enables the cloud_send_vault_to_new_folder command without any pre-configured scope."
+        },
+        {
           "description": "Enables the cloud_sync_vault command without any pre-configured scope.",
           "type": "string",
           "const": "allow-cloud-sync-vault",
@@ -427,6 +433,12 @@
           "type": "string",
           "const": "allow-cloud-update-sync-options",
           "markdownDescription": "Enables the cloud_update_sync_options command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_vaults_to_reattach command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-vaults-to-reattach",
+          "markdownDescription": "Enables the cloud_vaults_to_reattach command without any pre-configured scope."
         },
         {
           "description": "Enables the create_quick_sticky_note command without any pre-configured scope.",
@@ -915,6 +927,12 @@
           "markdownDescription": "Denies the cloud_list_folders command without any pre-configured scope."
         },
         {
+          "description": "Denies the cloud_send_vault_to_new_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-send-vault-to-new-folder",
+          "markdownDescription": "Denies the cloud_send_vault_to_new_folder command without any pre-configured scope."
+        },
+        {
           "description": "Denies the cloud_sync_vault command without any pre-configured scope.",
           "type": "string",
           "const": "deny-cloud-sync-vault",
@@ -931,6 +949,12 @@
           "type": "string",
           "const": "deny-cloud-update-sync-options",
           "markdownDescription": "Denies the cloud_update_sync_options command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_vaults_to_reattach command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-vaults-to-reattach",
+          "markdownDescription": "Denies the cloud_vaults_to_reattach command without any pre-configured scope."
         },
         {
           "description": "Denies the create_quick_sticky_note command without any pre-configured scope.",

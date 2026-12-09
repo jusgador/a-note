@@ -173,6 +173,14 @@ export interface CloudFolderInfo {
   vaultId?: string | null;
 }
 
+/** A vault of this device whose cloud folder the connected account cannot reach (another
+ *  account, or a new Client ID). `folder` already holds this same vault, sent by another device. */
+export interface VaultToReattach {
+  vaultId: string;
+  vaultName: string;
+  folder: CloudFolderInfo | null;
+}
+
 export interface CloudSyncReport {
   vaultId: string;
   /** `null` when the vault synced only with a computer on the local network. */

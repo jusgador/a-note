@@ -431,7 +431,7 @@ pub struct CloudAccountStatus {
     pub has_client_id: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudFolderInfo {
     /// Where the folder is: an id only means something inside its own provider.
@@ -443,6 +443,17 @@ pub struct CloudFolderInfo {
     /// has no vault or its file could not be read: the folder is then told apart by its id alone.
     #[serde(default)]
     pub vault_id: Option<String>,
+}
+
+/// A vault of this device whose cloud folder this account cannot reach (another account, or a
+/// new Client ID, which only sees the folders it made). `folder` is the folder of the account
+/// that already holds this same vault, put there by another device; `None` when there is none.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultToReattach {
+    pub vault_id: String,
+    pub vault_name: String,
+    pub folder: Option<CloudFolderInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

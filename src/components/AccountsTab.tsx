@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CloudDownload, CloudOff, KeyRound, RefreshCw, Users } from "lucide-react";
 import { api } from "../api";
 import { CLOUD_PROVIDERS, PROVIDER_LABELS } from "../cloud";
@@ -18,10 +18,12 @@ import type {
   CloudProvider,
   SaveSettingsResponse,
   VaultSummary,
+  VaultToReattach,
 } from "../types";
 import { ClientIdGuide } from "./ClientIdGuide";
 import { ConfirmBox, MessageText } from "./CloudMessages";
 import { LanDevicesSection } from "./LanSyncSection";
+import { ReattachNotice } from "./ReattachNotice";
 import {
   DANGER_LINK,
   DARK_BUTTON,
@@ -69,6 +71,30 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
   const [lists, setLists] = useState<Partial<Record<CloudProvider, FolderList>>>({});
   /** The account whose Client ID form is open in its card. */
   const [settingUp, setSettingUp] = useState<CloudProvider | null>(null);
+  /** Vaults of this device the account cannot reach the folder of, per account. */
+  const [reattach, setReattach] = useState<Partial<Record<CloudProvider, VaultToReattach[]>>>({});
+
+  /** Looks for vaults whose folder the account lost (another account, a new Client ID). A
+   *  failure only leaves the notice out: the sync panel of the vault says what went wrong. */
+  const checkReattach = async (provider: CloudProvider) => {
+    try {
+      const items = await api.cloudVaultsToReattach(provider);
+      setReattach((prev) => ({ ...prev, [provider]: items }));
+    } catch {
+      setReattach((prev) => ({ ...prev, [provider]: [] }));
+    }
+  };
+
+  // Once per account, when the tab opens connected: the account may have changed since
+  const checkedOnOpen = useRef(false);
+  useEffect(() => {
+    if (!accounts || checkedOnOpen.current) return;
+    checkedOnOpen.current = true;
+    for (const p of CLOUD_PROVIDERS) {
+      if (accountOf(p)?.connected && vaultsIn(p).length > 0) void checkReattach(p);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accounts]);
 
   const vaultsIn = (provider: CloudProvider) =>
     vaults.filter((v) => v.cloudSync?.provider === provider);
@@ -128,6 +154,8 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
       await refresh();
       setSettingUp(null);
       let text = connectedMessage(t, provider, status);
+      // Another account or Client ID: the vaults of this device may have lost their folder
+      if (vaultsIn(provider).length > 0) await checkReattach(provider);
       // The second device: the vaults are already in the account, waiting to be brought here
       const folders = await loadList(provider);
       const missing = folders ? vaultsNotHere(folders, vaults).length : 0;
@@ -285,6 +313,21 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
                         )}
                   </p>
                 </div>
+
+                {connected && (
+                  <ReattachNotice
+                    provider={provider}
+                    items={reattach[provider] ?? []}
+                    vaults={vaults}
+                    onVaultsChanged={onVaultsChanged}
+                    onDone={(vaultId) =>
+                      setReattach((prev) => ({
+                        ...prev,
+                        [provider]: (prev[provider] ?? []).filter((i) => i.vaultId !== vaultId),
+                      }))
+                    }
+                  />
+                )}
 
                 {settingUp === provider && !connected && (
                   <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-300/70 space-y-2">

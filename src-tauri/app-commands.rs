@@ -67,6 +67,8 @@
     "cloud_list_folders",
     "cloud_create_folder",
     "cloud_link_vault",
+    "cloud_vaults_to_reattach",
+    "cloud_send_vault_to_new_folder",
     "cloud_update_sync_options",
     "cloud_unlink_vault",
     "cloud_sync_vault",

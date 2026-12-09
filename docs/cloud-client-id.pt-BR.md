@@ -13,7 +13,7 @@ Antes de começar:
 
 * **Use o mesmo Client ID em todos os seus dispositivos.** No Google Drive o app só enxerga os
   arquivos criados com o mesmo Client ID; com outro, o segundo dispositivo não encontra o cofre.
-  Para trocar de Client ID depois, veja [Trocar de Client ID](#trocar-de-client-id).
+  Para trocar depois, veja [Trocar de conta ou de Client ID](#trocar-de-conta-ou-de-client-id).
 * Os painéis mudam de nome e de lugar com frequência. Se uma tela não bater com o texto, procure
   pelo nome do item.
 * Os dois registros descritos aqui foram usados para conectar contas pessoais reais em dezembro de
@@ -69,23 +69,6 @@ O que saber:
   mas não a publique. O A Note a guarda no arquivo de configuração do seu perfil.
 * O app cria uma pasta **A Note** no seu Drive e só mexe dentro dela.
 
-### Trocar de Client ID
-
-Um Client ID de outro projeto, para o Google, é outro aplicativo: ele **não enxerga** a pasta que o
-anterior criou, mesmo sendo a mesma conta. Ao trocar, o cofre mostra "A pasta deste cofre não foi
-encontrada no Google Drive", e o app cria outra pasta **A Note** no Drive (o Drive aceita duas com o
-mesmo nome). As notas continuam nos aparelhos e nada se perde. Para passar tudo para o Client ID
-novo:
-
-1. Salve o Client ID novo e conecte de novo, em **cada** aparelho.
-2. Num aparelho, abra o cofre em **Sincronização → Trocar de nuvem → Google Drive**, crie uma pasta e
-   use-a. O cofre é enviado para lá.
-3. Nos outros aparelhos, faça o mesmo, mas escolha **essa** pasta, que aparece como "já tem um
-   cofre". Não use **Trazer para este aparelho** em **Contas e aparelhos**: o cofre já está ali, e o
-   cartão da conta indica "Já está aqui, guardado em outra pasta".
-4. Quando todos os aparelhos mostrarem "Sincronizado" na pasta nova, apague a pasta **A Note**
-   antiga pelo site do Google Drive (é a que tem dentro a pasta que não está mais em uso).
-
 ## OneDrive
 
 Para registrar um aplicativo, a Microsoft pede uma conta com acesso ao Microsoft Entra (uma conta
@@ -136,6 +119,27 @@ nuvem** (o botão **+** da lista de cofres), ou **Ver cofres** no cartão da con
 
 Cada cofre usa uma nuvem por vez. Em **Trocar de nuvem**, a cópia antiga fica parada, sem ser apagada,
 e os seus outros aparelhos continuam usando o lugar antigo até você fazer a mesma troca em cada um.
+
+## Trocar de conta ou de Client ID
+
+Quando você conecta outra conta, ou troca o Client ID, a conta conectada não enxerga a pasta que o
+cofre usava: no Google Drive, um Client ID de outro projeto é outro aplicativo e só vê as pastas que
+ele mesmo criou. As notas continuam nos aparelhos e nada se perde. O A Note percebe isso sozinho e
+oferece um botão:
+
+1. **No primeiro aparelho**, salve o Client ID novo (se for o caso) e conecte a conta em
+   **Configurações → Contas e aparelhos**. O cartão da conta avisa que o cofre "ainda não está nesta
+   conta". Toque em **Enviar para esta conta**: o app cria uma pasta com o nome do cofre e envia as
+   notas.
+2. **Nos outros aparelhos**, faça o mesmo. Agora o aviso diz que o cofre "já está nesta conta",
+   enviado por outro aparelho. Toque em **Sincronizar com ele**: o cofre passa a usar essa pasta e as
+   notas são juntadas, sem que nenhuma seja apagada.
+3. Se quiser, apague a pasta antiga pelo site do provedor. O A Note não consegue apagá-la, porque a
+   conta conectada não a enxerga. No Google Drive, com um Client ID novo, ela fica dentro de outra
+   pasta **A Note**, já que o Drive aceita duas com o mesmo nome.
+
+O mesmo aviso aparece no cartão vermelho de **Sincronização** do cofre, para quem chegar por lá. Um
+cofre trancado recebe a pasta, mas as notas só sincronizam depois que ele for destravado.
 
 ## Desconectar e revogar
 

@@ -13,7 +13,7 @@ Before you start:
 
 * **Use the same Client ID on all your devices.** On Google Drive the app only sees files created
   with the same Client ID; with a different one, the second device cannot find the vault. To change
-  Client ID later, see [Changing Client ID](#changing-client-id).
+  account or Client ID later, see [Changing account or Client ID](#changing-account-or-client-id).
 * The consoles change names and places often. If a screen does not match the text, search for the
   item's name.
 * Both registrations described here were used to connect real personal accounts in December 2026.
@@ -68,23 +68,6 @@ Good to know:
   publish it. A Note keeps it in the configuration file of your user profile.
 * The app creates an **A Note** folder in your Drive and only works inside it.
 
-### Changing Client ID
-
-To Google, a Client ID from another project is another application: it **cannot see** the folder
-the previous one created, even on the same account. After the change, the vault shows "This vault's
-folder was not found on Google Drive", and the app creates another **A Note** folder in the Drive
-(Drive accepts two with the same name). The notes stay on the devices and nothing is lost. To move
-everything to the new Client ID:
-
-1. Save the new Client ID and connect again, on **each** device.
-2. On one device, open the vault under **Sync → Switch cloud → Google Drive**, create a folder and
-   use it. The vault is uploaded there.
-3. On the other devices, do the same, but choose **that** folder, shown as "already has a vault". Do
-   not use **Bring to this device** under **Accounts & devices**: the vault is already there, and the
-   account's card says "Already here, kept in another folder".
-4. Once every device shows "Synced" with the new folder, delete the old **A Note** folder on the
-   Google Drive website (the one holding the folder no longer in use).
-
 ## OneDrive
 
 To register an application, Microsoft asks for an account with access to Microsoft Entra (a free
@@ -133,6 +116,27 @@ cloud** (the **+** button of the vault list), or **See vaults** in the account's
 
 Each vault uses one cloud at a time. With **Switch cloud**, the old copy stops where it is, without
 being deleted, and your other devices keep using the old place until you make the same switch on each.
+
+## Changing account or Client ID
+
+When you connect another account, or change the Client ID, the connected account cannot see the
+folder the vault used: on Google Drive, a Client ID from another project is another application and
+only sees the folders it created itself. The notes stay on the devices and nothing is lost. A Note
+notices this by itself and offers one button:
+
+1. **On the first device**, save the new Client ID (if that is the change) and connect the account
+   under **Settings → Accounts & devices**. The account's card says the vault "is not in this
+   account yet". Tap **Send to this account**: the app creates a folder named after the vault and
+   sends the notes.
+2. **On the other devices**, do the same. Now the notice says the vault "is already in this
+   account", sent by another device. Tap **Sync with it**: the vault starts using that folder and the
+   notes are merged, without any being deleted.
+3. If you like, delete the old folder on the provider's website. A Note cannot delete it, since the
+   connected account cannot see it. On Google Drive, with a new Client ID, it sits inside another
+   **A Note** folder, since Drive accepts two with the same name.
+
+The same notice shows in the vault's red **Sync** card, for those who get there first. A locked vault
+gets its folder, but its notes only sync once it is unlocked.
 
 ## Disconnecting and revoking
 

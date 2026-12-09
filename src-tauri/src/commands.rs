@@ -16,7 +16,7 @@ use crate::models::{
     NoteUpdatedEvent, RefusedCopyNotes, RemoveVaultReport, ReplaceVaultKeyResponse,
     SaveSettingsResponse,
     ShortcutActionStatus, StickyWindowState, SyncMergeReport, VaultNotesReloadedEvent,
-    VaultSummary,
+    VaultSummary, VaultToReattach,
 };
 use crate::shortcuts;
 use crate::sticky;
@@ -1590,7 +1590,7 @@ pub async fn cloud_link_vault(
     folder_id: String,
     replace: bool,
 ) -> Result<VaultSummary, String> {
-    let _guard = background::hold_cloud_sync(&app, &vault_id)?;
+    let _guard = background::hold_cloud_sync_waiting(&app, &vault_id).await?;
     let (envelope_id, oauth) = {
         let mgr = state.manager.lock().map_err(err_str)?;
         // Refused before the account is even reached
@@ -1613,6 +1613,68 @@ pub async fn cloud_link_vault(
     let mut mgr = state.manager.lock().map_err(err_str)?;
     mgr.link_cloud_folder(&vault_id, provider, folder_id, folder_name)
         .map_err(err_str)
+}
+
+/// The vaults of this device linked to `provider` whose folder the connected account cannot
+/// reach (another account, or a new Client ID), each with the folder of the account that already
+/// holds it, if any. `vault_id` limits the check to one vault.
+#[tauri::command]
+pub async fn cloud_vaults_to_reattach(
+    state: State<'_, AppState>,
+    provider: CloudProvider,
+    vault_id: Option<String>,
+) -> Result<Vec<VaultToReattach>, String> {
+    let (oauth, linked) = {
+        let mgr = state.manager.lock().map_err(err_str)?;
+        let linked = mgr
+            .registry
+            .vaults
+            .iter()
+            .filter(|v| vault_id.as_deref().is_none_or(|id| id == v.id))
+            .filter_map(|v| {
+                let link = v.cloud_sync.as_ref().filter(|c| c.provider == provider)?;
+                Some(cloud::LinkedVault {
+                    vault_id: v.id.clone(),
+                    vault_name: v.name.clone(),
+                    folder_id: link.remote_folder_id.clone(),
+                    envelope_id: mgr.envelope_vault_id(&v.id).ok(),
+                })
+            })
+            .collect::<Vec<_>>();
+        (mgr.registry.settings.oauth.clone(), linked)
+    };
+    if linked.is_empty() {
+        return Ok(Vec::new());
+    }
+    let files = cloud::CloudFiles::connect(&provider, &oauth).await?;
+    let missing = cloud::unreachable_links(&files, linked).await?;
+    if missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    let folders = cloud::list_cloud_folders(&provider, &oauth).await?;
+    Ok(cloud::reattach_plan(missing, &folders))
+}
+
+/// Creates a folder named after the vault in `provider`'s account and links the vault to it,
+/// leaving the folder it used before. The next sync sends the vault there.
+#[tauri::command]
+pub async fn cloud_send_vault_to_new_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vault_id: String,
+    provider: CloudProvider,
+) -> Result<VaultSummary, String> {
+    let (oauth, name) = {
+        let mgr = state.manager.lock().map_err(err_str)?;
+        let entry = mgr.get_vault_entry(&vault_id).ok_or_else(|| {
+            crate::i18n::tr("Cofre não encontrado.", "Vault not found.").to_string()
+        })?;
+        (mgr.registry.settings.oauth.clone(), entry.name)
+    };
+    let folders = cloud::list_cloud_folders_plain(&provider, &oauth).await?;
+    let folder_name = cloud::free_folder_name(&name, &folders);
+    let folder = cloud::create_cloud_vault_folder(&provider, &oauth, &folder_name).await?;
+    cloud_link_vault(app, state, vault_id, provider, folder.id, true).await
 }
 
 #[tauri::command]

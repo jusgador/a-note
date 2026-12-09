@@ -17,6 +17,7 @@ use crate::dpapi;
 use crate::i18n::{is_pt, tr};
 use crate::models::{
     CloudAccountStatus, CloudFolderInfo, CloudProvider, CloudSyncConfig, OAuthClientSettings,
+    VaultToReattach,
 };
 use crate::models::{VaultFileEnvelope, VaultFormat};
 use crate::vault::{BlobSyncPolicy, BLOBS_DIRNAME, VAULT_FILENAME};
@@ -1276,7 +1277,72 @@ pub async fn remote_vault_id(files: &impl RemoteFiles, folder_id: &str) -> Optio
     read_remote_envelope(&bytes).ok().map(|e| e.vault_id)
 }
 
-async fn list_cloud_folders_plain(
+/// A vault of this device linked to a folder of one provider.
+#[derive(Debug, Clone)]
+pub struct LinkedVault {
+    pub vault_id: String,
+    pub vault_name: String,
+    pub folder_id: String,
+    /// The id written in the vault's file, which is what a cloud folder's `vault_id` holds.
+    /// `None` when the file could not be read: such a vault is never matched to a folder.
+    pub envelope_id: Option<String>,
+}
+
+/// The linked vaults whose folder this account does not have: another account was connected,
+/// or a new Client ID, which only sees the folders it made itself. A folder in the trash counts
+/// as missing too.
+pub async fn unreachable_links(
+    files: &impl RemoteFiles,
+    linked: Vec<LinkedVault>,
+) -> Result<Vec<LinkedVault>, String> {
+    let mut missing = Vec::new();
+    for v in linked {
+        if files.folder_name(&v.folder_id).await?.is_none() {
+            missing.push(v);
+        }
+    }
+    Ok(missing)
+}
+
+/// For each vault whose folder is gone, the folder of the account that already holds the same
+/// vault (sent there by another device), if there is one.
+pub fn reattach_plan(missing: Vec<LinkedVault>, folders: &[CloudFolderInfo]) -> Vec<VaultToReattach> {
+    missing
+        .into_iter()
+        .map(|v| {
+            let folder = v.envelope_id.as_deref().and_then(|id| {
+                folders
+                    .iter()
+                    .find(|f| f.id != v.folder_id && f.vault_id.as_deref() == Some(id))
+                    .cloned()
+            });
+            VaultToReattach {
+                vault_id: v.vault_id,
+                vault_name: v.vault_name,
+                folder,
+            }
+        })
+        .collect()
+}
+
+/// A name for a new folder of the vault `base`, different from every folder already there:
+/// creating one with a taken name would give back that folder instead.
+pub fn free_folder_name(base: &str, folders: &[CloudFolderInfo]) -> String {
+    let base = match base.trim() {
+        "" => "A Note",
+        b => b,
+    };
+    let taken = |name: &str| folders.iter().any(|f| f.name.eq_ignore_ascii_case(name));
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|n| format!("{base} ({n})"))
+        .find(|name| !taken(name))
+        .expect("an unbounded range always has a free name")
+}
+
+pub(crate) async fn list_cloud_folders_plain(
     provider: &CloudProvider,
     oauth: &OAuthClientSettings,
 ) -> Result<Vec<CloudFolderInfo>, String> {

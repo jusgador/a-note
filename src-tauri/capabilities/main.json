@@ -58,6 +58,8 @@
     "allow-cloud-list-folders",
     "allow-cloud-create-folder",
     "allow-cloud-link-vault",
+    "allow-cloud-vaults-to-reattach",
+    "allow-cloud-send-vault-to-new-folder",
     "allow-cloud-update-sync-options",
     "allow-cloud-unlink-vault",
     "allow-cloud-sync-vault",

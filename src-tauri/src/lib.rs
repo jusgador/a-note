@@ -390,6 +390,8 @@ pub fn run() {
             commands::cloud_list_folders,
             commands::cloud_create_folder,
             commands::cloud_link_vault,
+            commands::cloud_vaults_to_reattach,
+            commands::cloud_send_vault_to_new_folder,
             commands::cloud_update_sync_options,
             commands::cloud_unlink_vault,
             commands::cloud_sync_vault,

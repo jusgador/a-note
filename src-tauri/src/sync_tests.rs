@@ -711,6 +711,70 @@ fn the_vault_in_a_cloud_folder_is_known_by_its_id_even_locked_and_never_fails_th
     }
 }
 
+fn folder(id: &str, name: &str, vault_id: Option<&str>) -> crate::models::CloudFolderInfo {
+    crate::models::CloudFolderInfo {
+        provider: crate::models::CloudProvider::GoogleDrive,
+        id: id.into(),
+        name: name.into(),
+        has_vault_file: vault_id.is_some(),
+        vault_id: vault_id.map(Into::into),
+    }
+}
+
+fn linked(vault_id: &str, folder_id: &str, envelope_id: Option<&str>) -> cloud::LinkedVault {
+    cloud::LinkedVault {
+        vault_id: vault_id.into(),
+        vault_name: format!("Cofre {vault_id}"),
+        folder_id: folder_id.into(),
+        envelope_id: envelope_id.map(Into::into),
+    }
+}
+
+#[test]
+fn only_vaults_whose_folder_the_account_lost_are_offered_to_reattach() {
+    // A new Client ID or another account: the old folder is not there, and a folder in the trash
+    // is not there either
+    let cloud = FakeCloud::default();
+    let reachable = linked("v1", ROOT, Some("e1"));
+    let lost = linked("v2", "folder-of-the-old-client-id", Some("e2"));
+    let missing = run(cloud::unreachable_links(&cloud, vec![reachable, lost.clone()])).unwrap();
+    assert_eq!(missing.iter().map(|v| v.vault_id.as_str()).collect::<Vec<_>>(), ["v2"]);
+
+    cloud.state.lock().unwrap().root_is_gone = true;
+    let missing = run(cloud::unreachable_links(&cloud, vec![linked("v1", ROOT, None)])).unwrap();
+    assert_eq!(missing.len(), 1);
+}
+
+#[test]
+fn a_lost_vault_is_offered_the_folder_holding_the_same_vault_and_nothing_else() {
+    let folders = [
+        folder("other", "Trabalho", Some("e9")),
+        folder("empty", "Vazia", None),
+        folder("new", "A-Note", Some("e1")),
+    ];
+    let plan = cloud::reattach_plan(
+        vec![
+            linked("v1", "old", Some("e1")),
+            linked("v2", "old2", Some("e2")),
+            // A vault whose file could not be read is never matched, even to a folder without id
+            linked("v3", "old3", None),
+        ],
+        &folders,
+    );
+    assert_eq!(plan[0].folder.as_ref().map(|f| f.id.as_str()), Some("new"));
+    assert_eq!(plan[0].vault_name, "Cofre v1");
+    assert!(plan[1].folder.is_none());
+    assert!(plan[2].folder.is_none());
+}
+
+#[test]
+fn a_new_folder_for_a_vault_never_takes_the_name_of_one_already_there() {
+    let folders = [folder("a", "Ricardo_Notas", Some("e1")), folder("b", "ricardo_notas (2)", None)];
+    assert_eq!(cloud::free_folder_name("Pessoal", &folders), "Pessoal");
+    assert_eq!(cloud::free_folder_name("Ricardo_Notas", &folders), "Ricardo_Notas (3)");
+    assert_eq!(cloud::free_folder_name("  ", &[]), "A Note");
+}
+
 #[test]
 fn unencrypted_vaults_linked_to_the_same_folder_never_mix_their_notes() {
     let cloud = FakeCloud::default();

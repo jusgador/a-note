@@ -32,6 +32,7 @@ import type {
   SyncMergeReport,
   VaultNotesReloadedEvent,
   VaultSummary,
+  VaultToReattach,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -268,6 +269,12 @@ export const api = {
     /** The user agreed to leave the cloud or folder the vault uses now. */
     replace: boolean;
   }) => invoke<VaultSummary>("cloud_link_vault", params),
+  /** The vaults linked to `provider` whose folder the connected account cannot reach. */
+  cloudVaultsToReattach: (provider: CloudProvider, vaultId?: string) =>
+    invoke<VaultToReattach[]>("cloud_vaults_to_reattach", { provider, vaultId: vaultId ?? null }),
+  /** Creates a folder named after the vault in the account and links the vault to it. */
+  cloudSendVaultToNewFolder: (vaultId: string, provider: CloudProvider) =>
+    invoke<VaultSummary>("cloud_send_vault_to_new_folder", { vaultId, provider }),
   cloudUpdateSyncOptions: (params: {
     vaultId: string;
     syncIntervalSeconds: number;

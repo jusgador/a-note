@@ -13,10 +13,17 @@ import { api } from "../api";
 import { PROVIDER_LABELS } from "../cloud";
 import { connectedMessage, missingClientIdElsewhere, useCloudAccounts } from "../cloudAccounts";
 import { useI18n } from "../i18n";
-import type { CloudFolderInfo, CloudProvider, RefusedCopyNotes, VaultSummary } from "../types";
+import type {
+  CloudFolderInfo,
+  CloudProvider,
+  RefusedCopyNotes,
+  VaultSummary,
+  VaultToReattach,
+} from "../types";
 import { CloudFolderPicker } from "./CloudFolderPicker";
 import { ConfirmBox, MessageText } from "./CloudMessages";
 import { LanVaultLink } from "./LanSyncSection";
+import { ReattachNotice } from "./ReattachNotice";
 import {
   DETAILS,
   DETAILS_SUMMARY,
@@ -297,7 +304,7 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
 }) => {
   const { t, locale } = useI18n();
   const { accounts, refresh, accountOf } = useCloudAccounts();
-  const { busy, busyAction, feedback, run } = useActionRunner();
+  const { busy, busyAction, feedback, setFeedback, run } = useActionRunner();
   const [picking, setPicking] = useState(false);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
 
@@ -315,6 +322,23 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
     setPicking(false);
     setConfirm(null);
   }, [vault.id]);
+
+  /** The account cannot reach this vault's folder (another account, a new Client ID). */
+  const [lost, setLost] = useState<VaultToReattach | null>(null);
+  const accountConnected = Boolean(link && accountOf(link.provider)?.connected);
+  useEffect(() => {
+    setLost(null);
+    if (!link || !accountConnected || !link.lastSyncFailed) return;
+    let current = true;
+    api
+      .cloudVaultsToReattach(link.provider, vault.id)
+      .then((items) => current && setLost(items[0] ?? null))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault.id, link?.provider, link?.remoteFolderId, link?.lastSyncFailed, accountConnected]);
 
   const handleConnect = (provider: CloudProvider) => {
     if (!accountOf(provider)?.hasClientId) {
@@ -550,7 +574,7 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
               `The ${linkLabel} account is disconnected on this device. Your notes are intact, but they will not sync until you connect it again.`
             )}
           </p>
-        ) : failed ? (
+        ) : lost ? null : failed ? (
           <>
             <p className="font-bold">{t("A última sincronização falhou.", "The last sync failed.")}</p>
             {link.lastSyncStatus && <MessageText text={link.lastSyncStatus} />}
@@ -560,6 +584,17 @@ export const VaultSyncTab: React.FC<VaultSyncTabProps> = ({
         ) : (
           <p>{t("Ainda não sincronizou com esta pasta.", "It has not synced with this folder yet.")}</p>
         )}
+        <ReattachNotice
+          provider={link.provider}
+          items={lost ? [lost] : []}
+          vaults={vaults}
+          onVaultsChanged={onVaultsChanged}
+          onDone={() => {
+            setLost(null);
+            // The error of the failed sync above no longer applies
+            setFeedback(null);
+          }}
+        />
         {link.lastSyncedAt && (
           <p className="text-[11px] opacity-80">
             {failed

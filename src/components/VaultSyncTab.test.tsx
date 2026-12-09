@@ -88,6 +88,7 @@ beforeEach(() => {
       new Promise((resolve, reject) => pending.push({ provider, answer: resolve, fail: reject }))
   );
   vi.spyOn(api, "cloudLinkVault").mockResolvedValue(vaultWith(null));
+  vi.spyOn(api, "cloudVaultsToReattach").mockResolvedValue([]);
   vi.spyOn(api, "lanGetStatus").mockRejectedValue("outside the app");
   el = document.createElement("div");
   document.body.append(el);
@@ -270,6 +271,39 @@ describe("state of the vault's cloud", () => {
     expect(panel().textContent).toContain("Última vez que deu certo");
     const details = [...panel().querySelectorAll("details")].find((d) => d.textContent!.includes("404"))!;
     expect(details.open).toBe(false);
+  });
+
+  it("a vault whose folder the account lost gets one button instead of the error", async () => {
+    const check = vi.spyOn(api, "cloudVaultsToReattach").mockResolvedValue([
+      { vaultId: "v1", vaultName: "Teste", folder: { ...GOOGLE_FOLDER, id: "g-new", name: "A-Note", vaultId: "v1" } },
+    ]);
+    const relink = vi.mocked(api.cloudLinkVault);
+    vi.spyOn(api, "cloudSyncVault").mockResolvedValue({} as never);
+    await render(
+      vaultWith(
+        linkTo(GOOGLE_FOLDER, {
+          lastSyncFailed: true,
+          lastSyncStatus: "A pasta deste cofre não foi encontrada no Google Drive.",
+          lastSyncedAt: "2026-12-04T12:44:13Z",
+        })
+      )
+    );
+    expect(check).toHaveBeenCalledExactlyOnceWith("googleDrive", "v1");
+    expect(panel().textContent).not.toContain("A última sincronização falhou.");
+    expect(panel().textContent).toContain('"Teste" já está nesta conta do Google Drive, na pasta "A-Note"');
+    await click("Sincronizar com ele", panel());
+    expect(relink).toHaveBeenCalledExactlyOnceWith({
+      vaultId: "v1",
+      provider: "googleDrive",
+      folderId: "g-new",
+      replace: true,
+    });
+  });
+
+  it("does not look for a lost folder when the last sync worked", async () => {
+    const check = vi.mocked(api.cloudVaultsToReattach);
+    await render(vaultWith(linkTo(GOOGLE_FOLDER, { lastSyncedAt: "2026-12-04T12:44:13Z" })));
+    expect(check).not.toHaveBeenCalled();
   });
 
   it("tells a vault that synced from one that never did", async () => {

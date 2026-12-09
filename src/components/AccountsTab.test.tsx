@@ -75,6 +75,7 @@ beforeEach(() => {
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["pt-BR"]);
   vi.spyOn(api, "lanGetStatus").mockRejectedValue("outside the app");
   vi.spyOn(api, "cloudListFolders").mockResolvedValue([HERE, AWAY, EMPTY]);
+  vi.spyOn(api, "cloudVaultsToReattach").mockResolvedValue([]);
   saved = vi.fn(async (settings: AppSettings) => ({ settings, shortcutStatuses: [] }));
   changed = vi.fn();
   el = document.createElement("div");
@@ -123,9 +124,99 @@ describe("cloud accounts", () => {
     await click("Ver cofres", card("googleDrive"));
     const list = card("googleDrive").querySelector("[data-cloud-vaults]")!;
     expect(list.textContent).toContain('Já está aqui: "Pessoal", guardado em outra pasta');
-    expect(list.textContent).toContain("Trocar de nuvem");
     expect(() => button("Trazer para este aparelho", list)).toThrow();
     expect(bring).not.toHaveBeenCalled();
+  });
+
+  it("offers to sync a vault that lost its folder with the folder another device sent it to", async () => {
+    vi.spyOn(api, "cloudGetAccountStatuses").mockResolvedValue(accountsWith(["googleDrive"]));
+    const moved: CloudFolderInfo = { ...AWAY, id: "g-new", name: "A-Note", vaultId: "v1" };
+    vi.spyOn(api, "cloudVaultsToReattach").mockResolvedValue([
+      { vaultId: "v1", vaultName: "Pessoal", folder: moved },
+    ]);
+    const relink = vi.spyOn(api, "cloudLinkVault").mockResolvedValue({
+      ...linkedVault,
+      cloudSync: { provider: "googleDrive", remoteFolderId: "g-new", remoteFolderName: "A-Note" },
+    } as VaultSummary);
+    const sync = vi.spyOn(api, "cloudSyncVault").mockResolvedValue({} as never);
+    await render();
+
+    const notice = card("googleDrive").querySelector('[data-reattach="googleDrive"]')!;
+    expect(notice.textContent).toContain('"Pessoal" já está nesta conta do Google Drive, na pasta "A-Note"');
+    await click("Sincronizar com ele", notice);
+    expect(relink).toHaveBeenCalledExactlyOnceWith({
+      vaultId: "v1",
+      provider: "googleDrive",
+      folderId: "g-new",
+      replace: true,
+    });
+    expect(sync).toHaveBeenCalledExactlyOnceWith("v1");
+    expect(notice.textContent).toContain('"Pessoal" agora sincroniza com a pasta "A-Note"');
+    expect(() => button("Sincronizar com ele", notice)).toThrow();
+    expect(changed).toHaveBeenCalledWith("v1");
+  });
+
+  it("after connecting another account, offers to send there a vault it does not have", async () => {
+    const statuses = vi
+      .spyOn(api, "cloudGetAccountStatuses")
+      .mockResolvedValue(accountsWith([]));
+    vi.spyOn(api, "cloudConnectAccount").mockImplementation(async (provider) => {
+      statuses.mockResolvedValue(accountsWith([provider]));
+      return accountsWith([provider])[0];
+    });
+    vi.spyOn(api, "cloudVaultsToReattach").mockResolvedValue([
+      { vaultId: "v1", vaultName: "Pessoal", folder: null },
+    ]);
+    const send = vi.spyOn(api, "cloudSendVaultToNewFolder").mockResolvedValue({
+      ...linkedVault,
+      cloudSync: { provider: "googleDrive", remoteFolderId: "g-made", remoteFolderName: "Pessoal" },
+    } as VaultSummary);
+    vi.spyOn(api, "cloudSyncVault").mockResolvedValue({} as never);
+    await render();
+    await click("Conectar Google Drive");
+
+    const notice = card("googleDrive").querySelector('[data-reattach="googleDrive"]')!;
+    expect(notice.textContent).toContain('"Pessoal" ainda não está nesta conta do Google Drive.');
+    expect(notice.textContent).toContain("troca de conta ou de Client ID");
+    await click("Enviar para esta conta", notice);
+    expect(send).toHaveBeenCalledExactlyOnceWith("v1", "googleDrive");
+    expect(notice.textContent).toContain('agora é guardado na pasta "Pessoal" desta conta');
+    expect(notice.textContent).toContain("Nos outros aparelhos, conecte esta mesma conta");
+  });
+
+  it("keeps only the outcome of the last attempt on screen", async () => {
+    vi.spyOn(api, "cloudGetAccountStatuses").mockResolvedValue(accountsWith(["googleDrive"]));
+    vi.spyOn(api, "cloudVaultsToReattach").mockResolvedValue([
+      { vaultId: "v1", vaultName: "Pessoal", folder: null },
+    ]);
+    vi.spyOn(api, "cloudSendVaultToNewFolder")
+      .mockRejectedValueOnce("Sem internet.")
+      .mockResolvedValueOnce(linkedVault);
+    vi.spyOn(api, "cloudSyncVault").mockResolvedValue({} as never);
+    await render();
+
+    const notice = card("googleDrive").querySelector('[data-reattach="googleDrive"]')!;
+    await click("Enviar para esta conta", notice);
+    expect(notice.textContent).toContain("Sem internet.");
+    await click("Enviar para esta conta", notice);
+    expect(notice.textContent).not.toContain("Sem internet.");
+    expect(notice.textContent).toContain("agora é guardado na pasta");
+  });
+
+  it("does not sync a locked vault after giving it its folder, and says to unlock it", async () => {
+    vi.spyOn(api, "cloudGetAccountStatuses").mockResolvedValue(accountsWith(["googleDrive"]));
+    vi.spyOn(api, "cloudVaultsToReattach").mockResolvedValue([
+      { vaultId: "v1", vaultName: "Pessoal", folder: null },
+    ]);
+    const locked = { ...linkedVault, unlocked: false } as VaultSummary;
+    vi.spyOn(api, "cloudSendVaultToNewFolder").mockResolvedValue(locked);
+    const sync = vi.spyOn(api, "cloudSyncVault");
+    await render(DEFAULT_SETTINGS, [locked]);
+
+    const notice = card("googleDrive").querySelector('[data-reattach="googleDrive"]')!;
+    await click("Enviar para esta conta", notice);
+    expect(sync).not.toHaveBeenCalled();
+    expect(notice.textContent).toContain("Destrave o cofre");
   });
 
   it("after connecting, does not count as missing a vault that is here under another folder", async () => {

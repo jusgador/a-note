@@ -354,6 +354,21 @@ pub fn hold_cloud_sync(app: &AppHandle, vault_id: &str) -> Result<SyncFlightGuar
     })
 }
 
+/// Like `hold_cloud_sync`, but a sync already running (an automatic one, say) is waited for,
+/// up to a minute, instead of refusing: changing the link is something the user asked for.
+pub async fn hold_cloud_sync_waiting(
+    app: &AppHandle,
+    vault_id: &str,
+) -> Result<SyncFlightGuard, String> {
+    for _ in 0..120 {
+        if let Ok(guard) = hold_cloud_sync(app, vault_id) {
+            return Ok(guard);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    hold_cloud_sync(app, vault_id)
+}
+
 /// Called after every local change to a vault: marks a vault that syncs (with a cloud, with a
 /// computer on the local network, or both) as having unsent changes and, when it syncs on save,
 /// schedules that sync.
