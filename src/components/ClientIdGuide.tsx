@@ -66,17 +66,20 @@ export const ClientIdGuide: React.FC<ClientIdGuideProps> = ({
             <li>
               {t("Configure a tela de permissão OAuth (tipo ", "Set up the OAuth consent screen (type ")}
               <strong>{t("Externo", "External")}</strong>
-              {t(") e, em ", ") and, under ")}
+              {t(
+                ", sem logotipo: com logo, publicar exige verificação do Google) e, em ",
+                ", no logo: with one, publishing needs Google's verification) and, under "
+              )}
               <strong>{t("Público-alvo", "Audience")}</strong>
               {t(", clique em ", ", click ")}
               <strong>{t("Publicar app", "Publish app")}</strong>.
             </li>
             <li>
               {t("Em ", "In ")}
-              <strong>{t("Credenciais", "Credentials")}</strong>
-              {t(" → Criar credencial → ", " → Create credentials → ")}
-              <strong>{t("ID do cliente OAuth", "OAuth client ID")}</strong>
-              {t(" → tipo ", " → type ")}
+              <strong>{t("Clientes", "Clients")}</strong>
+              {t(" → Criar cliente (ou ", " → Create client (or ")}
+              <strong>{t("Credenciais → ID do cliente OAuth", "Credentials → OAuth client ID")}</strong>
+              {t(", em painéis antigos) → tipo ", ", on older consoles) → type ")}
               <strong>{t("App para computador (Desktop)", "Desktop app")}</strong>.
             </li>
             <li>

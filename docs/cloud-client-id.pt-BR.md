@@ -13,26 +13,37 @@ Antes de começar:
 
 * **Use o mesmo Client ID em todos os seus dispositivos.** No Google Drive o app só enxerga os
   arquivos criados com o mesmo Client ID; com outro, o segundo dispositivo não encontra o cofre.
+  Para trocar de Client ID depois, veja [Trocar de Client ID](#trocar-de-client-id).
 * Os painéis mudam de nome e de lugar com frequência. Se uma tela não bater com o texto, procure
   pelo nome do item.
-* O registro do OneDrive descrito aqui foi usado para conectar uma conta pessoal real em dezembro de
-  2026. Os passos do Google foram escritos a partir do código do app e da documentação e ainda não
-  foram conferidos de ponta a ponta.
+* Os dois registros descritos aqui foram usados para conectar contas pessoais reais em dezembro de
+  2026. O do Google foi seguido de ponta a ponta, com o cofre sincronizando num computador com
+  Windows e num celular Android.
 
 ## Google Drive
 
-1. Abra <https://console.cloud.google.com> e crie um projeto (qualquer nome).
+1. Abra <https://console.cloud.google.com> e crie um projeto **só para o A Note** (qualquer nome).
+   Não aproveite o projeto de outro app: a tela de login do Google mostraria o nome dele, e publicar
+   (passo 4) valeria para os dois.
 2. Em **APIs e serviços → Biblioteca**, procure **Google Drive API** e clique em **Ativar**.
 3. Em **APIs e serviços → Tela de permissão OAuth** (em contas novas aparece como **Google Auth
-   Platform**):
-   * tipo de usuário **Externo**;
-   * preencha o nome do app e os e-mails pedidos.
+   Platform**, com o botão **Vamos começar**):
+   * preencha o nome do app e o e-mail de suporte;
+   * público **Externo**. **Interno** só existe para contas do Google Workspace de uma organização;
+     numa conta pessoal do Gmail ele aparece desativado;
+   * preencha o e-mail de contato e aceite a política de dados de usuário das APIs do Google;
+   * **não envie logotipo**: com logo, publicar passa a exigir a verificação da marca pelo Google
+     (domínio próprio, página inicial e política de privacidade).
 4. Em **Público-alvo**, clique em **Publicar app**, para o status passar de **Em teste** para **Em
-   produção**. Sem isso, a sincronização para a cada 7 dias (veja abaixo).
-5. Em **Credenciais → Criar credenciais → ID do cliente OAuth**, escolha o tipo **App para
-   computador**.
+   produção**. Sem isso, a sincronização para a cada 7 dias (veja abaixo). Se o botão aparecer
+   desativado com o aviso para concluir a configuração na página de Branding, mesmo com os campos
+   obrigatórios preenchidos, tente de novo mais tarde: em dezembro de 2026 isso aconteceu logo depois
+   da configuração e o botão foi liberado algum tempo depois, sem que ficasse claro o que o liberou.
+5. Em **Clientes → Criar cliente** (em painéis antigos, **Credenciais → Criar credenciais → ID do
+   cliente OAuth**), escolha o tipo **App para computador**. Serve também para o celular: o A Note
+   faz o login pelo navegador nos dois.
 6. Copie o **ID do cliente** (termina em `.apps.googleusercontent.com`) e a **chave secreta do
-   cliente**.
+   cliente** na janela que aparece logo depois de criar: a chave não volta a ser mostrada inteira.
 7. No A Note, abra **Configurações → Contas e aparelhos**. Enquanto o Google Drive não tem Client
    ID, o cartão dele mostra o formulário: cole os dois valores e clique em **Salvar Client ID**
    (depois, para trocá-los, use **Avançado: Client IDs**, no fim da aba). Em seguida clique em
@@ -57,6 +68,23 @@ O que saber:
 * **A chave secreta** de um app para computador não é tratada pelo Google como segredo de verdade,
   mas não a publique. O A Note a guarda no arquivo de configuração do seu perfil.
 * O app cria uma pasta **A Note** no seu Drive e só mexe dentro dela.
+
+### Trocar de Client ID
+
+Um Client ID de outro projeto, para o Google, é outro aplicativo: ele **não enxerga** a pasta que o
+anterior criou, mesmo sendo a mesma conta. Ao trocar, o cofre mostra "A pasta deste cofre não foi
+encontrada no Google Drive", e o app cria outra pasta **A Note** no Drive (o Drive aceita duas com o
+mesmo nome). As notas continuam nos aparelhos e nada se perde. Para passar tudo para o Client ID
+novo:
+
+1. Salve o Client ID novo e conecte de novo, em **cada** aparelho.
+2. Num aparelho, abra o cofre em **Sincronização → Trocar de nuvem → Google Drive**, crie uma pasta e
+   use-a. O cofre é enviado para lá.
+3. Nos outros aparelhos, faça o mesmo, mas escolha **essa** pasta, que aparece como "já tem um
+   cofre". Não use **Trazer para este aparelho** em **Contas e aparelhos**: o cofre já está ali, e o
+   cartão da conta indica "Já está aqui, guardado em outra pasta".
+4. Quando todos os aparelhos mostrarem "Sincronizado" na pasta nova, apague a pasta **A Note**
+   antiga pelo site do Google Drive (é a que tem dentro a pasta que não está mais em uso).
 
 ## OneDrive
 

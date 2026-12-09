@@ -12,25 +12,38 @@ OneDrive Desktop, Google Drive Desktop and so on) uses no Client ID.
 Before you start:
 
 * **Use the same Client ID on all your devices.** On Google Drive the app only sees files created
-  with the same Client ID; with a different one, the second device cannot find the vault.
+  with the same Client ID; with a different one, the second device cannot find the vault. To change
+  Client ID later, see [Changing Client ID](#changing-client-id).
 * The consoles change names and places often. If a screen does not match the text, search for the
   item's name.
-* The OneDrive registration described here was used to connect a real personal account in December
-  2026. The Google steps were written from the app's code and the documentation and have not yet been
-  checked end to end.
+* Both registrations described here were used to connect real personal accounts in December 2026.
+  The Google one was followed end to end, with the vault syncing on a Windows computer and on an
+  Android phone.
 
 ## Google Drive
 
-1. Open <https://console.cloud.google.com> and create a project (any name).
+1. Open <https://console.cloud.google.com> and create a project **for A Note only** (any name). Do
+   not reuse another app's project: Google's sign-in page would show that app's name, and publishing
+   (step 4) would apply to both.
 2. Under **APIs & Services → Library**, find **Google Drive API** and click **Enable**.
 3. Under **APIs & Services → OAuth consent screen** (shown as **Google Auth Platform** on newer
-   accounts):
-   * user type **External**;
-   * fill in the app name and the e-mail addresses it asks for.
+   accounts, with a **Get started** button):
+   * fill in the app name and the support e-mail;
+   * audience **External**. **Internal** only exists for Google Workspace accounts of an
+     organization; on a personal Gmail account it is disabled;
+   * fill in the contact e-mail and accept the Google API Services user data policy;
+   * **do not upload a logo**: with a logo, publishing requires Google's brand verification (your own
+     domain, home page and privacy policy).
 4. Under **Audience**, click **Publish app**, so that the status goes from **Testing** to **In
-   production**. Without this, sync stops every 7 days (see below).
-5. Under **Credentials → Create credentials → OAuth client ID**, choose the type **Desktop app**.
-6. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret**.
+   production**. Without this, sync stops every 7 days (see below). If the button is disabled with a
+   note to finish the setup on the Branding page, even with the required fields filled in, try again
+   later: in December 2026 this happened right after the setup, and the button became available some
+   time later, without it being clear what enabled it.
+5. Under **Clients → Create client** (on older consoles, **Credentials → Create credentials → OAuth
+   client ID**), choose the type **Desktop app**. It also serves the phone: A Note signs in through
+   the browser on both.
+6. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret** from
+   the window shown right after creating it: the secret is not shown in full again.
 7. In A Note, open **Settings → Accounts & devices**. While Google Drive has no Client ID, its
    card shows the form: paste both values and click **Save Client ID** (later, to change them, use
    **Advanced: Client IDs** at the end of the tab). Then click **Connect Google Drive**. The
@@ -54,6 +67,23 @@ Good to know:
 * **The client secret** of a desktop app is not treated by Google as a real secret, but do not
   publish it. A Note keeps it in the configuration file of your user profile.
 * The app creates an **A Note** folder in your Drive and only works inside it.
+
+### Changing Client ID
+
+To Google, a Client ID from another project is another application: it **cannot see** the folder
+the previous one created, even on the same account. After the change, the vault shows "This vault's
+folder was not found on Google Drive", and the app creates another **A Note** folder in the Drive
+(Drive accepts two with the same name). The notes stay on the devices and nothing is lost. To move
+everything to the new Client ID:
+
+1. Save the new Client ID and connect again, on **each** device.
+2. On one device, open the vault under **Sync → Switch cloud → Google Drive**, create a folder and
+   use it. The vault is uploaded there.
+3. On the other devices, do the same, but choose **that** folder, shown as "already has a vault". Do
+   not use **Bring to this device** under **Accounts & devices**: the vault is already there, and the
+   account's card says "Already here, kept in another folder".
+4. Once every device shows "Synced" with the new folder, delete the old **A Note** folder on the
+   Google Drive website (the one holding the folder no longer in use).
 
 ## OneDrive
 
