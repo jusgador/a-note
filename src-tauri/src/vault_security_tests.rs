@@ -2784,3 +2784,80 @@ fn only_an_unencrypted_copy_of_this_very_vault_listed_as_refused_is_brought_in()
     assert!(a.mgr.import_refused_copy(&a.id, COPY).is_err());
     assert!(a.dir.join(COPY).exists());
 }
+
+// ---------------------------------------------------------------------------
+// The unencrypted copy taken in right after encryption is enabled replaces nothing either
+// ---------------------------------------------------------------------------
+
+/// A vault linked to a cloud, shared with a device B that keeps its unencrypted copy, and then
+/// encrypted on A. Returns both and the note they had in common.
+fn encrypted_here_with_the_open_copy_still_in_the_cloud() -> (TestVault, TestVault, Note) {
+    let mut a = TestVault::new(None);
+    a.link_to_cloud();
+    let first = a.first_note().id;
+    let common = retitle(&mut a, &first, "comum");
+    let b = a.clone_to_other_device(None);
+    a.mgr.enable_encryption(&a.id, NEW_PASSWORD.into()).unwrap();
+    assert!(a.mgr.accepts_open_remote(&a.id, SyncLink::Cloud));
+    (a, b, common)
+}
+
+#[test]
+fn a_note_changed_in_the_open_cloud_copy_never_replaces_ours() {
+    let (mut a, mut b, common) = encrypted_here_with_the_open_copy_still_in_the_cloud();
+    // B, which does not know about the encryption yet, edits on top of what both had. With the
+    // ordinary merge this version would take the place of A's note: B's edits cover A's.
+    set_text(&mut b, &common.id, "texto vindo da nuvem");
+    add_note(&mut b, "nova em B");
+    let ours = a.mgr.get_note(&a.id, &common.id).unwrap();
+
+    let outcome = a.merge(&b.file()).unwrap();
+    assert!(outcome.should_upload && outcome.replace_remote);
+    assert_eq!(outcome.report.notes_added, 1);
+    assert_eq!(outcome.report.notes_updated, 0, "nothing of ours was changed");
+    assert_eq!(outcome.report.conflicts_created, 1);
+
+    assert_eq!(a.mgr.get_note(&a.id, &common.id).unwrap(), ours, "our note is as it was");
+    let notes = a.mgr.get_notes(&a.id).unwrap();
+    let copy = notes.iter().find(|n| n.title == "comum (Conflito/Conflict)").unwrap();
+    assert_eq!(copy.plain_text, "texto vindo da nuvem", "and B's edit is kept next to it");
+    assert!(notes.iter().any(|n| n.title == "nova em B"));
+    assert!(a.envelope().encrypted);
+    assert!(!String::from_utf8_lossy(&a.file()).contains("texto vindo da nuvem"));
+}
+
+#[test]
+fn what_the_open_cloud_copy_has_unchanged_or_older_brings_nothing() {
+    let (mut a, b, common) = encrypted_here_with_the_open_copy_still_in_the_cloud();
+    set_text(&mut a, &common.id, "editada em A depois");
+    let before = a.mgr.get_notes(&a.id).unwrap();
+
+    let outcome = a.merge(&b.file()).unwrap();
+    assert!(outcome.replace_remote, "the open copy still has to be replaced by the encrypted one");
+    assert_eq!(outcome.report.notes_added + outcome.report.conflicts_created, 0);
+    assert_eq!(a.mgr.get_notes(&a.id).unwrap(), before);
+}
+
+#[test]
+fn the_same_open_cloud_copy_taken_twice_brings_its_notes_once() {
+    let (mut a, mut b, common) = encrypted_here_with_the_open_copy_still_in_the_cloud();
+    set_text(&mut b, &common.id, "texto vindo da nuvem");
+    let cloud = b.file();
+
+    a.merge(&cloud).unwrap();
+    let after_first = a.mgr.get_notes(&a.id).unwrap();
+    let again = a.merge(&cloud).unwrap();
+    assert_eq!(again.report.notes_added + again.report.conflicts_created, 0);
+    assert_eq!(a.mgr.get_notes(&a.id).unwrap(), after_first);
+}
+
+#[test]
+fn attachments_listed_in_the_open_cloud_copy_are_kept_for_the_sync_to_download() {
+    let (mut a, mut b, _) = encrypted_here_with_the_open_copy_still_in_the_cloud();
+    let mut note = add_note(&mut b, "com anexo");
+    b.attach(&mut note, b"anexo que a sincronizacao ainda vai baixar");
+
+    a.merge(&b.file()).unwrap();
+    let brought = a.mgr.get_note(&a.id, &note.id).unwrap();
+    assert_eq!(brought.attachments.len(), 1, "its file is not here yet, and that is expected");
+}

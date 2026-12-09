@@ -355,57 +355,18 @@ impl VaultManager {
             return Err(too_new_error());
         }
 
-        let deleted: HashSet<&str> =
-            uv.payload.deleted_notes.iter().map(|t| t.id.as_str()).collect();
-        let in_vault = |id: &str| uv.payload.notes.iter().find(|n| n.id == id);
-        let mut plan = RefusedCopyPlan {
-            notes: Vec::new(),
+        let brought = notes_to_bring_in(uv, &payload.notes, Some(&vault_path));
+        Ok(RefusedCopyPlan {
+            notes: brought.notes,
             report: RefusedCopyNotes {
                 file_name: file_name.to_string(),
-                new_notes: Vec::new(),
-                changed_notes: Vec::new(),
-                already_there: 0,
-                attachments_left_out: 0,
+                new_notes: brought.new_titles,
+                changed_notes: brought.changed_titles,
+                already_there: brought.already_there,
+                attachments_left_out: brought.attachments_left_out,
                 copy_deleted: false,
             },
-        };
-        for note in &payload.notes {
-            let (mut incoming, is_new) = match in_vault(&note.id) {
-                // The vault has this very text, or a later version of this note
-                Some(ours)
-                    if same_content(ours, note)
-                        || vector_covers(&edit_vector(ours), &edit_vector(note)) =>
-                {
-                    plan.report.already_there += 1;
-                    continue;
-                }
-                Some(_) => (conflict_copy(note), false),
-                // Deleted from the vault: its id cannot come back, its text can
-                None if deleted.contains(note.id.as_str()) => (conflict_copy(note), false),
-                None => (note.clone(), true),
-            };
-            // Brought in before (this copy or another), or brought in and then deleted
-            if (!is_new && (in_vault(&incoming.id).is_some() || deleted.contains(incoming.id.as_str())))
-                || plan.notes.iter().any(|n| n.id == incoming.id)
-            {
-                plan.report.already_there += 1;
-                continue;
-            }
-            let listed = incoming.attachments.len();
-            incoming
-                .attachments
-                .retain(|a| attachment_is_in_folder(&vault_path, uv.dek.as_ref(), &a.hash));
-            plan.report.attachments_left_out += listed - incoming.attachments.len();
-            let titles = if is_new {
-                &mut plan.report.new_notes
-            } else {
-                &mut plan.report.changed_notes
-            };
-// The title the user knows it by: the copy's own, without the "(Conflict)" mark
-            titles.push(note.title.clone());
-            plan.notes.push(incoming);
-        }
-        Ok(plan)
+        })
     }
 
     /// Atalho dos testes; o app chama `create_vault_protected` direto.
@@ -1550,28 +1511,41 @@ impl VaultManager {
             return Err(VaultError::Invalid(crate::cloud_errors::other_vault()));
         }
 
-        let mut replace_remote = false;
         let mut remote_env = remote_env;
         let remote_payload = match read_foreign_payload(&remote_env, uv) {
             ForeignPayload::Readable(p) => p,
             ForeignPayload::OpenCopyOfEncryptedVault if accept_open_remote => {
-                replace_remote = true;
                 let open = remote_env
                     .plaintext_payload
                     .take()
                     .ok_or_else(|| VaultError::Invalid(crate::i18n::tr("Cofre aberto sem payload.", "Unencrypted vault without content.").into()))?;
-                // Nothing in this copy is authenticated. Its notes are the edits we are here to
-                // rescue; deletions, revocations and key slots could only be used to destroy
-                // the vault or lock its owner out, so they are left behind.
-                remote_env.key_slots.clear();
-                VaultPayload {
-                    deleted_notes: Vec::new(),
-                    revoked_key_slots: Vec::new(),
-                    key_slot_seals: Vec::new(),
-                    removed_attachments: Vec::new(),
-                    retired: None,
-                    ..open
+                if open.version > VAULT_SCHEMA_MAX {
+                    return Err(too_new_error());
                 }
+                // Nothing in this copy is authenticated. Its notes are the edits we are here to
+                // rescue, and they come in without replacing any of ours (`notes_to_bring_in`);
+                // its deletions, revocations, key slots and retired mark could only be used to
+                // destroy the vault or lock its owner out, so they are left behind.
+                let brought = notes_to_bring_in(uv, &open.notes, None);
+                let stats = MergeStats {
+                    notes_added: brought.new_titles.len(),
+                    conflicts_created: brought.changed_titles.len(),
+                    local_had_newer: true,
+                    local_changed: !brought.notes.is_empty(),
+                    ..Default::default()
+                };
+                if !brought.notes.is_empty() {
+                    uv.payload.notes.extend(brought.notes);
+                    uv.payload.updated_at = Utc::now().to_rfc3339();
+                }
+                // Written even with nothing new: the encrypted vault is about to take the place
+                // of this copy, which is deleted rather than just written over
+                persist_unlocked_vault_raw(&vault_path, uv)?;
+                return Ok(RemoteMergeOutcome {
+                    report: stats.into_report(vault_id, source),
+                    should_upload: true,
+                    replace_remote: true,
+                });
             }
             ForeignPayload::OpenCopyOfEncryptedVault => {
                 return Err(VaultError::Invalid(
@@ -1599,7 +1573,7 @@ impl VaultManager {
 
         let stats = merge_foreign_copy(uv, &remote_env, &remote_payload);
         let should_upload =
-            replace_remote || stats.local_had_newer || stats.conflicts_created > 0;
+            stats.local_had_newer || stats.conflicts_created > 0;
         if should_upload || stats.local_changed {
             persist_unlocked_vault_raw(&vault_path, uv)?;
         }
@@ -1609,7 +1583,7 @@ impl VaultManager {
         Ok(RemoteMergeOutcome {
             report: stats.into_report(vault_id, source),
             should_upload,
-            replace_remote,
+            replace_remote: false,
         })
     }
 
@@ -3346,6 +3320,83 @@ pub fn refused_copies_in(dir: &Path, vault_encrypted: bool) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// What enters the vault from the notes of an unencrypted copy of it, and what was left out.
+struct NotesBroughtIn {
+    notes: Vec<Note>,
+    /// Titles, as the copy has them, of the notes the vault lacked.
+    new_titles: Vec<String>,
+    /// Titles of the notes that came in as "(Conflict)" copies.
+    changed_titles: Vec<String>,
+    already_there: usize,
+    attachments_left_out: usize,
+}
+
+/// Picks, from the notes of an unencrypted copy of an encrypted vault, what may enter the vault.
+/// Nothing in such a copy proves who wrote it, so nothing the vault has is replaced or deleted:
+/// a note the vault lacks comes in as it is, a note that differs comes in as a "(Conflict)" copy
+/// next to the vault's, and a note the vault has in this very text or in a later version (its
+/// edit vector covers the copy's) is left out. A note deleted from the vault comes back only as
+/// a conflict copy, and a conflict copy deleted afterwards does not come back.
+///
+/// With `attachments_in` (the vault folder), an attachment is kept only if its file is there
+/// and is what its name says. Without it they are kept as listed: the sync that brought the
+/// copy downloads the files next, checking each one against its name.
+fn notes_to_bring_in(
+    uv: &UnlockedVault,
+    copy_notes: &[Note],
+    attachments_in: Option<&Path>,
+) -> NotesBroughtIn {
+    let deleted: HashSet<&str> = uv.payload.deleted_notes.iter().map(|t| t.id.as_str()).collect();
+    let in_vault = |id: &str| uv.payload.notes.iter().find(|n| n.id == id);
+    let mut brought = NotesBroughtIn {
+        notes: Vec::new(),
+        new_titles: Vec::new(),
+        changed_titles: Vec::new(),
+        already_there: 0,
+        attachments_left_out: 0,
+    };
+    for note in copy_notes {
+        let (mut incoming, is_new) = match in_vault(&note.id) {
+            // The vault has this very text, or a later version of this note
+            Some(ours)
+                if same_content(ours, note)
+                    || vector_covers(&edit_vector(ours), &edit_vector(note)) =>
+            {
+                brought.already_there += 1;
+                continue;
+            }
+            Some(_) => (conflict_copy(note), false),
+            // Deleted from the vault: its id cannot come back, its text can
+            None if deleted.contains(note.id.as_str()) => (conflict_copy(note), false),
+            None => (note.clone(), true),
+        };
+        // Brought in before (this copy or another), or brought in and then deleted
+        if (!is_new
+            && (in_vault(&incoming.id).is_some() || deleted.contains(incoming.id.as_str())))
+            || brought.notes.iter().any(|n| n.id == incoming.id)
+        {
+            brought.already_there += 1;
+            continue;
+        }
+        if let Some(vault_dir) = attachments_in {
+            let listed = incoming.attachments.len();
+            incoming
+                .attachments
+                .retain(|a| attachment_is_in_folder(vault_dir, uv.dek.as_ref(), &a.hash));
+            brought.attachments_left_out += listed - incoming.attachments.len();
+        }
+        // The title the user knows it by: the copy's own, without the "(Conflict)" mark
+        let titles = if is_new {
+            &mut brought.new_titles
+        } else {
+            &mut brought.changed_titles
+        };
+        titles.push(note.title.clone());
+        brought.notes.push(incoming);
+    }
+    brought
 }
 
 /// What `VaultManager::import_refused_copy` adds to the vault, and what it tells the user.
