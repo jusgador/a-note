@@ -266,8 +266,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Neste documento,** os identificadores citados foram trocados pelos novos. Os binários da 0.2.9 foram compilados antes da troca, do mesmo conteúdo que hoje está em `4ebc69f`; o build não grava o identificador do commit.
 * **Regra daqui em diante:** está no `AGENTS.md`.
 
-### 🧪 Versão 0.2.10 (10/12/2026)
-> Junta o que veio depois da 0.2.9: o `serde_json` sem as falhas RUSTSEC-2026-0649, 0650 e 0659 (bloco "Dependências e testes do `background.rs`") e os testes novos do `background.rs`. É a versão que deve ir para a primeira release pública, porque os binários da 0.2.9 têm o `serde_json` antigo. Commit `0db7d41`, ainda sem etiqueta: a `v0.2.10` fica para depois de o dono abrir o app no celular com esta versão.
+### ✅ Versão 0.2.10 (10/12/2026)
+> Junta o que veio depois da 0.2.9: o `serde_json` sem as falhas RUSTSEC-2026-0649, 0650 e 0659 (bloco "Dependências e testes do `background.rs`") e os testes novos do `background.rs`. É a versão que deve ir para a primeira release pública, porque os binários da 0.2.9 têm o `serde_json` antigo. Commit `0db7d41`, com a etiqueta `v0.2.10`, criada depois de o dono abrir o app com esta versão no celular e no Windows e confirmar.
 
 * **Testes antes de compilar:** 224 no Rust (`cargo test --lib`, rodados com as dependências novas; o commit da versão só troca os números), 187 no front, `tsc` sem erros.
 * **Binários**, compilados do commit `0db7d41` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais além do `acl-manifests.json`, sem caminhos da máquina dentro (procurados no `a-note.exe` e nas bibliotecas e no dex do APK). Os avisos de licença foram gerados de novo antes do commit da versão (só mudaram as versões do `serde*` e do `pin-project-lite`) e não mudaram na compilação.
@@ -276,7 +276,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2010, certificado `0f57d02c…`, o mesmo das versões anteriores), SHA-256 `e67962209d6aa634b56bfb2766ba40be5d46e12e1793449b3b89d02486f11155`.
 * **Atenção ao compilar o APK:** sem `--target aarch64 --apk`, o `tauri android build` gera as quatro arquiteturas (40 MiB) e também um `.aab`. Aconteceu na primeira tentativa; o APK foi refeito com as opções certas.
 * **No Galaxy S23, pelo ADB por Wi-Fi (10/12/2026, 09:14):** APK instalado por cima da 0.2.9 (`adb install -r`); o sistema mostra 0.2.10 (versionCode 2010). O app abriu sem erro no registro do aparelho (só o aviso de sempre do WebView, "Seed missing signature") e mostrou, pela captura de tela, a tela de destravar do Ricardo_Notas (Google Drive · A-Note) com senha, biometria e FIDO2: dados preservados. O cofre não foi destravado por mim.
-* **Ainda não feito:** o dono destravar no celular; instalar no Windows.
+* **Conferido pelo dono (10/12/2026):** instalou o `-setup.exe` por cima da 0.2.9 no próprio computador e abriu o app no celular e no Windows ("Abriu nos dois").
+* **Não conferido:** sincronização com a nuvem nesta versão; o `.msi`, uma máquina limpa e a desinstalação.
 
 ### ✅ Versão 0.2.9 (09/12/2026)
 > Junta o que veio depois da 0.2.8, tudo na nuvem (seção abaixo), para que nenhum binário de nome 0.2.8 traga commits posteriores à etiqueta. Commit `4ebc69f`, com a etiqueta `v0.2.9`, criada depois de o dono abrir o app no celular com esta versão e confirmar que abriu.
