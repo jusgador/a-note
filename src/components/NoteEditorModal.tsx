@@ -10,6 +10,7 @@ import { message } from "@tauri-apps/plugin-dialog";
 import {
   Archive,
   Bold,
+  Camera,
   CheckSquare,
   Code,
   Download,
@@ -121,6 +122,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const closingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  /** Phone only: a file field that asks for a capture, so the WebView opens the camera. */
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const tRef = useRef(t);
   tRef.current = t;
@@ -754,6 +757,16 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             >
               <ImagePlus className="w-3.5 h-3.5" />
             </button>
+            {isMobile && (
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className={toolbarBtn(false)}
+                title={t("Tirar foto", "Take a photo")}
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -771,6 +784,16 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               className="hidden"
               onChange={(e) => e.target.files && void handleFilesAdded(e.target.files)}
             />
+            {isMobile && (
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => e.target.files && void handleFilesAdded(e.target.files)}
+              />
+            )}
             <input
               ref={fileInputRef}
               type="file"

@@ -278,3 +278,36 @@ describe("an attachment that cannot be read", () => {
     expect(el.textContent).not.toContain("Decifrando...");
   });
 });
+
+describe("Take a photo (phone)", () => {
+  const cameraInput = () => el.querySelector<HTMLInputElement>('input[type="file"][capture]');
+
+  it("is offered only on the phone, with a field that asks Android for the camera", async () => {
+    await open();
+    expect(button("Tirar foto")).toBeUndefined();
+    expect(cameraInput()).toBeNull();
+
+    await open({ isMobile: true });
+    expect(button("Tirar foto")).toBeDefined();
+    const input = cameraInput()!;
+    expect(input.getAttribute("capture")).toBe("environment");
+    expect(input.accept).toBe("image/*");
+  });
+
+  it("opens the camera field and attaches the photo taken", async () => {
+    await open({ isMobile: true });
+    const input = cameraInput()!;
+    const opened = vi.spyOn(input, "click");
+    await click("Tirar foto");
+    expect(opened).toHaveBeenCalledOnce();
+
+    const photo = new File([new Uint8Array([255, 216, 255])], "foto.jpg", { type: "image/jpeg" });
+    await act(async () => {
+      Object.defineProperty(input, "files", { value: [photo], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(api.saveBlob).toHaveBeenCalledWith("v1", "foto.jpg", "image/jpeg", expect.any(String));
+  });
+});
