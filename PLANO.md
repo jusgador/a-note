@@ -116,7 +116,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * **Chave física FIDO2 / YubiKey** (`hmac-secret` 100% offline via API nativa `webauthn.dll` do Windows, sem privilégios de administrador).
 - [x] **Validação & Notas técnicas Windows:** `pnpm build` (0 erros) e `cargo test` (14/14 testes passando, 0 warnings). Windows Hello, FIDO2/YubiKey e OAuth Google Drive testados e aprovados em hardware real no Windows. No Windows desktop Win32, `UserConsentVerifier` exige `IUserConsentVerifierInterop` com `HWND` + `RoInitialize(RO_INIT_MULTITHREADED)` (em `spawn_blocking`), e a abertura do navegador para URLs OAuth longas deve usar `ShellExecuteW` (não `explorer.exe`).
 
-### 🚧 Fase 4 — Versão Mobile (**Android**) (BETA — 0.2.10 COM TAG; RELEASE NO GITHUB SÓ AO ABRIR O REPOSITÓRIO)
+### 🚧 Fase 4 — Versão Mobile (**Android**) (BETA — 0.2.11 COM TAG; RELEASE NO GITHUB SÓ AO ABRIR O REPOSITÓRIO)
 > **Status:** Ambiente Android leve instalado (JDK 17 + SDK 35/36 + NDK 28 + cache Gradle), projeto Tauri v2 Android inicializado e **primeiro APK `aarch64` compilado e pronto para teste em aparelho real**. Em 06/12/2026, a 0.2.5 foi testada num Galaxy S23 (Android 16) e corrigida no que a rodada apontou; o APK de release foi testado no aparelho e, desde então, o celular usa o release assinado com a chave própria.
 
 - [x] **Empacotamento com Tauri v2 Android** (`src-tauri/gen/android` gerado com `pnpm tauri android init`):
