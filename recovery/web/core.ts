@@ -290,9 +290,17 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+/**
+ * Goes first in the head of every recovered note. The note's HTML is written as it is in the
+ * vault, and a vault can come from anyone: with this, the browser that opens the file runs no
+ * script in it and loads nothing from anywhere. The same line is in anote_recovery.py.
+ */
+export const NOTE_PAGE_POLICY =
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`;
+
 export function noteHtmlPage(n: Note, untitled: string): string {
   const title = escapeHtml(n.title || untitled);
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1>${n.contentHtml}</body></html>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">${NOTE_PAGE_POLICY}<title>${title}</title></head><body><h1>${title}</h1>${n.contentHtml}</body></html>`;
 }
 
 export interface ExportLabels {

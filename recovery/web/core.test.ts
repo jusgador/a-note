@@ -9,6 +9,7 @@ import {
   keyfileSecret,
   toHex,
   exportZip,
+  noteHtmlPage,
   openSource,
   unlockWithKeyfile,
   unlockWithTyped,
@@ -18,6 +19,8 @@ import {
 // Written by `cargo test write_recovery_sample -- --ignored`, i.e. by the app's own code
 const SAMPLE = join(__dirname, "..", "sample");
 const cred = JSON.parse(readFileSync(join(SAMPLE, "credentials.json"), "utf8"));
+const POLICY =
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`;
 const LABELS = { untitled: "Sem título", tags: "Etiquetas", created: "Criada", updated: "Alterada" };
 
 function folderSource(): Source {
@@ -91,7 +94,27 @@ describe("offline recovery page core", () => {
     expect(strFromU8(entries[att])).toBe(cred.attachmentText);
     const txt = names.find((n) => n.endsWith("Nota com anexo.txt"))!;
     expect(strFromU8(entries[txt])).toContain("Etiquetas: exemplo");
+    // Every recovered note carries the line that keeps a browser from running scripts in it
+    const pages = names.filter((n) => n.endsWith(".html"));
+    expect(pages.length).toBe(payload.notes.length);
+    for (const page of pages) {
+      expect(strFromU8(entries[page])).toContain(`<head><meta charset="utf-8">${POLICY}<title>`);
+    }
   }, 60_000);
+
+  it("puts the no-script policy ahead of whatever the note holds", () => {
+    const hostile = '<p>texto</p><script>alert(1)</script><img src="https://example.com/x.png" onerror="alert(2)">';
+    const page = noteHtmlPage({ title: "</title><script>alert(0)</script>", contentHtml: hostile } as never, "Sem título");
+    // The policy comes before the title and the note, so nothing of theirs is read ahead of it
+    expect(page.indexOf(POLICY)).toBeGreaterThan(0);
+    expect(page.indexOf(POLICY)).toBeLessThan(page.indexOf("<title>"));
+    expect(page.indexOf(POLICY)).toBeLessThan(page.indexOf("<script>"));
+    // The title is text; the note's own HTML is kept as it is, for the policy to restrain
+    expect(page).toContain("<title>&lt;/title&gt;&lt;script&gt;alert(0)&lt;/script&gt;</title>");
+    expect(page).toContain(hostile);
+    expect(POLICY).toContain("default-src 'none'");
+    expect(POLICY).not.toContain("script-src");
+  });
 
   it("reaches the intermediate values credentials.json lists for people writing their own tool", async () => {
     const source = folderSource();

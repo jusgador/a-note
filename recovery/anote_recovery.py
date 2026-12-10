@@ -171,10 +171,19 @@ def unique(path):
     return path
 
 
+# Goes first in the head of every recovered note. The note's HTML is written as it is in the
+# vault, and a vault can come from anyone: with this, the browser that opens the file runs no
+# script in it and loads nothing from anywhere. The same line is in recovery/web/core.ts.
+NOTE_PAGE_POLICY = (
+    '<meta http-equiv="Content-Security-Policy" '
+    "content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">"
+)
+
+
 def html_page(title, body):
     esc = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>%s</title></head>'
-            "<body><h1>%s</h1>%s</body></html>" % (esc, esc, body))
+    return ('<!DOCTYPE html><html><head><meta charset="utf-8">%s<title>%s</title></head>'
+            "<body><h1>%s</h1>%s</body></html>" % (NOTE_PAGE_POLICY, esc, esc, body))
 
 
 def export(payload, source, dek, out):
