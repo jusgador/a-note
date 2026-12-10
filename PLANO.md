@@ -313,6 +313,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * `A Note_0.2.12_x64-setup.exe` (2,84 MiB), SHA-256 `510f8e9ecc62a9b06ddff2633b6715d0e05def6fd6739f1fabefb20b7390732e`;
   * `A Note_0.2.12_x64_en-US.msi` (3,77 MiB), SHA-256 `e9db05b3cf4d8205c33ebd54d2e974fcf7871ebde43d8f63f939208013c15c3e`;
   * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2012, certificado `0f57d02c…`), SHA-256 `9e0576bace0125c708773c0de432ed9751c1577a65ce4ab700dcd12f88c27ec4`.
+* **No Galaxy S23, pelo ADB por Wi-Fi (15:20):** APK instalado por cima da 0.2.11 (`adb install -r`); o sistema mostra 0.2.12.
+* **Troca de rede conferida pelo dono (10/12/2026):** Ricardo_Notas no celular (0.2.12), PC com o app instalado ainda na 0.2.11 (só servidor; a mudança é do lado do celular). Wi-Fi desligado, nota nova, Wi-Fi de volta com o app aberto e sem tocar no celular: a nota chegou ao PC sozinha, em cerca de 15 s segundo o dono (o `vault.snote` do PC foi gravado às 15:22:49).
 
 ### 🧪 Testes no celular com a 0.2.10 (10/12/2026, Galaxy S23, pelo ADB por Wi-Fi)
 > Cópia de teste ao lado do app (`com.ricardo.anote.teste`, APK de depuração de `4c24170`, mesmo código da 0.2.10), montada como em 09/12 e desinstalada no fim, com os cofres de teste dela. O app de verdade não foi usado nestes testes. Toques com `adb shell input`, leitura da tela pelo DevTools.
