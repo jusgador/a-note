@@ -616,3 +616,37 @@ fn encrypting_on_the_device_locks_the_open_vault_on_the_computer() {
         assert_eq!(computer.titles(), phone.titles());
     });
 }
+
+#[test]
+fn connections_past_the_share_of_one_address_are_closed_until_a_place_is_free() {
+    run(async {
+        let computer = Computer::new(Some(PASSWORD));
+        let phone = Phone::copy_of(&computer, Some(PASSWORD));
+        let served = Served::start(&computer).await;
+        let (peer, token) = served.pair(&phone).await;
+        assert!(client::reach(&peer, &token).await.is_ok());
+
+        // Someone at the same address opens connections and says nothing on them
+        let mut idle = Vec::new();
+        for _ in 0..server::MAX_CONNECTIONS_PER_ADDRESS {
+            let stream = tokio::net::TcpStream::connect(("127.0.0.1", served.running.port)).await;
+            idle.push(stream.unwrap());
+        }
+        assert!(matches!(
+            client::reach(&peer, &token).await,
+            Err(LanError::Unreachable)
+        ));
+
+        // When they go away the computer answers again
+        drop(idle);
+        let mut answered = false;
+        for _ in 0..50 {
+            if client::reach(&peer, &token).await.is_ok() {
+                answered = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(answered, "the places of the closed connections were not given back");
+    });
+}

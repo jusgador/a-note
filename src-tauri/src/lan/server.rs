@@ -8,15 +8,16 @@
 //!   ours is still the one the device read (it merged on top of it), and attachments are only
 //!   added, never replaced or removed.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fs;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{self, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
@@ -43,6 +44,17 @@ const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 const MAX_UNPAIRED_BODY_BYTES: usize = 4096;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long the body of a request may take to arrive. A paired device gets what it allows itself
+/// for a whole transfer (`TRANSFER_TIMEOUT` in client.rs); anyone else only sends a pairing
+/// request, a few hundred bytes.
+const BODY_TIMEOUT: Duration = Duration::from_secs(300);
+const UNPAIRED_BODY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Connections served at once, in all and from one address. A device syncing a vault keeps one
+/// or two open; past these numbers a new connection is closed as it arrives, so that whoever is
+/// on the network cannot take every socket and task of the app, nor one address the place of
+/// all the others.
+pub(super) const MAX_CONNECTIONS: usize = 64;
+pub(super) const MAX_CONNECTIONS_PER_ADDRESS: usize = 16;
 /// How long a pairing code works.
 pub const PAIRING_TTL: Duration = Duration::from_secs(600);
 
@@ -95,6 +107,49 @@ impl Pairing {
             *pending = None;
         }
         valid
+    }
+}
+
+/// The connections being served, counted by the address they came from.
+#[derive(Default)]
+struct Connections {
+    by_address: Mutex<HashMap<IpAddr, usize>>,
+}
+
+/// The place one connection holds. Dropping it gives the place back.
+struct Admitted {
+    connections: Arc<Connections>,
+    address: IpAddr,
+}
+
+impl Connections {
+    /// A place for one more connection from `address`, if there is one left.
+    fn admit(self: &Arc<Self>, address: IpAddr) -> Option<Admitted> {
+        let mut by_address = self.by_address.lock().ok()?;
+        let total: usize = by_address.values().sum();
+        let from_here = by_address.get(&address).copied().unwrap_or(0);
+        if total >= MAX_CONNECTIONS || from_here >= MAX_CONNECTIONS_PER_ADDRESS {
+            return None;
+        }
+        by_address.insert(address, from_here + 1);
+        Some(Admitted {
+            connections: Arc::clone(self),
+            address,
+        })
+    }
+}
+
+impl Drop for Admitted {
+    fn drop(&mut self) {
+        let Ok(mut by_address) = self.connections.by_address.lock() else {
+            return;
+        };
+        if let Some(count) = by_address.get_mut(&self.address) {
+            *count -= 1;
+            if *count == 0 {
+                by_address.remove(&self.address);
+            }
+        }
     }
 }
 
@@ -161,21 +216,29 @@ pub async fn start(
 
     let (stop, mut stopped) = watch::channel(false);
     let ctx = Arc::new(Ctx { host, pairing });
+    let connections = Arc::new(Connections::default());
     tokio::spawn(async move {
         loop {
             let accepted = tokio::select! {
                 _ = stopped.changed() => break,
                 accepted = listener.accept() => accepted,
             };
-            let Ok((stream, _)) = accepted else {
+            let Ok((stream, from)) = accepted else {
                 // Out of sockets, most likely: give the open connections time to end
                 tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            };
+            // No place left: dropping the stream closes the connection, and the device tries again
+            // later as it does when the computer is away
+            let Some(admitted) = connections.admit(from.ip()) else {
                 continue;
             };
             let acceptor = acceptor.clone();
             let ctx = Arc::clone(&ctx);
             let mut stopped = stopped.clone();
             tokio::spawn(async move {
+                // Held until this connection ends, however it ends
+                let _admitted = admitted;
                 let handshake = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream));
                 let Ok(Ok(tls)) = handshake.await else {
                     return;
@@ -284,21 +347,20 @@ async fn serve(ctx: Arc<Ctx>, req: Request<Incoming>) -> Result<Response<Full<By
         if_none_match: header_text(header::IF_NONE_MATCH).is_some(),
     };
     let is_head = head.method == Method::HEAD;
-    let limit = if is_paired(&ctx, head.token.as_deref()) {
-        MAX_BODY_BYTES
+    let (limit, patience) = if is_paired(&ctx, head.token.as_deref()) {
+        (MAX_BODY_BYTES, BODY_TIMEOUT)
     } else {
-        MAX_UNPAIRED_BODY_BYTES
+        (MAX_UNPAIRED_BODY_BYTES, UNPAIRED_BODY_TIMEOUT)
     };
 
-    let reply = match Limited::new(req.into_body(), limit).collect().await {
+    let reply = match read_body(req.into_body(), limit, patience).await {
         Ok(body) => {
-            let body = body.to_bytes();
             // Files and key derivations: off the threads that serve every connection
             tokio::task::spawn_blocking(move || handle(&ctx, &head, &body))
                 .await
                 .unwrap_or_else(Reply::failed)
         }
-        Err(_) => Reply::refuse(StatusCode::PAYLOAD_TOO_LARGE, refusal::BAD_REQUEST, ""),
+        Err(status) => Reply::refuse(status, refusal::BAD_REQUEST, ""),
     };
 
     let mut response = Response::new(Full::new(Bytes::from(if is_head {
@@ -314,6 +376,21 @@ async fn serve(ctx: Arc<Ctx>, req: Request<Incoming>) -> Result<Response<Full<By
         headers.insert(header::ETAG, etag);
     }
     Ok(response)
+}
+
+/// The whole body of a request, if it is no larger than `limit` and arrives within `patience`.
+/// Without the wait, a connection that sent its headers and then nothing would stay open for
+/// as long as the other side wished.
+async fn read_body<B>(body: B, limit: usize, patience: Duration) -> Result<Bytes, StatusCode>
+where
+    B: Body,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    match tokio::time::timeout(patience, Limited::new(body, limit).collect()).await {
+        Ok(Ok(body)) => Ok(body.to_bytes()),
+        Ok(Err(_)) => Err(StatusCode::PAYLOAD_TOO_LARGE),
+        Err(_) => Err(StatusCode::REQUEST_TIMEOUT),
+    }
 }
 
 /// Whether `token` belongs to a device paired with this computer.
@@ -620,4 +697,74 @@ fn write_blob(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    /// A body whose sender went quiet after the headers.
+    struct Silent;
+
+    impl Body for Silent {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<hyper::body::Frame<Bytes>, Infallible>>> {
+            Poll::Pending
+        }
+    }
+
+    fn run<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn a_body_is_read_whole_or_refused_for_its_size_or_its_delay() {
+        run(async {
+            let patience = Duration::from_millis(50);
+            let whole = read_body(Full::new(Bytes::from_static(b"12345")), 5, patience).await;
+            assert_eq!(whole.unwrap(), Bytes::from_static(b"12345"));
+
+            let too_large = read_body(Full::new(Bytes::from_static(b"123456")), 5, patience).await;
+            assert_eq!(too_large.unwrap_err(), StatusCode::PAYLOAD_TOO_LARGE);
+
+            let started = Instant::now();
+            let too_slow = read_body(Silent, 5, patience).await;
+            assert_eq!(too_slow.unwrap_err(), StatusCode::REQUEST_TIMEOUT);
+            assert!(started.elapsed() < Duration::from_secs(5));
+        });
+    }
+
+    #[test]
+    fn connections_are_counted_in_all_and_by_address() {
+        let connections = Arc::new(Connections::default());
+        let address = |n: usize| IpAddr::from([10, 0, (n / 250) as u8, (n % 250) as u8]);
+
+        // One address fills its own share and no more
+        let mut held: Vec<Admitted> = (0..MAX_CONNECTIONS_PER_ADDRESS)
+            .map(|_| connections.admit(address(1)).expect("within the share of one address"))
+            .collect();
+        assert!(connections.admit(address(1)).is_none());
+        // ...which leaves room for the others, up to the total
+        let others = MAX_CONNECTIONS - MAX_CONNECTIONS_PER_ADDRESS;
+        held.extend((0..others).map(|n| connections.admit(address(100 + n)).expect("within the total")));
+        assert!(connections.admit(address(2)).is_none());
+
+        // A connection that ends gives its place back, to its address and to the total
+        held.pop();
+        assert!(connections.admit(address(2)).is_some());
+        held.clear();
+        assert!(connections.by_address.lock().unwrap().is_empty());
+        assert!(connections.admit(address(1)).is_some());
+    }
 }
