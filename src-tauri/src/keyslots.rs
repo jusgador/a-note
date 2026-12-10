@@ -539,8 +539,10 @@ mod win_webauthn {
 
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine};
     use windows::core::{PCSTR, PCWSTR};
-    use windows::Win32::Foundation::{FreeLibrary, HMODULE, HWND};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::Foundation::{FreeLibrary, HANDLE, HMODULE, HWND};
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
     const RP_ID: &str = super::FIDO2_RP_ID;
@@ -768,7 +770,12 @@ mod win_webauthn {
     impl WebAuthnDll {
         fn load() -> Result<Self, String> {
             let dll_name = to_wide("webauthn.dll");
-            let module = unsafe { LoadLibraryW(PCWSTR(dll_name.as_ptr())) }
+            // Only from the Windows system folder: by its bare name the library would be looked
+            // for in the app's own folder first, where a file with that name would be loaded
+            // into the app.
+            let module = unsafe {
+                LoadLibraryExW(PCWSTR(dll_name.as_ptr()), HANDLE::default(), LOAD_LIBRARY_SEARCH_SYSTEM32)
+            }
                 .map_err(|_| crate::i18n::tr("API nativa webauthn.dll não disponível neste Windows.", "The native webauthn.dll API is not available on this Windows.").to_string())?;
 
             unsafe {
