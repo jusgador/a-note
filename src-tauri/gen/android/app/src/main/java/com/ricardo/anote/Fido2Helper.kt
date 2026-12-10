@@ -353,10 +353,10 @@ object Fido2Helper {
           throw UserError(tx.t(
             "A chave recusou o PIN que ela mesma tinha aceitado há pouco (etapa \"$step\"). Para não gastar as tentativas do PIN, o app parou aqui." +
               (if (retries != null) " Restam $retries tentativas." else "") +
-              " Me mande o registro: adb logcat -s ANoteFido2",
+              " Para relatar o problema, abra uma issue no repositório do A Note com o registro: adb logcat -s ANoteFido2",
             "The key refused the PIN it had just accepted (step \"$step\"). To avoid spending PIN attempts, the app stopped here." +
               (if (retries != null) " $retries attempts left." else "") +
-              " Send the log: adb logcat -s ANoteFido2"
+              " To report this, open an issue in the A Note repository with the log: adb logcat -s ANoteFido2"
           ))
         }
         throw WrongPin(retries)

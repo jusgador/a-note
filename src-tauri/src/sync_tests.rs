@@ -769,9 +769,9 @@ fn a_lost_vault_is_offered_the_folder_holding_the_same_vault_and_nothing_else() 
 
 #[test]
 fn a_new_folder_for_a_vault_never_takes_the_name_of_one_already_there() {
-    let folders = [folder("a", "Ricardo_Notas", Some("e1")), folder("b", "ricardo_notas (2)", None)];
+    let folders = [folder("a", "Minhas_Notas", Some("e1")), folder("b", "minhas_notas (2)", None)];
     assert_eq!(cloud::free_folder_name("Pessoal", &folders), "Pessoal");
-    assert_eq!(cloud::free_folder_name("Ricardo_Notas", &folders), "Ricardo_Notas (3)");
+    assert_eq!(cloud::free_folder_name("Minhas_Notas", &folders), "Minhas_Notas (3)");
     assert_eq!(cloud::free_folder_name("  ", &[]), "A Note");
 }
 
