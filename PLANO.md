@@ -314,7 +314,13 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * `A Note_0.2.15_x64-setup.exe` (2,84 MiB), SHA-256 `1d188dc2f0812bc1cce2f1da99a75346406bd4a3640ef7a6268f27c854374523`;
   * `A Note_0.2.15_x64_en-US.msi` (3,78 MiB), SHA-256 `385546944465cf10858af204706f369e72e2b0b877d2cf4d7c12632644e73092`;
   * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2015, certificado `0f57d02c…`), SHA-256 `a08808b8ec8dc727ea813e92095a6a3322cce1892bbc30122bf8bb55a0b8c0a0`.
-* **Falta:** instalar no celular (pelo ADB por Wi-Fi) e no Windows, conferir no celular a tela de pareamento e a mensagem do FIDO2, e criar a etiqueta `v0.2.15` depois de o dono confirmar que abriu nos dois.
+* **No Galaxy S23, pelo ADB por Wi-Fi (20:43):** APK instalado por cima da 0.2.12 (`adb install -r`); o sistema mostra 0.2.15 (versionCode 2015). O app abriu na tela de destravar do cofre do dono, com os métodos de sempre: dados preservados. O cofre não foi destravado. Nenhum erro do app no registro do aparelho.
+* **Tela de pareamento por link, conferida no aparelho** com dois links de teste abertos pelo ADB (`am start -a android.intent.action.VIEW -d 'anote://pair?d=…'`), os dois cancelados, nada pareado (nos endereços deles não há nada que responda):
+  * link com um endereço público de exemplo, um da rede local e um nome com domínio: a tela mostra "Endereço do computador: …" com os três e o aviso em vermelho, que cita só os dois de fora; o botão Parear continua ligado;
+  * link só com um endereço da rede local e `nome.local`: a tela mostra o endereço, sem aviso.
+  * **Detalhe de aparência:** numa linha estreita o endereço quebra no meio do número (`192.168.1` numa linha, `8.250` na outra). Não atrapalha a leitura do aviso; fica para decidir.
+* **Mensagem do FIDO2:** o texto novo ("abra uma issue no repositório do A Note com o registro…", e o em inglês) está no `classes.dex` do APK, e o antigo ("Me mande o registro") não está. **Não vista na tela:** só aparece quando a chave recusa um PIN que ela mesma acabou de aceitar.
+* **Falta:** o dono instalar no Windows e dizer se abriu nos dois, e a etiqueta `v0.2.15` depois disso. Não conferido com a chave física no Windows (a `webauthn.dll` carregada só da pasta do sistema) nem restaurar um backup pela tela.
 
 ### ✅ Cinco correções de segurança da auditoria reanalisada (10/12/2026)
 > Os outros achados da mesma auditoria que o dono mandou corrigir ("faça as correções de segurança da lista"). Nenhum deixava ler um cofre criptografado; todos foram conferidos no código antes. Um commit por correção. Testes depois de todas: 236 no Rust, 191 no front, `tsc` sem erros. Ainda sem versão: os binários da 0.2.14 não têm estas mudanças.
