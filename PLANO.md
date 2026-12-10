@@ -266,6 +266,17 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Neste documento,** os identificadores citados foram trocados pelos novos. Os binários da 0.2.9 foram compilados antes da troca, do mesmo conteúdo que hoje está em `4ebc69f`; o build não grava o identificador do commit.
 * **Regra daqui em diante:** está no `AGENTS.md`.
 
+### 🧪 Versão 0.2.10 (10/12/2026)
+> Junta o que veio depois da 0.2.9: o `serde_json` sem as falhas RUSTSEC-2026-0649, 0650 e 0659 (bloco "Dependências e testes do `background.rs`") e os testes novos do `background.rs`. É a versão que deve ir para a primeira release pública, porque os binários da 0.2.9 têm o `serde_json` antigo. Commit `0db7d41`, ainda sem etiqueta: a `v0.2.10` fica para depois de o dono abrir o app no celular com esta versão.
+
+* **Testes antes de compilar:** 224 no Rust (`cargo test --lib`, rodados com as dependências novas; o commit da versão só troca os números), 187 no front, `tsc` sem erros.
+* **Binários**, compilados do commit `0db7d41` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais além do `acl-manifests.json`, sem caminhos da máquina dentro (procurados no `a-note.exe` e nas bibliotecas e no dex do APK). Os avisos de licença foram gerados de novo antes do commit da versão (só mudaram as versões do `serde*` e do `pin-project-lite`) e não mudaram na compilação.
+  * `A Note_0.2.10_x64-setup.exe` (2,84 MiB), SHA-256 `776e5c94b6d3abb8588b21ecb9de99189ce852324343b3d1ae766787aad68cfc`;
+  * `A Note_0.2.10_x64_en-US.msi` (3,77 MiB), SHA-256 `846e7ee8cf5e05c4d7346fb47f1fcbbca4dcc95fc6a33e0a35ec9a331fb8af86`;
+  * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2010, certificado `0f57d02c…`, o mesmo das versões anteriores), SHA-256 `e67962209d6aa634b56bfb2766ba40be5d46e12e1793449b3b89d02486f11155`.
+* **Atenção ao compilar o APK:** sem `--target aarch64 --apk`, o `tauri android build` gera as quatro arquiteturas (40 MiB) e também um `.aab`. Aconteceu na primeira tentativa; o APK foi refeito com as opções certas.
+* **Ainda não feito:** instalar no celular e no Windows. Nada foi conferido fora dos testes automáticos.
+
 ### ✅ Versão 0.2.9 (09/12/2026)
 > Junta o que veio depois da 0.2.8, tudo na nuvem (seção abaixo), para que nenhum binário de nome 0.2.8 traga commits posteriores à etiqueta. Commit `4ebc69f`, com a etiqueta `v0.2.9`, criada depois de o dono abrir o app no celular com esta versão e confirmar que abriu.
 
