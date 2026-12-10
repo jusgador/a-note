@@ -306,7 +306,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Faxina:** cópia de desenvolvimento fechada e perfil apagado; o `.sbackup` apagado do PC e do celular; o cofre restaurado no celular removido pelo dono.
 
 ### ✅ Versão 0.2.12 (10/12/2026)
-> Junta o que veio depois da 0.2.11: o computador pareado fora da rede, enquanto a nuvem sincroniza, volta a ser tentado (15 s até 5 min) até receber as alterações feitas no aparelho (`70dc26b`, bloco "Troca de rede" na seção da rede local). Commit `97ee266` (o dono: "Sim, fazer a 0.2.12").
+> Junta o que veio depois da 0.2.11: o computador pareado fora da rede, enquanto a nuvem sincroniza, volta a ser tentado (15 s até 5 min) até receber as alterações feitas no aparelho (`70dc26b`, bloco "Troca de rede" na seção da rede local). Commit `97ee266` (o dono: "Sim, fazer a 0.2.12"), com a etiqueta `v0.2.12`, criada depois de a versão estar no celular e de o dono instalar o `.msi` no PC (o app do PC roda a 0.2.12).
 
 * **Testes antes de compilar:** 225 no Rust, 189 no front, `tsc` sem erros.
 * **Binários**, compilados do commit `97ee266` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais além do `acl-manifests.json`, sem mudança nos avisos de licença e sem caminhos da máquina dentro (procurados no `a-note.exe` e nas bibliotecas e no dex do APK):
