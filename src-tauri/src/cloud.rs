@@ -793,6 +793,12 @@ async fn gdrive_list_paged(
     Err(unfinished_listing(&GOOGLE))
 }
 
+/// A name as it goes between quotes in a Drive search. The backslash first: it is the escape
+/// character, so one left as it is would undo the escaping of a quote, or of the closing one.
+fn gdrive_query_text(name: &str) -> String {
+    name.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
 async fn gdrive_find_child(
     http: &Client,
     token: &str,
@@ -800,8 +806,7 @@ async fn gdrive_find_child(
     name: &str,
     folder_only: bool,
 ) -> Result<Option<GDriveFile>, String> {
-    let escaped_name = name.replace('\'', "\\'");
-    let mut q = format!("name='{}' and trashed=false", escaped_name);
+    let mut q = format!("name='{}' and trashed=false", gdrive_query_text(name));
     if let Some(pid) = parent_id {
         q.push_str(&format!(" and '{}' in parents", pid));
     }
@@ -2148,6 +2153,16 @@ pub(crate) fn is_safe_blob_filename(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_in_a_drive_search_cannot_end_its_own_quotes() {
+        assert_eq!(gdrive_query_text("Meu cofre"), "Meu cofre");
+        assert_eq!(gdrive_query_text("d'Avila"), "d\\'Avila");
+        // A backslash at the end would otherwise escape the closing quote of the search
+        assert_eq!(gdrive_query_text("notas\\"), "notas\\\\");
+        // ... and one before a quote would otherwise leave that quote unescaped
+        assert_eq!(gdrive_query_text("a\\' or name contains 'b"), "a\\\\\\' or name contains \\'b");
+    }
 
     /// One-request HTTP server that answers `status` and hands back what it received.
     async fn revoke_against(status: &str, rec: &OAuthTokenRecord) -> (bool, String) {
