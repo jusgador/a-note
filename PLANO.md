@@ -275,7 +275,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * `A Note_0.2.10_x64_en-US.msi` (3,77 MiB), SHA-256 `846e7ee8cf5e05c4d7346fb47f1fcbbca4dcc95fc6a33e0a35ec9a331fb8af86`;
   * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2010, certificado `0f57d02c…`, o mesmo das versões anteriores), SHA-256 `e67962209d6aa634b56bfb2766ba40be5d46e12e1793449b3b89d02486f11155`.
 * **Atenção ao compilar o APK:** sem `--target aarch64 --apk`, o `tauri android build` gera as quatro arquiteturas (40 MiB) e também um `.aab`. Aconteceu na primeira tentativa; o APK foi refeito com as opções certas.
-* **Ainda não feito:** instalar no celular e no Windows. Nada foi conferido fora dos testes automáticos.
+* **No Galaxy S23, pelo ADB por Wi-Fi (10/12/2026, 09:14):** APK instalado por cima da 0.2.9 (`adb install -r`); o sistema mostra 0.2.10 (versionCode 2010). O app abriu sem erro no registro do aparelho (só o aviso de sempre do WebView, "Seed missing signature") e mostrou, pela captura de tela, a tela de destravar do Ricardo_Notas (Google Drive · A-Note) com senha, biometria e FIDO2: dados preservados. O cofre não foi destravado por mim.
+* **Ainda não feito:** o dono destravar no celular; instalar no Windows.
 
 ### ✅ Versão 0.2.9 (09/12/2026)
 > Junta o que veio depois da 0.2.8, tudo na nuvem (seção abaixo), para que nenhum binário de nome 0.2.8 traga commits posteriores à etiqueta. Commit `4ebc69f`, com a etiqueta `v0.2.9`, criada depois de o dono abrir o app no celular com esta versão e confirmar que abriu.
