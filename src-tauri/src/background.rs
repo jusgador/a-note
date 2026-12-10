@@ -91,6 +91,18 @@ impl Default for BackgroundServices {
     }
 }
 
+/// How a sync of a vault ended, for what comes after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncEnd {
+    /// Every place the vault syncs with got what this device had for it.
+    Done,
+    /// The cloud did its part, but the paired computer was not on this network and still lacks
+    /// changes made here. Not a failure to report; but with nothing to try again, the computer
+    /// would wait for the next edit or a return to the app, even after the device is back home.
+    ComputerStillWaiting,
+    Failed,
+}
+
 /// Wait before the retry that follows `failures` failed syncs in a row (1 = the first failure).
 fn retry_delay(failures: u32) -> Duration {
     let doublings = failures.saturating_sub(1).min(16);
@@ -194,6 +206,20 @@ impl BackgroundServices {
     pub fn clear_sync_failures(&self, vault_id: &str) {
         if let Ok(mut map) = self.sync_failures.lock() {
             map.remove(vault_id);
+        }
+    }
+
+    /// What follows a sync that ended in `end`: nothing when it did everything, otherwise a
+    /// retry (returned), each one waiting longer.
+    pub fn after_sync(&self, vault_id: &str, end: SyncEnd, now: Instant) -> Option<Duration> {
+        match end {
+            SyncEnd::Done => {
+                self.clear_sync_failures(vault_id);
+                None
+            }
+            SyncEnd::ComputerStillWaiting | SyncEnd::Failed => {
+                Some(self.schedule_retry_after_failure(vault_id, now))
+            }
         }
     }
 
@@ -541,17 +567,28 @@ pub async fn run_cloud_sync_for_vault(
             Some(sync_with_computer(app, &state, vault_id, cfg, found, changes_at_start).await);
     }
 
+    let computer_away = matches!(lan_result, Some(Err(LanError::Unreachable)));
     let peer_name = lan_cfg.as_ref().map(|c| c.peer_name.as_str()).unwrap_or_default();
     let result = combine_sync_results(cloud_result, lan_result, peer_name);
-    match &result {
-        Ok(_) => state.background.clear_sync_failures(vault_id),
-        Err(_) => {
-            state
-                .background
-                .schedule_retry_after_failure(vault_id, Instant::now());
-        }
-    }
+    let end = if result.is_err() {
+        SyncEnd::Failed
+    } else if computer_away && computer_lacks_changes(&state, vault_id) {
+        SyncEnd::ComputerStillWaiting
+    } else {
+        SyncEnd::Done
+    };
+    state.background.after_sync(vault_id, end, Instant::now());
     result
+}
+
+/// Whether the computer the vault is paired with still lacks changes made here, in a vault that
+/// syncs by itself (one the user syncs by hand is not retried behind their back).
+fn computer_lacks_changes(state: &AppState, vault_id: &str) -> bool {
+    state.manager.lock().ok().is_some_and(|mgr| {
+        mgr.registry.vaults.iter().find(|v| v.id == vault_id).is_some_and(|v| {
+            v.syncs_automatically() && v.lan_sync.as_ref().is_some_and(|c| c.has_unsent_changes)
+        })
+    })
 }
 
 /// What the whole sync amounts to. The two links are independent, so one working does not hide
@@ -1318,6 +1355,20 @@ mod tests {
         assert_eq!(combine_sync_results(cloud_ok(), refused(), "PC").unwrap_err(), "recusado");
         let cloud_failed = combine_sync_results(Some(Err("sem internet".into())), lan_ok(), "PC");
         assert_eq!(cloud_failed.unwrap_err(), "sem internet");
+    }
+
+    #[test]
+    fn a_computer_away_that_lacks_changes_keeps_being_retried() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        // The cloud did its part; the computer was away and still lacks changes made here
+        assert_eq!(bg.after_sync("v1", SyncEnd::ComputerStillWaiting, t0), Some(RETRY_FIRST));
+        assert_eq!(bg.after_sync("v1", SyncEnd::ComputerStillWaiting, t0), Some(RETRY_FIRST * 2));
+        assert_eq!(bg.take_due_sync_on_save(t0 + RETRY_FIRST), vec!["v1".to_string()]);
+        // Back home, the computer got everything: no more retries, and the count starts over
+        assert_eq!(bg.after_sync("v1", SyncEnd::Done, t0), None);
+        assert!(bg.take_due_sync_on_save(t0 + RETRY_MAX).is_empty());
+        assert_eq!(bg.after_sync("v1", SyncEnd::Failed, t0), Some(RETRY_FIRST));
     }
 
     #[test]
