@@ -305,6 +305,15 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **No Galaxy S23** (app 0.2.11 instalado, cofres do dono trancados): backup `.sbackup` do cofre de teste levado pelo ADB para Download e restaurado pela tela pelo dono. "Desbloquear com FIDO2 / YubiKey", por NFC: encostar, PIN uma vez, encostar de novo, e o cofre abriu com a nota de teste. **A premissa vale:** se o Windows tivesse tirado o segredo sem verificação, o do celular (com PIN) seria outro e o cofre não abriria. O segundo toque é o caminho previsto: com slot "PIN se a chave tiver", só no primeiro contato o app sabe que a chave tem PIN (`askPinFirst` só quando todos os slots exigem PIN). Pelo USB a chave continua ligada e não pede novo contato.
 * **Faxina:** cópia de desenvolvimento fechada e perfil apagado; o `.sbackup` apagado do PC e do celular; o cofre restaurado no celular removido pelo dono.
 
+### ✅ Versão 0.2.12 (10/12/2026)
+> Junta o que veio depois da 0.2.11: o computador pareado fora da rede, enquanto a nuvem sincroniza, volta a ser tentado (15 s até 5 min) até receber as alterações feitas no aparelho (`70dc26b`, bloco "Troca de rede" na seção da rede local). Commit `97ee266` (o dono: "Sim, fazer a 0.2.12").
+
+* **Testes antes de compilar:** 225 no Rust, 189 no front, `tsc` sem erros.
+* **Binários**, compilados do commit `97ee266` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais além do `acl-manifests.json`, sem mudança nos avisos de licença e sem caminhos da máquina dentro (procurados no `a-note.exe` e nas bibliotecas e no dex do APK):
+  * `A Note_0.2.12_x64-setup.exe` (2,84 MiB), SHA-256 `510f8e9ecc62a9b06ddff2633b6715d0e05def6fd6739f1fabefb20b7390732e`;
+  * `A Note_0.2.12_x64_en-US.msi` (3,77 MiB), SHA-256 `e9db05b3cf4d8205c33ebd54d2e974fcf7871ebde43d8f63f939208013c15c3e`;
+  * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2012, certificado `0f57d02c…`), SHA-256 `9e0576bace0125c708773c0de432ed9751c1577a65ce4ab700dcd12f88c27ec4`.
+
 ### 🧪 Testes no celular com a 0.2.10 (10/12/2026, Galaxy S23, pelo ADB por Wi-Fi)
 > Cópia de teste ao lado do app (`com.ricardo.anote.teste`, APK de depuração de `4c24170`, mesmo código da 0.2.10), montada como em 09/12 e desinstalada no fim, com os cofres de teste dela. O app de verdade não foi usado nestes testes. Toques com `adb shell input`, leitura da tela pelo DevTools.
 
