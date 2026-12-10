@@ -296,6 +296,13 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Faxina:** `remove_vault` com os arquivos locais e da nuvem apagou 2 arquivos de cada lado e as duas pastas (no OneDrive, a exclusão manda para a lixeira; os arquivos lá são cifrados). `cloud_disconnect_account` apagou os tokens e devolveu `false`, porque a Microsoft não deixa cliente público revogar o próprio token. Perfil de teste apagado.
 * **Não conferido:** dois aparelhos sincronizando pela mesma conta do OneDrive, e trazer o cofre de volta depois de trocar de conta ou de Client ID (seguem na lista do README).
 
+### 🧪 Chave física com PIN cadastrada no Windows sem "exigir PIN", aberta no celular (10/12/2026)
+> Confere a regra do `Fido2Helper.kt` para o slot "PIN se a chave tiver": o Windows (`webauthn.dll`) pede o PIN de uma chave que tem PIN mesmo com a verificação "desencorajada", e o segredo do hmac-secret muda com a verificação; por isso o celular pede o PIN quando a chave tem um. YubiKey do dono, com PIN.
+
+* **No Windows** (cópia de desenvolvimento do código da 0.2.11, perfil isolado, comandos pelo DevTools): cofre de teste com senha; `enroll_fido2_slot` com `requirePin: false` gravou o slot `fido2Hmac` com `fido2RequiresPin: false`. O dono viu duas janelas da Segurança do Windows: a primeira (criar a credencial) sem PIN, a segunda (tirar o segredo) com PIN. Trancado e destravado pela chave (`unlock_vault_with_fido2`): PIN uma vez e um toque. A credencial não fica gravada na chave (`b_require_resident_key: 0`).
+* **No Galaxy S23** (app 0.2.11 instalado, cofres do dono trancados): backup `.sbackup` do cofre de teste levado pelo ADB para Download e restaurado pela tela pelo dono. "Desbloquear com FIDO2 / YubiKey", por NFC: encostar, PIN uma vez, encostar de novo, e o cofre abriu com a nota de teste. **A premissa vale:** se o Windows tivesse tirado o segredo sem verificação, o do celular (com PIN) seria outro e o cofre não abriria. O segundo toque é o caminho previsto: com slot "PIN se a chave tiver", só no primeiro contato o app sabe que a chave tem PIN (`askPinFirst` só quando todos os slots exigem PIN). Pelo USB a chave continua ligada e não pede novo contato.
+* **Faxina:** cópia de desenvolvimento fechada e perfil apagado; o `.sbackup` apagado do PC e do celular; o cofre restaurado no celular removido pelo dono.
+
 ### 🧪 Testes no celular com a 0.2.10 (10/12/2026, Galaxy S23, pelo ADB por Wi-Fi)
 > Cópia de teste ao lado do app (`com.ricardo.anote.teste`, APK de depuração de `4c24170`, mesmo código da 0.2.10), montada como em 09/12 e desinstalada no fim, com os cofres de teste dela. O app de verdade não foi usado nestes testes. Toques com `adb shell input`, leitura da tela pelo DevTools.
 
