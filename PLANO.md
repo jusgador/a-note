@@ -306,6 +306,14 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **No Galaxy S23** (app 0.2.11 instalado, cofres do dono trancados): backup `.sbackup` do cofre de teste levado pelo ADB para Download e restaurado pela tela pelo dono. "Desbloquear com FIDO2 / YubiKey", por NFC: encostar, PIN uma vez, encostar de novo, e o cofre abriu com a nota de teste. **A premissa vale:** se o Windows tivesse tirado o segredo sem verificação, o do celular (com PIN) seria outro e o cofre não abriria. O segundo toque é o caminho previsto: com slot "PIN se a chave tiver", só no primeiro contato o app sabe que a chave tem PIN (`askPinFirst` só quando todos os slots exigem PIN). Pelo USB a chave continua ligada e não pede novo contato.
 * **Faxina:** cópia de desenvolvimento fechada e perfil apagado; o `.sbackup` apagado do PC e do celular; o cofre restaurado no celular removido pelo dono.
 
+### 🧪 Versão 0.2.14 (10/12/2026, só Windows por enquanto)
+> Junta o que veio depois da 0.2.12: o `notify` 9 no monitor de pasta (`c78aa35`), sem o `instant`. Não há 0.2.13: os números de versão pulam o 13. Commit `fa2b583` (o dono: "Sim, fazer a 0.2.14"), feito para o teste da pasta sincronizada com dois computadores; o APK fica para quando houver mudança para o celular.
+
+* **Testes antes de compilar:** 225 no Rust (depois da troca do `notify`), 189 no front e `tsc` sem erros (o front não mudou desde a 0.2.12).
+* **Binários**, compilados do commit `fa2b583` com `node scripts/release-build.mjs`, sem alterações locais além do `acl-manifests.json`, sem mudança nos avisos de licença (já gerados na troca do `notify`) e sem caminhos da máquina no `a-note.exe`:
+  * `A Note_0.2.14_x64-setup.exe` (2,84 MiB), SHA-256 `c345e84e285d25f055b9caecb549746c32e615f2ef18237dba723a02c0fb8b98`;
+  * `A Note_0.2.14_x64_en-US.msi` (3,77 MiB), SHA-256 `9f0aa1ae7f75f83800ab54a8fb0c6a09a00804f69e9a76d34d1e2b58560da9f2`.
+
 ### ✅ Versão 0.2.12 (10/12/2026)
 > Junta o que veio depois da 0.2.11: o computador pareado fora da rede, enquanto a nuvem sincroniza, volta a ser tentado (15 s até 5 min) até receber as alterações feitas no aparelho (`70dc26b`, bloco "Troca de rede" na seção da rede local). Commit `97ee266` (o dono: "Sim, fazer a 0.2.12"), com a etiqueta `v0.2.12`, criada depois de a versão estar no celular e de o dono instalar o `.msi` no PC (o app do PC roda a 0.2.12).
 
