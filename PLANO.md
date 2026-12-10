@@ -266,6 +266,17 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Neste documento,** os identificadores citados foram trocados pelos novos. Os binários da 0.2.9 foram compilados antes da troca, do mesmo conteúdo que hoje está em `4ebc69f`; o build não grava o identificador do commit.
 * **Regra daqui em diante:** está no `AGENTS.md`.
 
+### 🧪 Versão 0.2.11 (10/12/2026)
+> Junta o que veio depois da 0.2.10, só no Android: o botão "Tirar foto" no editor (`bfaa531`) e a limpeza da cópia da foto que ficava sem criptografia em `Android/data/<app>/files/Pictures` (`a665b7d`). Commit `8029653`, ainda sem etiqueta: a `v0.2.11` fica para depois de o dono abrir o app com esta versão.
+
+* **Testes antes de compilar:** 224 no Rust, 189 no front, `tsc` sem erros.
+* **Binários**, compilados do commit `8029653` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais além do `acl-manifests.json`, sem mudança nos avisos de licença e sem caminhos da máquina dentro (procurados no `a-note.exe` e nas bibliotecas e no dex do APK):
+  * `A Note_0.2.11_x64-setup.exe` (2,84 MiB), SHA-256 `5f49794fdf099aeb37a59c87ca2625f03d66605402b0b9a8b2f324063b56f401`;
+  * `A Note_0.2.11_x64_en-US.msi` (3,77 MiB), SHA-256 `b906315be650f35720d343eab4583efeeb3f8d268390a2e4a1914d48e1b3777c`;
+  * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2011, certificado `0f57d02c…`), SHA-256 `d5d3287fd9f5267243175974fc124fcc737ec0658b35865bef3143463b297a07`.
+* **No Galaxy S23, pelo ADB por Wi-Fi (11:41):** APK instalado por cima da 0.2.10 (`adb install -r`); o sistema mostra 0.2.11; o app foi aberto e ficou rodando sem erro no registro. **As telas não foram vistas:** o celular estava com a tela bloqueada.
+* **Ainda não feito:** o dono abrir no celular; instalar no Windows.
+
 ### 🧪 Testes no celular com a 0.2.10 (10/12/2026, Galaxy S23, pelo ADB por Wi-Fi)
 > Cópia de teste ao lado do app (`com.ricardo.anote.teste`, APK de depuração de `4c24170`, mesmo código da 0.2.10), montada como em 09/12 e desinstalada no fim, com os cofres de teste dela. O app de verdade não foi usado nestes testes. Toques com `adb shell input`, leitura da tela pelo DevTools.
 
