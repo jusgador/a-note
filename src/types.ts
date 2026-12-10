@@ -135,6 +135,15 @@ export interface LanPairingOffer {
   expiresInSeconds: number;
 }
 
+/** What a pairing code says about the computer it is from, shown before pairing. */
+export interface LanPairingPreview {
+  name: string;
+  /** Where the device will look for the computer: its addresses, then its network name. */
+  addresses: string[];
+  /** Those of them that are not on a local network. A code shown by A Note has none. */
+  outsideLocalNetwork: string[];
+}
+
 export interface LanPairResult {
   peer: LanPeerInfo;
   linkedVaults: string[];

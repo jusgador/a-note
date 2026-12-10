@@ -273,18 +273,43 @@ describe("reading the QR code on a phone", () => {
 
 describe("LanPairPrompt", () => {
   it("names the computer and pairs only after a yes", async () => {
-    vi.spyOn(api, "lanReadPairingCode").mockResolvedValue("PC da sala");
+    vi.spyOn(api, "lanReadPairingCode").mockResolvedValue({
+      name: "PC da sala",
+      addresses: ["192.168.0.10", "pc-da-sala.local"],
+      outsideLocalNetwork: [],
+    });
     const pair = vi
       .spyOn(api, "lanPair")
       .mockResolvedValue({ peer: PC, linkedVaults: [], otherVaults: 0 });
     const done = vi.fn();
     await act(async () => root.render(<LanPairPrompt link="anote://pair?d=abc" onDone={done} />));
     expect(el.textContent).toContain('"PC da sala"');
+    expect(el.textContent).toContain("192.168.0.10, pc-da-sala.local");
+    expect(el.querySelector('[role="alert"]')).toBeNull();
     expect(pair).not.toHaveBeenCalled();
 
     await click("Pair");
     expect(pair).toHaveBeenCalledWith("anote://pair?d=abc");
     expect(done.mock.calls[0][0]).toContain("PC da sala");
+  });
+
+  it("warns when the code points outside the local network, whatever name it carries", async () => {
+    vi.spyOn(api, "lanReadPairingCode").mockResolvedValue({
+      name: "PC da sala",
+      addresses: ["203.0.113.7", "192.168.0.10", "pc.example.com"],
+      outsideLocalNetwork: ["203.0.113.7", "pc.example.com"],
+    });
+    const pair = vi.spyOn(api, "lanPair");
+    const done = vi.fn();
+    await act(async () => root.render(<LanPairPrompt link="anote://pair?d=abc" onDone={done} />));
+    expect(el.textContent).toContain("203.0.113.7, 192.168.0.10, pc.example.com");
+    const warning = el.querySelector('[role="alert"]')!.textContent;
+    expect(warning).toContain("outside your local network (203.0.113.7, pc.example.com)");
+    // The choice stays with the user: someone on a VPN has a reason for such an address
+    expect(button("Pair")!.disabled).toBe(false);
+    expect(pair).not.toHaveBeenCalled();
+    await click("Cancel");
+    expect(done).toHaveBeenCalledWith(null);
   });
 
   it("does not offer to pair with a code it cannot read", async () => {

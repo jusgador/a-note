@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 use base64::{
@@ -115,6 +116,66 @@ impl PairingCode {
         }
         Ok(code)
     }
+}
+
+/// What a pairing code says about the computer it is from, shown before pairing. The name is
+/// whatever the code carries, so it proves nothing by itself: the addresses are what tells a
+/// code of the user's own computer from one that points somewhere else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingPreview {
+    pub name: String,
+    /// Where the device will look for the computer: its addresses, then its network name.
+    pub addresses: Vec<String>,
+    /// Those of them that are not on a local network. A code shown by A Note has none.
+    pub outside_local_network: Vec<String>,
+}
+
+impl PairingCode {
+    pub fn preview(&self) -> PairingPreview {
+        // Only what parses as an address is ever tried (`client::candidates`)
+        let ips: Vec<IpAddr> = self.a.iter().filter_map(|a| a.parse().ok()).collect();
+        let host = self.h.as_deref().filter(|h| !h.is_empty());
+        let mut outside: Vec<String> = ips
+            .iter()
+            .filter(|ip| !is_local_address(ip))
+            .map(IpAddr::to_string)
+            .collect();
+        outside.extend(host.filter(|h| !is_local_name(h)).map(str::to_string));
+        let mut addresses: Vec<String> = ips.iter().map(IpAddr::to_string).collect();
+        addresses.extend(host.map(str::to_string));
+        PairingPreview {
+            name: self.n.clone(),
+            addresses,
+            outside_local_network: outside,
+        }
+    }
+}
+
+/// Whether an address belongs to a local network: the private ranges of home and office
+/// networks, the link-local ones, this very device, and the range carriers and VPNs hand out
+/// (100.64.0.0/10), which is not reachable from the internet either.
+pub fn is_local_address(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private() || v4.is_link_local() || v4.is_loopback() || (a == 100 && b & 0xc0 == 64)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_local_address(&IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+    }
+}
+
+/// Whether a network name is one only a local network answers for: `name.local`, which is what
+/// A Note writes in a code, or a bare name with no domain.
+fn is_local_name(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    !host.contains('.') || host.ends_with(".local")
 }
 
 /// Fingerprint of a certificate: SHA-256 of its DER, in URL-safe base64.

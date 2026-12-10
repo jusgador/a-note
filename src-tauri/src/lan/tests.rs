@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::client::{self, LanError, LanFiles};
 use super::server::{self, Host, Pairing, Running};
-use super::{fingerprint, Identity, PairingCode, SOURCE_LABEL};
+use super::{fingerprint, is_local_address, Identity, PairingCode, SOURCE_LABEL};
 use crate::cloud::RemoteFiles;
 use crate::crypto::sha256_hex;
 use crate::models::{LanPeer, Note, RegistryFile, SyncMergeReport, VaultFileEnvelope};
@@ -303,6 +303,49 @@ fn pairing_code_survives_the_trip_and_garbage_is_refused() {
     assert!(PairingCode::parse("").is_err());
     assert!(PairingCode::parse("https://example.com/").is_err());
     assert!(PairingCode::parse("anote://pair?d=e30").is_err(), "an empty object is no code");
+}
+
+#[test]
+fn pairing_code_tells_where_it_points_and_what_is_outside_the_local_network() {
+    let code = |addresses: &[&str], host: Option<&str>| {
+        PairingCode::new(
+            "PC".into(),
+            addresses.iter().map(|a| a.to_string()).collect(),
+            host.map(str::to_string),
+            50123,
+            "impressao".into(),
+            "token".into(),
+        )
+    };
+
+    // What the computer writes: its addresses on the network and `name.local`
+    let own = code(&["192.168.0.10", "10.0.0.2"], Some("pc.local")).preview();
+    assert_eq!(own.name, "PC");
+    assert_eq!(own.addresses, ["192.168.0.10", "10.0.0.2", "pc.local"]);
+    assert!(own.outside_local_network.is_empty());
+
+    // A code made by someone else, whatever name it carries
+    let forged = code(&["203.0.113.7", "192.168.0.10", "lixo"], Some("pc.example.com")).preview();
+    assert_eq!(forged.addresses, ["203.0.113.7", "192.168.0.10", "pc.example.com"]);
+    assert_eq!(forged.outside_local_network, ["203.0.113.7", "pc.example.com"]);
+
+    let local = |text: &str| is_local_address(&text.parse().unwrap());
+    for inside in [
+        "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.1", "169.254.10.10", "127.0.0.1",
+        "100.64.0.1", "100.127.255.254", "fd12:3456::1", "fe80::1", "::1", "::ffff:192.168.0.1",
+    ] {
+        assert!(local(inside), "{inside}");
+    }
+    for outside in [
+        "8.8.8.8", "172.32.0.1", "192.169.0.1", "100.63.255.255", "100.128.0.1", "2001:db8::1",
+        "::ffff:8.8.8.8",
+    ] {
+        assert!(!local(outside), "{outside}");
+    }
+    // A bare name is looked up on the network the device is on; a name with a domain is not
+    assert!(code(&["10.0.0.2"], Some("DESKTOP-ABC")).preview().outside_local_network.is_empty());
+    assert!(code(&["10.0.0.2"], Some("PC.Local.")).preview().outside_local_network.is_empty());
+    assert_eq!(code(&["10.0.0.2"], Some("local.example.com")).preview().outside_local_network.len(), 1);
 }
 
 #[test]

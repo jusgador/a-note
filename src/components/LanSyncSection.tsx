@@ -19,6 +19,7 @@ import { openCameraSettings, scanQrCode } from "../qrScanner";
 import { useI18n } from "../i18n";
 import type {
   LanPairingOffer,
+  LanPairingPreview,
   LanPeerInfo,
   LanRemoteVaultInfo,
   LanStatus,
@@ -887,9 +888,12 @@ export const LanPairPrompt: React.FC<{
   onDone: (message: string | null) => void;
 }> = ({ link, onDone }) => {
   const { t } = useI18n();
-  const [computer, setComputer] = useState<string | null>(null);
+  const [computer, setComputer] = useState<LanPairingPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The name comes from the link itself, so anyone can write it: the addresses are what shows
+  // where the link really points
+  const outside = computer?.outsideLocalNetwork.join(", ") ?? "";
   // Android's Back cancels, as the Cancel button does, unless it is pairing
   useAndroidBack(true, () => (busy ? false : onDone(null)));
 
@@ -937,7 +941,10 @@ export const LanPairPrompt: React.FC<{
         <p className="flex items-center gap-2 font-bold">
           <Wifi className="w-4 h-4 text-amber-700" />
           {computer
-            ? t(`Parear com o computador "${computer}"?`, `Pair with the computer "${computer}"?`)
+            ? t(
+                `Parear com o computador "${computer.name}"?`,
+                `Pair with the computer "${computer.name}"?`
+              )
             : t("Parear com um computador", "Pair with a computer")}
         </p>
         <p className="text-xs text-[#57534e]">
@@ -946,6 +953,20 @@ export const LanPairPrompt: React.FC<{
             "The vaults already on both start syncing over the local network. Only continue if you were the one who opened this code on your computer."
           )}
         </p>
+        {computer && computer.addresses.length > 0 && (
+          <p className="text-xs text-[#57534e]">
+            {t("Endereço do computador: ", "Computer's address: ")}
+            <span className="font-mono break-all">{computer.addresses.join(", ")}</span>
+          </p>
+        )}
+        {outside && (
+          <div role="alert" className="p-2 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-800">
+            {t(
+              `Atenção: este código aponta para fora da sua rede local (${outside}). O código que o A Note mostra no seu computador aponta para a rede em que ele está. Só continue se você sabe por que o endereço é esse (uma VPN, por exemplo).`,
+              `Warning: this code points outside your local network (${outside}). The code A Note shows on your computer points to the network it is on. Only continue if you know why the address is this one (a VPN, for instance).`
+            )}
+          </div>
+        )}
         {error && (
           <div role="alert" className="p-2 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-800">
             <MessageText text={error} />

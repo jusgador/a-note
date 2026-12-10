@@ -412,10 +412,11 @@ pub async fn lan_remove_device(
 // This device as a client of a paired computer
 // ---------------------------------------------------------------------------
 
-/// Name of the computer a pairing code is from, to ask the user before pairing.
+/// What a pairing code says about the computer it is from (its name and where it will be looked
+/// for), to ask the user before pairing.
 #[tauri::command]
-pub fn lan_read_pairing_code(code: String) -> Result<String, String> {
-    Ok(PairingCode::parse(&code)?.n)
+pub fn lan_read_pairing_code(code: String) -> Result<super::PairingPreview, String> {
+    Ok(PairingCode::parse(&code)?.preview())
 }
 
 /// Pairs this device with the computer that showed `code`, then links to it every vault that

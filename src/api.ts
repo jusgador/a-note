@@ -16,6 +16,7 @@ import type {
   KeySlotInfo,
   LanPairResult,
   LanPairingOffer,
+  LanPairingPreview,
   LanRemoteVaultInfo,
   LanStatus,
   Note,
@@ -305,7 +306,7 @@ export const api = {
   lanCancelPairing: () => invoke<void>("lan_cancel_pairing"),
   lanRemoveDevice: (deviceId: string) => invoke<LanStatus>("lan_remove_device", { deviceId }),
   /** Name of the computer a pairing code is from. */
-  lanReadPairingCode: (code: string) => invoke<string>("lan_read_pairing_code", { code }),
+  lanReadPairingCode: (code: string) => invoke<LanPairingPreview>("lan_read_pairing_code", { code }),
   lanPair: (code: string) => invoke<LanPairResult>("lan_pair", { code }),
   lanRemovePeer: (peerId: string) => invoke<LanStatus>("lan_remove_peer", { peerId }),
   lanListPeerVaults: (peerId: string) =>
