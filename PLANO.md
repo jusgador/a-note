@@ -306,6 +306,16 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **No Galaxy S23** (app 0.2.11 instalado, cofres do dono trancados): backup `.sbackup` do cofre de teste levado pelo ADB para Download e restaurado pela tela pelo dono. "Desbloquear com FIDO2 / YubiKey", por NFC: encostar, PIN uma vez, encostar de novo, e o cofre abriu com a nota de teste. **A premissa vale:** se o Windows tivesse tirado o segredo sem verificação, o do celular (com PIN) seria outro e o cofre não abriria. O segundo toque é o caminho previsto: com slot "PIN se a chave tiver", só no primeiro contato o app sabe que a chave tem PIN (`askPinFirst` só quando todos os slots exigem PIN). Pelo USB a chave continua ligada e não pede novo contato.
 * **Faxina:** cópia de desenvolvimento fechada e perfil apagado; o `.sbackup` apagado do PC e do celular; o cofre restaurado no celular removido pelo dono.
 
+### 🧪 Versão 0.2.15 (10/12/2026, à noite; ainda sem etiqueta e sem instalar)
+> Junta o que veio depois da 0.2.14, tudo da reanálise da auditoria feita por outro agente: o backup que se expande além do próprio tamanho é recusado e os anexos são restaurados um a um (`ceea55f`), as cinco correções de segurança do bloco abaixo (`d923b41`, `96a4598`, `5277744`, `053fa4b`, `ef0138c`) e as limpezas de `2e00820` (entre elas a mensagem do FIDO2 no Android). Não há 0.2.13: os números de versão pulam o 13. Commit `c91c270` (o dono: "faça a versão 0.2.15").
+
+* **Testes antes de compilar:** 236 no Rust, 191 no front e `tsc` sem erros. **Uma rodada do front teve 1 falha** (190 de 191), que não se repetiu nas sete rodadas seguintes, duas delas com os testes do Rust rodando ao mesmo tempo. O teste que falhou não foi identificado: a saída daquela rodada não foi guardada. É a mesma situação anotada em 09/12 (uma falha do front que não se repetiu).
+* **Binários**, compilados do commit `c91c270` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais além do `acl-manifests.json`, sem mudança nos avisos de licença e sem caminhos da máquina dentro (procurados no `a-note.exe`, em texto e em UTF-16, e nas bibliotecas e no dex do APK; "Ricardo" só aparece no nome do autor e em `com.ricardo.anote`):
+  * `A Note_0.2.15_x64-setup.exe` (2,84 MiB), SHA-256 `1d188dc2f0812bc1cce2f1da99a75346406bd4a3640ef7a6268f27c854374523`;
+  * `A Note_0.2.15_x64_en-US.msi` (3,78 MiB), SHA-256 `385546944465cf10858af204706f369e72e2b0b877d2cf4d7c12632644e73092`;
+  * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2015, certificado `0f57d02c…`), SHA-256 `a08808b8ec8dc727ea813e92095a6a3322cce1892bbc30122bf8bb55a0b8c0a0`.
+* **Falta:** instalar no celular (pelo ADB por Wi-Fi) e no Windows, conferir no celular a tela de pareamento e a mensagem do FIDO2, e criar a etiqueta `v0.2.15` depois de o dono confirmar que abriu nos dois.
+
 ### ✅ Cinco correções de segurança da auditoria reanalisada (10/12/2026)
 > Os outros achados da mesma auditoria que o dono mandou corrigir ("faça as correções de segurança da lista"). Nenhum deixava ler um cofre criptografado; todos foram conferidos no código antes. Um commit por correção. Testes depois de todas: 236 no Rust, 191 no front, `tsc` sem erros. Ainda sem versão: os binários da 0.2.14 não têm estas mudanças.
 
