@@ -265,6 +265,13 @@ impl BackgroundServices {
         }
     }
 
+    /// A sync of the vault ended (well or not): frees its link and records the attempt, so the
+    /// periodic sync and the return to the app count from now.
+    fn end_sync(&self, vault_id: &str) {
+        self.release_sync_lock(vault_id);
+        self.mark_cloud_sync_attempt(vault_id);
+    }
+
     fn take_due_sync_on_save(&self, now: Instant) -> Vec<String> {
         let Ok(mut map) = self.sync_on_save_deadlines.lock() else {
             return vec![];
@@ -322,8 +329,7 @@ pub struct SyncFlightGuard {
 impl Drop for SyncFlightGuard {
     fn drop(&mut self) {
         if let Some(state) = self.app.try_state::<AppState>() {
-            state.background.release_sync_lock(&self.vault_id);
-            state.background.mark_cloud_sync_attempt(&self.vault_id);
+            state.background.end_sync(&self.vault_id);
         }
         let _ = self.app.emit(
             "cloud:sync-status",
@@ -1098,6 +1104,96 @@ mod tests {
         assert!(!bg.is_sync_in_flight("v2"));
         bg.release_sync_lock("v1");
         assert!(!bg.is_sync_in_flight("v1"));
+    }
+
+    #[test]
+    fn a_second_sync_of_the_same_vault_is_refused_while_one_runs() {
+        let bg = BackgroundServices::default();
+        assert!(bg.try_acquire_sync_lock("v1"));
+        assert!(!bg.try_acquire_sync_lock("v1"));
+        // Another vault is not held back
+        assert!(bg.try_acquire_sync_lock("v2"));
+        bg.end_sync("v1");
+        assert!(bg.try_acquire_sync_lock("v1"));
+    }
+
+    #[test]
+    fn ending_a_sync_counts_as_an_attempt() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        assert!(bg.try_acquire_sync_lock("v1"));
+        bg.end_sync("v1");
+        // Coming back right after it does not sync again
+        assert!(bg
+            .schedule_syncs_on_resume(&[("v1".to_string(), false)], t0)
+            .is_empty());
+        // The periodic sync counts its interval from the end of that sync
+        assert!(bg.collect_due_periodic_syncs(vec![("v1".into(), 60)], t0).is_empty());
+    }
+
+    #[test]
+    fn periodic_sync_skips_a_vault_whose_sync_is_running() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        bg.collect_due_periodic_syncs(vec![("v1".into(), 60)], t0);
+        assert!(bg.try_acquire_sync_lock("v1"));
+        let late = t0 + Duration::from_secs(120);
+        assert!(bg.collect_due_periodic_syncs(vec![("v1".into(), 60)], late).is_empty());
+        bg.release_sync_lock("v1");
+        assert_eq!(
+            bg.collect_due_periodic_syncs(vec![("v1".into(), 60)], late),
+            vec!["v1".to_string()]
+        );
+    }
+
+    #[test]
+    fn periodic_sync_forgets_a_vault_that_left_and_waits_a_full_interval_when_it_returns() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        bg.collect_due_periodic_syncs(vec![("v1".into(), 60)], t0);
+        // Locked or unlinked: no longer a candidate
+        bg.collect_due_periodic_syncs(vec![], t0 + Duration::from_secs(30));
+        // Back after the old interval ran out: it starts counting again instead of firing at once
+        let back = t0 + Duration::from_secs(90);
+        assert!(bg.collect_due_periodic_syncs(vec![("v1".into(), 60)], back).is_empty());
+        assert_eq!(
+            bg.collect_due_periodic_syncs(vec![("v1".into(), 60)], back + Duration::from_secs(60)),
+            vec!["v1".to_string()]
+        );
+    }
+
+    #[test]
+    fn periodic_interval_is_at_least_ten_seconds() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        bg.collect_due_periodic_syncs(vec![("v1".into(), 0)], t0);
+        assert!(bg
+            .collect_due_periodic_syncs(vec![("v1".into(), 0)], t0 + Duration::from_secs(9))
+            .is_empty());
+        assert_eq!(
+            bg.collect_due_periodic_syncs(vec![("v1".into(), 0)], t0 + Duration::from_secs(10)),
+            vec!["v1".to_string()]
+        );
+    }
+
+    #[test]
+    fn clearing_a_vault_also_resets_its_retry_backoff() {
+        let bg = BackgroundServices::default();
+        let t0 = Instant::now();
+        bg.schedule_retry_after_failure("v1", t0);
+        bg.schedule_retry_after_failure("v1", t0);
+        bg.clear_vault_timers("v1");
+        assert_eq!(bg.schedule_retry_after_failure("v1", t0), RETRY_FIRST);
+    }
+
+    #[test]
+    fn sync_status_event_has_the_fields_the_page_reads() {
+        let json = serde_json::to_value(CloudSyncStatusEvent {
+            vault_id: "v1".into(),
+            syncing: true,
+        })
+        .unwrap();
+        assert_eq!(json, serde_json::json!({ "vaultId": "v1", "syncing": true }));
     }
 
     #[test]
