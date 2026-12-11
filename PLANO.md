@@ -316,6 +316,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * `A Note_0.2.17_x64-setup.exe` (2,85 MiB), SHA-256 `17dfa974d754ce45473744dd61cd339da45985745aec2d5cd4aeff97bc9f6b3e`;
   * `A Note_0.2.17_x64_en-US.msi` (3,78 MiB), SHA-256 `91600a80d15ab8224a7d2e172f91487ba1c9808c9728c38b71dd678e849f8a2c`;
   * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2017, certificado `0f57d02c…`), SHA-256 `dfc776c41529a0295531787210578a589b57674d97b2f39069b4a1328a7dc0b6`.
+* **No Galaxy S23 Ultra, pelo ADB por Wi-Fi (09:51):** APK instalado por cima da 0.2.16 (`adb install -r`); o sistema mostra 0.2.17 (versionCode 2017). **No app instalado**, não numa cópia de teste, o dono escreveu com a S Pen e apagou segurando o botão lateral ao encostar ("Sim, apagou"). Nenhum travamento nem erro de método ausente no registro do aparelho.
 
 ### ✅ Versão 0.2.16 (10/12/2026, à noite)
 > Junta o que veio depois da 0.2.15: a escrita à mão com a S Pen (`dd49e34`, `97846a6`, bloco abaixo). O dono decidiu que a primeira release pública sai da 0.2.16, com a escrita à mão, e não da 0.2.15 ("Fazer a 0.2.16").
