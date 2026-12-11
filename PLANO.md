@@ -309,7 +309,14 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 ### 🧪 Versão 0.2.16 (10/12/2026, à noite; ainda sem etiqueta e sem instalar)
 > Junta o que veio depois da 0.2.15: a escrita à mão com a S Pen (`dd49e34`, `97846a6`, bloco abaixo). O dono decidiu que a primeira release pública sai da 0.2.16, com a escrita à mão, e não da 0.2.15 ("Fazer a 0.2.16").
 
-* **Falta:** compilar os binários e registrar o SHA-256 deles, instalar no celular (pelo ADB por Wi-Fi) e no Windows, e criar a etiqueta `v0.2.16` depois de o dono confirmar que abriu nos dois.
+Commit `3c88d3d`.
+
+* **Testes antes de compilar:** 236 no Rust (1 ignorado), 225 no front e `tsc` sem erros.
+* **Binários**, compilados do commit `3c88d3d` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais, sem mudança nos avisos de licença e sem caminhos da máquina dentro (procurados no `a-note.exe`, em texto e em UTF-16, e nas bibliotecas e no dex do APK; "Ricardo" só aparece no nome do autor e em `com.ricardo.anote`):
+  * `A Note_0.2.16_x64-setup.exe` (2,85 MiB), SHA-256 `397ca7e67f94ddccba2a5c3d47b831965cf2299e0200dd8a4f658027da606b84`;
+  * `A Note_0.2.16_x64_en-US.msi` (3,78 MiB), SHA-256 `b9952d0f693a2d4662e3337e581dd25f73b4dc862609dffd3daf5462c7c7a272`;
+  * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2016, certificado `0f57d02c…`), SHA-256 `1045110a3c1372fe0f501cbadd359620d0c1b1a6ebaaf768aeb8fe09414f8781`.
+* **Falta:** instalar no celular (pelo ADB por Wi-Fi) e no Windows, e criar a etiqueta `v0.2.16` depois de o dono confirmar que abriu nos dois.
 
 ### ✅ Escrita à mão com a S Pen (10/12/2026, à noite)
 > O dono pediu a análise ("se seria possível ... registro de notas via spen") e depois a função ("pode implementar o botão escrever à mão"; "Sim, implemente" para o botão lateral). Commits `dd49e34` (a folha) e `97846a6` (o botão lateral), enviados ao GitHub.
