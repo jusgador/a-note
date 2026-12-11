@@ -21,6 +21,7 @@ import {
   List,
   ListOrdered,
   Paperclip,
+  PenLine,
   PictureInPicture2,
   Pin,
   Plus,
@@ -33,6 +34,7 @@ import { useAndroidBack } from "../androidBack";
 import { api, fileToBase64, formatBytes, getBlobDataUrl } from "../api";
 import { useI18n } from "../i18n";
 import { linkClickHandler } from "../links";
+import { HandwritingPad } from "./HandwritingPad";
 import {
   NOTE_COLORS,
   resolveNoteAppearance,
@@ -99,6 +101,8 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const saveFailedRef = useRef(false);
   const [imageFailed, setImageFailed] = useState<Record<string, boolean>>({});
   const [uploading, setUploading] = useState(false);
+  /** The sheet for writing by hand (the S Pen) is open. */
+  const [handwriting, setHandwriting] = useState(false);
 
   const noteRef = useRef<Note>(initialNote);
   const draftRef = useRef({
@@ -392,9 +396,10 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleClose]);
 
-  const handleFilesAdded = async (files: FileList | File[]) => {
+  /** Attaches the files. `false` when they were not saved (the reason was shown). */
+  const handleFilesAdded = async (files: FileList | File[]): Promise<boolean> => {
     const arr = Array.from(files);
-    if (arr.length === 0 || readOnly) return;
+    if (arr.length === 0 || readOnly) return false;
     setUploading(true);
     try {
       const added: AttachmentMeta[] = [];
@@ -415,11 +420,13 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       draftRef.current.attachments = next;
       setAttachments(next);
       await persistNow({ attachments: next });
+      return true;
     } catch (err) {
       await message(
         t(`Não foi possível anexar o arquivo: ${err}`, `Could not attach the file: ${err}`),
         { title: "A Note", kind: "error" }
       );
+      return false;
     } finally {
       setUploading(false);
     }
@@ -769,6 +776,14 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             )}
             <button
               type="button"
+              onClick={() => setHandwriting(true)}
+              className={toolbarBtn(false)}
+              title={t("Escrever à mão", "Write by hand")}
+            >
+              <PenLine className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
               className={toolbarBtn(false)}
               title={t("Anexar arquivo", "Attach file")}
@@ -802,6 +817,17 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
               onChange={(e) => e.target.files && void handleFilesAdded(e.target.files)}
             />
           </div>
+        )}
+
+        {handwriting && !readOnly && (
+          <HandwritingPad
+            onDone={async (file) => {
+              const ok = await handleFilesAdded([file]);
+              if (ok) setHandwriting(false);
+              return ok;
+            }}
+            onCancel={() => setHandwriting(false)}
+          />
         )}
 
         {editor && linkDraft !== null && (

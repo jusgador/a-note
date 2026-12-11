@@ -12,6 +12,15 @@ const dialog = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
+// jsdom draws nothing: writing by hand gives a small stand-in picture
+vi.mock("../handwriting", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../handwriting")>();
+  return {
+    ...real,
+    exportPng: vi.fn(async () => new Blob([new Uint8Array([137, 80])], { type: "image/png" })),
+  };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const newNote: Note = {
@@ -309,5 +318,67 @@ describe("Take a photo (phone)", () => {
     });
 
     expect(api.saveBlob).toHaveBeenCalledWith("v1", "foto.jpg", "image/jpeg", expect.any(String));
+  });
+});
+
+describe("Write by hand", () => {
+  const pad = () => document.querySelector<HTMLElement>("[data-handwriting-pad]");
+  const padButton = (label: string) =>
+    [...pad()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+  const penStroke = () =>
+    act(async () => {
+      const canvas = pad()!.querySelector("canvas")!;
+      const base = { bubbles: true, cancelable: true, pointerType: "pen", pointerId: 1, pressure: 0.5 };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { ...base, buttons: 1, clientX: 5, clientY: 5 }));
+      canvas.dispatchEvent(new PointerEvent("pointermove", { ...base, buttons: 1, clientX: 40, clientY: 30 }));
+      canvas.dispatchEvent(new PointerEvent("pointerup", { ...base, buttons: 0, clientX: 40, clientY: 30 }));
+    });
+
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  });
+
+  it("attaches the page written as an image of the note", async () => {
+    await click("Escrever à mão");
+    expect(pad()).toBeTruthy();
+
+    await penStroke();
+    await act(async () => padButton("Concluir").click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(pad()).toBeNull();
+    expect(api.saveBlob).toHaveBeenCalledOnce();
+    const [, name, mime] = vi.mocked(api.saveBlob).mock.calls[0];
+    expect(name).toMatch(/^escrita-.*\.png$/);
+    expect(mime).toBe("image/png");
+    expect(saved[saved.length - 1]?.attachments).toHaveLength(1);
+  });
+
+  it("keeps the sheet open, with the writing, when the image is not saved", async () => {
+    vi.mocked(api.saveBlob).mockRejectedValueOnce("disco cheio");
+    await click("Escrever à mão");
+    await penStroke();
+    await act(async () => padButton("Concluir").click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(pad()).toBeTruthy();
+    expect(dialog.message).toHaveBeenCalled();
+  });
+
+  it("does not close the note with Esc while the sheet is open", async () => {
+    await open();
+    await click("Escrever à mão");
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    expect(pad()).toBeNull(); // empty sheet: Esc only closes it
+    expect(closed).toBe(0);
+  });
+
+  it("is not offered on a note that takes no changes", async () => {
+    await open({ readOnly: true });
+
+    expect(button("Escrever à mão")).toBeUndefined();
   });
 });
