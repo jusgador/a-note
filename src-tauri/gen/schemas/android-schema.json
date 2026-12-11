@@ -813,6 +813,12 @@
           "markdownDescription": "Enables the set_active_vault_id command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_handwriting_sheet_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-handwriting-sheet-open",
+          "markdownDescription": "Enables the set_handwriting_sheet_open command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_sticky_dock_expanded command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-sticky-dock-expanded",
@@ -1327,6 +1333,12 @@
           "type": "string",
           "const": "deny-set-active-vault-id",
           "markdownDescription": "Denies the set_active_vault_id command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_handwriting_sheet_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-handwriting-sheet-open",
+          "markdownDescription": "Denies the set_handwriting_sheet_open command without any pre-configured scope."
         },
         {
           "description": "Denies the set_sticky_dock_expanded command without any pre-configured scope.",

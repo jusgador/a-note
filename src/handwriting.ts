@@ -86,9 +86,10 @@ export const forgetPenForTests = (reload = false) => {
 };
 
 /**
- * The pen erases with its side button held (Android gives it as the second button) or with an
- * eraser end (the fifth bit). The S Pen's button does not reach the app: Samsung keeps it for
- * its own pen menu, so on that phone the sheet's eraser button is the way to erase.
+ * The pen erases with its side button held (the second bit) or with an eraser tip (the fifth
+ * bit). The WebView drops the S Pen's button, so while the sheet is open the app's Android side
+ * passes a touch that starts with the button held as an eraser tip (`MainActivity.kt`). A click
+ * of the button with the pen in the air opens Samsung's pen menu and never reaches the app.
  */
 export function erasesWith(pointerType: string, buttons: number): boolean {
   return pointerType === "pen" && (buttons & (2 | 32)) !== 0;

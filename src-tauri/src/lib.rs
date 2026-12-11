@@ -350,6 +350,7 @@ pub fn run() {
             commands::save_blob,
             commands::read_blob,
             commands::save_attachment_to_downloads,
+            commands::set_handwriting_sheet_open,
             commands::enable_vault_encryption,
             commands::change_vault_password,
             commands::regenerate_recovery_key,

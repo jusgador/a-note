@@ -28,6 +28,7 @@
     "save_blob",
     "read_blob",
     "save_attachment_to_downloads",
+    "set_handwriting_sheet_open",
     "enable_vault_encryption",
     "change_vault_password",
     "regenerate_recovery_key",

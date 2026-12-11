@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleAndroidBack, resetAndroidBackForTests, setAndroidBackEnabled } from "../androidBack";
+import { api } from "../api";
 import { forgetPenForTests, type Stroke } from "../handwriting";
 import { HandwritingPad } from "./HandwritingPad";
 
@@ -266,5 +267,29 @@ describe("leaving the sheet", () => {
 
     expect(onDone).toHaveBeenCalledOnce();
     expect(below).not.toHaveBeenCalled();
+  });
+});
+
+describe("the pen's side button on Android", () => {
+  it("tells the app's Android side while the sheet is open, so the held button erases", async () => {
+    const tell = vi.spyOn(api, "setHandwritingSheetOpen").mockResolvedValue();
+    await act(async () => root.unmount());
+    tell.mockClear(); // the sheet opened before the spy
+    root = createRoot(el);
+    await act(async () => root.render(<HandwritingPad onDone={onDone} onCancel={onCancel} />));
+    expect(tell.mock.calls).toEqual([[true]]);
+
+    await act(async () => root.unmount());
+    expect(tell.mock.calls).toEqual([[true], [false]]);
+    root = createRoot(el); // for afterEach
+  });
+
+  it("erases with the eraser tip the Android side turns the held button into", async () => {
+    await stroke("pen");
+    await stroke("pen", 1, 32);
+    await click("Concluir");
+    await settle();
+
+    expect(exported.strokes.map((s) => s.erase)).toEqual([false, true]);
   });
 });

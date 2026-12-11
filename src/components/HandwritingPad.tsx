@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { message } from "@tauri-apps/plugin-dialog";
 import { Check, Eraser, Trash2, Undo2, X } from "lucide-react";
 import { useAndroidBack } from "../androidBack";
+import { api } from "../api";
 import { confirmDialog } from "../dialogs";
 import {
   INK_COLORS,
@@ -51,6 +52,14 @@ export const HandwritingPad: React.FC<HandwritingPadProps> = ({ onDone, onCancel
   // Changes after every stroke, so the buttons know whether there is ink and something to undo
   const [, setVersion] = useState(0);
   const bump = () => setVersion((v) => v + 1);
+
+  // While the sheet is open, Android passes the S Pen's side button on as an eraser tip
+  useEffect(() => {
+    const tell = (open: boolean) =>
+      api.setHandwritingSheetOpen(open).catch((err) => console.warn("handwriting sheet:", err));
+    void tell(true);
+    return () => void tell(false);
+  }, []);
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -280,7 +289,7 @@ export const HandwritingPad: React.FC<HandwritingPadProps> = ({ onDone, onCancel
         <button
           type="button"
           onClick={() => setEraser((v) => !v)}
-          title={t("Borracha", "Eraser")}
+          title={t("Borracha (ou segure o botão da caneta ao encostar)", "Eraser (or hold the pen's button as it touches)")}
           aria-pressed={eraser}
           className={tool(eraser)}
         >

@@ -27,6 +27,7 @@
     "allow-delete-note-permanently",
     "allow-empty-trash",
     "allow-save-attachment-to-downloads",
+    "allow-set-handwriting-sheet-open",
     "allow-enable-vault-encryption",
     "allow-change-vault-password",
     "allow-regenerate-recovery-key",

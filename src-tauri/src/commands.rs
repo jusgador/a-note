@@ -549,6 +549,27 @@ pub fn save_attachment_to_downloads(
     }
 }
 
+/// The sheet for writing by hand opened or closed. On Android, while it is open the S Pen's side
+/// button held as the pen touches erases (`MainActivity.dispatchTouchEvent`); elsewhere the
+/// button keeps Samsung's own uses. Nothing to do on the desktop.
+#[tauri::command]
+pub fn set_handwriting_sheet_open(open: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use jni::objects::JValue;
+        crate::android_biometric::with_app_class("com.ricardo.anote.MainActivity", |env, cls| {
+            env.call_static_method(cls, "setHandwritingSheetOpen", "(Z)V", &[JValue::Bool(u8::from(open))])
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = open;
+        Ok(())
+    }
+}
+
 // `async`: Argon2id runs here, and a plain command would run it on the main thread, freezing
 // the window (on Android, long enough for the system to report the app as not responding).
 #[tauri::command(async)]

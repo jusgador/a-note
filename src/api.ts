@@ -134,6 +134,12 @@ export const api = {
   /** Android only: saves the decrypted attachment in Download and returns where it went. */
   saveAttachmentToDownloads: (vaultId: string, hash: string, filename: string, mimeType: string) =>
     invoke<string>("save_attachment_to_downloads", { vaultId, hash, filename, mimeType }),
+  /** The sheet for writing by hand opened or closed: on Android the pen's side button then
+   *  erases. Without the app around it (tests, a browser) there is nothing to tell. */
+  setHandwritingSheetOpen: async (open: boolean) => {
+    if (!isTauriRuntime()) return;
+    await invoke<void>("set_handwriting_sheet_open", { open });
+  },
 
   /** `password: null` encrypts with no password: the Recovery Key returned is then the only
    *  way in until a security key, Windows Hello or a keyfile is added. */
