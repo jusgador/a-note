@@ -316,7 +316,8 @@ Commit `3c88d3d`.
   * `A Note_0.2.16_x64-setup.exe` (2,85 MiB), SHA-256 `397ca7e67f94ddccba2a5c3d47b831965cf2299e0200dd8a4f658027da606b84`;
   * `A Note_0.2.16_x64_en-US.msi` (3,78 MiB), SHA-256 `b9952d0f693a2d4662e3337e581dd25f73b4dc862609dffd3daf5462c7c7a272`;
   * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2016, certificado `0f57d02c…`), SHA-256 `1045110a3c1372fe0f501cbadd359620d0c1b1a6ebaaf768aeb8fe09414f8781`.
-* **Falta:** instalar no celular (pelo ADB por Wi-Fi) e no Windows, e criar a etiqueta `v0.2.16` depois de o dono confirmar que abriu nos dois.
+* **No Galaxy S23 Ultra, pelo ADB por Wi-Fi (22:14):** APK instalado por cima da 0.2.15 (`adb install -r`); o sistema mostra 0.2.16 (versionCode 2016). O app abriu na tela de destravar do cofre do dono, com os métodos de sempre: dados preservados. O cofre não foi destravado. Nenhum travamento no registro do aparelho.
+* **Falta:** instalar no Windows e criar a etiqueta `v0.2.16` depois de o dono confirmar que abriu nos dois.
 
 ### ✅ Escrita à mão com a S Pen (10/12/2026, à noite)
 > O dono pediu a análise ("se seria possível ... registro de notas via spen") e depois a função ("pode implementar o botão escrever à mão"; "Sim, implemente" para o botão lateral). Commits `dd49e34` (a folha) e `97846a6` (o botão lateral), enviados ao GitHub.
