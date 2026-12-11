@@ -116,7 +116,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * **Chave física FIDO2 / YubiKey** (`hmac-secret` 100% offline via API nativa `webauthn.dll` do Windows, sem privilégios de administrador).
 - [x] **Validação & Notas técnicas Windows:** `pnpm build` (0 erros) e `cargo test` (14/14 testes passando, 0 warnings). Windows Hello, FIDO2/YubiKey e OAuth Google Drive testados e aprovados em hardware real no Windows. No Windows desktop Win32, `UserConsentVerifier` exige `IUserConsentVerifierInterop` com `HWND` + `RoInitialize(RO_INIT_MULTITHREADED)` (em `spawn_blocking`), e a abertura do navegador para URLs OAuth longas deve usar `ShellExecuteW` (não `explorer.exe`).
 
-### 🚧 Fase 4 — Versão Mobile (**Android**) (BETA — 0.2.16, AINDA SEM TAG; RELEASE NO GITHUB SÓ AO ABRIR O REPOSITÓRIO)
+### 🚧 Fase 4 — Versão Mobile (**Android**) (BETA — 0.2.16 COM TAG; RELEASE NO GITHUB SÓ AO ABRIR O REPOSITÓRIO)
 > **Status:** Ambiente Android leve instalado (JDK 17 + SDK 35/36 + NDK 28 + cache Gradle), projeto Tauri v2 Android inicializado e **primeiro APK `aarch64` compilado e pronto para teste em aparelho real**. Em 06/12/2026, a 0.2.5 foi testada num Galaxy S23 (Android 16) e corrigida no que a rodada apontou; o APK de release foi testado no aparelho e, desde então, o celular usa o release assinado com a chave própria.
 
 - [x] **Empacotamento com Tauri v2 Android** (`src-tauri/gen/android` gerado com `pnpm tauri android init`):
@@ -306,7 +306,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **No Galaxy S23** (app 0.2.11 instalado, cofres do dono trancados): backup `.sbackup` do cofre de teste levado pelo ADB para Download e restaurado pela tela pelo dono. "Desbloquear com FIDO2 / YubiKey", por NFC: encostar, PIN uma vez, encostar de novo, e o cofre abriu com a nota de teste. **A premissa vale:** se o Windows tivesse tirado o segredo sem verificação, o do celular (com PIN) seria outro e o cofre não abriria. O segundo toque é o caminho previsto: com slot "PIN se a chave tiver", só no primeiro contato o app sabe que a chave tem PIN (`askPinFirst` só quando todos os slots exigem PIN). Pelo USB a chave continua ligada e não pede novo contato.
 * **Faxina:** cópia de desenvolvimento fechada e perfil apagado; o `.sbackup` apagado do PC e do celular; o cofre restaurado no celular removido pelo dono.
 
-### 🧪 Versão 0.2.16 (10/12/2026, à noite; ainda sem etiqueta e sem instalar)
+### ✅ Versão 0.2.16 (10/12/2026, à noite)
 > Junta o que veio depois da 0.2.15: a escrita à mão com a S Pen (`dd49e34`, `97846a6`, bloco abaixo). O dono decidiu que a primeira release pública sai da 0.2.16, com a escrita à mão, e não da 0.2.15 ("Fazer a 0.2.16").
 
 Commit `3c88d3d`.
@@ -317,7 +317,8 @@ Commit `3c88d3d`.
   * `A Note_0.2.16_x64_en-US.msi` (3,78 MiB), SHA-256 `b9952d0f693a2d4662e3337e581dd25f73b4dc862609dffd3daf5462c7c7a272`;
   * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2016, certificado `0f57d02c…`), SHA-256 `1045110a3c1372fe0f501cbadd359620d0c1b1a6ebaaf768aeb8fe09414f8781`.
 * **No Galaxy S23 Ultra, pelo ADB por Wi-Fi (22:14):** APK instalado por cima da 0.2.15 (`adb install -r`); o sistema mostra 0.2.16 (versionCode 2016). O app abriu na tela de destravar do cofre do dono, com os métodos de sempre: dados preservados. O cofre não foi destravado. Nenhum travamento no registro do aparelho.
-* **Falta:** instalar no Windows e criar a etiqueta `v0.2.16` depois de o dono confirmar que abriu nos dois.
+* **No Windows:** o dono instalou a 0.2.16 e confirmou que o app abriu ("Abriu no Windows"). Etiqueta `v0.2.16` no commit `3c88d3d`.
+* **Dependências:** `cargo audit` sem falhas conhecidas (os 4 avisos de "sem manutenção" de sempre: `chrono`, `zbus_names`, `zvariant`, `zvariant_derive`) e `pnpm audit --prod` sem falhas conhecidas.
 
 ### ✅ Escrita à mão com a S Pen (10/12/2026, à noite)
 > O dono pediu a análise ("se seria possível ... registro de notas via spen") e depois a função ("pode implementar o botão escrever à mão"; "Sim, implemente" para o botão lateral). Commits `dd49e34` (a folha) e `97846a6` (o botão lateral), enviados ao GitHub.
