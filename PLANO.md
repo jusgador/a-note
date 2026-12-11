@@ -312,6 +312,10 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **Causa:** o Rust avisa o `MainActivity` de que a folha de escrita abriu por `setHandwritingSheetOpen`, chamado só por JNI. O R8, que só roda no build de release, não viu quem o chamasse e o removeu: o dex do APK da 0.2.16 não tem o método (o `takePendingPairLink`, que tem regra, está lá). Sem o aviso, o botão nunca vira borracha. A cópia de teste é um build de debug, sem R8, e por isso funcionou.
 * **Correção** (`aaade85`): a regra do `MainActivity` no `proguard-rules.pro` mantém todos os seus métodos `public static`, e não só o `takePendingPairLink`. Teste novo (`android_keep_tests.rs`): toda classe do app que o Rust chama precisa de uma regra que mantenha `public static *;`. Antes da correção ele apontou o `MainActivity`.
 * **Testes antes de compilar:** 237 no Rust (1 ignorado), 225 no front e `tsc` sem erros.
+* **Binários**, compilados do commit `f70859f` com `node scripts/release-build.mjs` (Windows) e `node scripts/release-build.mjs android build --target aarch64 --apk`, sem alterações locais além do `acl-manifests.json` e sem caminhos da máquina dentro (procurados no `a-note.exe`, em texto e em UTF-16, e nas bibliotecas e no dex do APK; "Ricardo" só aparece no nome do autor e em `com.ricardo.anote`). O dex do APK agora tem `setHandwritingSheetOpen`:
+  * `A Note_0.2.17_x64-setup.exe` (2,85 MiB), SHA-256 `17dfa974d754ce45473744dd61cd339da45985745aec2d5cd4aeff97bc9f6b3e`;
+  * `A Note_0.2.17_x64_en-US.msi` (3,78 MiB), SHA-256 `91600a80d15ab8224a7d2e172f91487ba1c9808c9728c38b71dd678e849f8a2c`;
+  * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2017, certificado `0f57d02c…`), SHA-256 `dfc776c41529a0295531787210578a589b57674d97b2f39069b4a1328a7dc0b6`.
 
 ### ✅ Versão 0.2.16 (10/12/2026, à noite)
 > Junta o que veio depois da 0.2.15: a escrita à mão com a S Pen (`dd49e34`, `97846a6`, bloco abaixo). O dono decidiu que a primeira release pública sai da 0.2.16, com a escrita à mão, e não da 0.2.15 ("Fazer a 0.2.16").
