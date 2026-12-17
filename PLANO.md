@@ -311,7 +311,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 
 * **Chave física:** a YubiKey do dono foi cadastrada no cofre de teste e o abriu depois de trancado ("A chave abriu o cofre no Windows").
 * **Restaurar pela tela:** o backup do cofre de teste, exportado pela aba Backup e restaurado pela mesma aba, virou um cofre novo, destravado, com a nota de boas-vindas e a nota de teste com "1 anexo(s)". Sem nome digitado, o cofre restaurado aparece na lista com **o mesmo nome** do original; só a pasta muda (`<nome> (Restaurado <data-hora>)`). É o comportamento do código (`VaultManager::import_backup` usa o nome guardado no backup), mas na lista não se distingue um do outro.
-* **Não conferido ainda:** abrir o anexo no cofre restaurado; restaurar pela tela no celular.
+* **O anexo abriu** no cofre restaurado (o dono: "O anexo abriu no cofre restaurado").
+* **Não conferido ainda:** restaurar pela tela no celular.
 
 ### ✅ Versão 0.2.17 (11/12/2026)
 > Corrige a 0.2.16: no app instalado, o botão lateral da S Pen não apagava (na cópia de teste apagava). O dono achou a falha e pediu a versão ("Sim, fazer a 0.2.17"). A primeira release pública passa a sair da 0.2.17.
