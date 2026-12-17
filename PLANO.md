@@ -326,6 +326,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
   * `app-universal-release.apk` (11,9 MiB, só `arm64-v8a`, `com.ricardo.anote`, versionCode 2017, certificado `0f57d02c…`), SHA-256 `dfc776c41529a0295531787210578a589b57674d97b2f39069b4a1328a7dc0b6`.
 * **No Galaxy S23 Ultra, pelo ADB por Wi-Fi (09:51):** APK instalado por cima da 0.2.16 (`adb install -r`); o sistema mostra 0.2.17 (versionCode 2017). **No app instalado**, não numa cópia de teste, o dono escreveu com a S Pen e apagou segurando o botão lateral ao encostar ("Sim, apagou"). Nenhum travamento nem erro de método ausente no registro do aparelho.
 * **No Windows:** o dono instalou a 0.2.17 e confirmou que o app abriu ("Abriu no Windows"). Etiqueta `v0.2.17` no commit `f70859f`.
+* **Release no GitHub (17/12/2026):** criada no repositório novo, ainda privado, como "Latest": `A.Note_0.2.17_x64-setup.exe`, `A.Note_0.2.17_x64_en-US.msi`, `A.Note_0.2.17_android-arm64.apk` (os mesmos arquivos acima, SHA-256 conferido antes de enviar e de novo pelo GitHub) e `THIRD-PARTY-NOTICES.txt` (igual ao da etiqueta). Nas notas, a chave física no Windows e restaurar o backup pela tela saíram de "Not tested yet" (conferidos em 17/12, bloco acima).
 * **Dependências:** `cargo audit` sem falhas conhecidas (os 4 avisos de "sem manutenção" de sempre: `chrono`, `zbus_names`, `zvariant`, `zvariant_derive`) e `pnpm audit --prod` sem falhas conhecidas.
 
 ### ✅ Versão 0.2.16 (10/12/2026, à noite)
