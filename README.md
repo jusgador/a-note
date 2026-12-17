@@ -62,11 +62,11 @@ Most note-taking apps force you into proprietary clouds, mandatory accounts, sub
 
 ## Installing
 
-The Windows installers (`.exe` and `.msi`) and the Android APK are on this repository's [Releases](../../releases) page. Always use the latest version: older tags stay in the history only as a record, and earlier versions lack the security fixes made after them.
+The Windows installers (`.exe` and `.msi`) and the Android APK (`A.Note_<version>_android-arm64.apk`) are in the [latest release](../../releases/latest). Always use the latest version: older tags stay in the history only as a record, and earlier versions lack the security fixes made after them.
 
 * **Windows:** the installers are not digitally signed, because the project has no code signing certificate. For that reason Windows SmartScreen shows "Windows protected your PC" when you open the installer: click **More info**, then **Run anyway**. Before that, check that the file is the one that was published, by comparing its SHA-256 with the one in the release notes:
   ```powershell
-  Get-FileHash ".\A Note_<version>_x64-setup.exe" -Algorithm SHA256
+  Get-FileHash ".\A.Note_<version>_x64-setup.exe" -Algorithm SHA256
   ```
 * **Android:** the APK is installed from outside a store, so Android asks you to allow "install unknown apps" for the app that opens the file (the browser or the file manager). The APK is signed with the project's own key; the certificate's SHA-256 is `0f57d02c3191eaa5573995b68dd9d735c509befa4c423ced36dbf4f27b05723e`, and you can check it with `apksigner verify --print-certs` before installing.
 

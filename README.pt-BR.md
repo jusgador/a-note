@@ -62,11 +62,11 @@ A maioria dos aplicativos de notas obriga você a depender de nuvens proprietár
 
 ## Instalação
 
-Os instaladores do Windows (`.exe` e `.msi`) e o APK do Android ficam na página de [Releases](../../releases) deste repositório. Use sempre a versão mais recente: as etiquetas antigas continuam no histórico só como registro, e as versões anteriores não têm as correções de segurança feitas depois delas.
+Os instaladores do Windows (`.exe` e `.msi`) e o APK do Android (`A.Note_<versão>_android-arm64.apk`) ficam na [release mais recente](../../releases/latest). Use sempre a versão mais recente: as etiquetas antigas continuam no histórico só como registro, e as versões anteriores não têm as correções de segurança feitas depois delas.
 
 * **Windows:** os instaladores não têm assinatura digital, porque o projeto não tem um certificado de assinatura de código. Por isso, ao abrir o instalador, o Windows SmartScreen mostra "O Windows protegeu o computador": clique em **Mais informações** e depois em **Executar assim mesmo**. Antes disso, confira se o arquivo é o que foi publicado, comparando o SHA-256 dele com o que está nas notas da release:
   ```powershell
-  Get-FileHash ".\A Note_<versão>_x64-setup.exe" -Algorithm SHA256
+  Get-FileHash ".\A.Note_<versão>_x64-setup.exe" -Algorithm SHA256
   ```
 * **Android:** o APK é instalado fora de uma loja, então o Android pede para você permitir "instalar apps desconhecidos" ao aplicativo que abrir o arquivo (o navegador ou o gerenciador de arquivos). O APK é assinado com a chave própria do projeto; o SHA-256 do certificado é `0f57d02c3191eaa5573995b68dd9d735c509befa4c423ced36dbf4f27b05723e`, e dá para conferi-lo com `apksigner verify --print-certs` antes de instalar.
 
