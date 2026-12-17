@@ -1,0 +1,15 @@
+# Version updates only for the GitHub Actions of the workflow, which are pinned to a commit and
+# would otherwise never move. The pnpm and Cargo dependencies get pull requests only when a
+# security advisory affects them (Dependabot security updates, turned on in the repository
+# settings), so routine version bumps stay a deliberate choice.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
