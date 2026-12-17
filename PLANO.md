@@ -306,13 +306,13 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **No Galaxy S23** (app 0.2.11 instalado, cofres do dono trancados): backup `.sbackup` do cofre de teste levado pelo ADB para Download e restaurado pela tela pelo dono. "Desbloquear com FIDO2 / YubiKey", por NFC: encostar, PIN uma vez, encostar de novo, e o cofre abriu com a nota de teste. **A premissa vale:** se o Windows tivesse tirado o segredo sem verificação, o do celular (com PIN) seria outro e o cofre não abriria. O segundo toque é o caminho previsto: com slot "PIN se a chave tiver", só no primeiro contato o app sabe que a chave tem PIN (`askPinFirst` só quando todos os slots exigem PIN). Pelo USB a chave continua ligada e não pede novo contato.
 * **Faxina:** cópia de desenvolvimento fechada e perfil apagado; o `.sbackup` apagado do PC e do celular; o cofre restaurado no celular removido pelo dono.
 
-### 🧪 Chave física e restaurar backup no Windows, na 0.2.17 instalada (17/12/2026)
+### ✅ Chave física e restaurar backup no Windows (e o backup no celular), na 0.2.17 instalada (17/12/2026)
 > Confere no app instalado duas mudanças da auditoria reanalisada que ainda não tinham sido usadas de verdade: a `webauthn.dll` carregada só da pasta do sistema (`d923b41`) e a restauração do `.sbackup` reescrita (`ceea55f`). Feito pelo dono, com um cofre de teste ("Testechave", com senha, uma nota e um anexo); os cofres reais não foram tocados.
 
 * **Chave física:** a YubiKey do dono foi cadastrada no cofre de teste e o abriu depois de trancado ("A chave abriu o cofre no Windows").
 * **Restaurar pela tela:** o backup do cofre de teste, exportado pela aba Backup e restaurado pela mesma aba, virou um cofre novo, destravado, com a nota de boas-vindas e a nota de teste com "1 anexo(s)". Sem nome digitado, o cofre restaurado aparece na lista com **o mesmo nome** do original; só a pasta muda (`<nome> (Restaurado <data-hora>)`). É o comportamento do código (`VaultManager::import_backup` usa o nome guardado no backup), mas na lista não se distingue um do outro.
 * **O anexo abriu** no cofre restaurado (o dono: "O anexo abriu no cofre restaurado").
-* **Não conferido ainda:** restaurar pela tela no celular.
+* **No celular (Galaxy S23 Ultra, 0.2.17 instalada):** o dono exportou o backup de um cofre de teste e o restaurou pela tela; o cofre restaurado abriu e o anexo também ("No celular também restaurou e o anexo abriu").
 
 ### ✅ Versão 0.2.17 (11/12/2026)
 > Corrige a 0.2.16: no app instalado, o botão lateral da S Pen não apagava (na cópia de teste apagava). O dono achou a falha e pediu a versão ("Sim, fazer a 0.2.17"). A primeira release pública passa a sair da 0.2.17.
@@ -394,7 +394,7 @@ Commit `3c88d3d`.
 * **`manifest.json`**, a única parte compactada: lido até 16 MiB (cada anexo ocupa cerca de 70 bytes dele, o que dá uns 200 mil anexos). Anexo listado duas vezes é recusado, sem diferenciar maiúsculas (no Windows seriam o mesmo arquivo). A conferência vale também para a prévia do backup (`inspect_sbackup`).
 * **Anexos um a um, do backup para o disco**, numa pasta própria dentro do destino (`.restoring-…`), em vez de todos na memória. Só vão para `blobs/` depois de todos copiados, e o `vault.snote` é gravado por último. **Restauração que falha não deixa nada:** a pasta criada para ela é apagada; a que já existia fica só com o que tinha.
 * **Testes:** 6 novos no `backup.rs` (vários anexos; backup recompactado; falha num anexo, em pasta nova e em pasta que já existia; anexo repetido; `manifest.json` acima do limite e no limite; parte maior que o que resta do arquivo). 231 no Rust. O front não mudou e não foi rodado de novo.
-* **Conferido no Windows em 17/12/2026** na 0.2.17 instalada (bloco "Chave física e restaurar backup no Windows"). **Falta:** o celular.
+* **Conferido no Windows e no celular em 17/12/2026** na 0.2.17 instalada (bloco "Chave física e restaurar backup no Windows").
 
 ### 🧪 Versão 0.2.14 (10/12/2026, só Windows por enquanto)
 > Junta o que veio depois da 0.2.12: o `notify` 9 no monitor de pasta (`c78aa35`), sem o `instant`. Não há 0.2.13: os números de versão pulam o 13. Commit `fa2b583` (o dono: "Sim, fazer a 0.2.14"), feito para o teste da pasta sincronizada com dois computadores; o APK fica para quando houver mudança para o celular.
