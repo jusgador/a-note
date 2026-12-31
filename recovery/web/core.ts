@@ -252,11 +252,22 @@ export interface RecoveredFile {
   intact: boolean;
 }
 
+/**
+ * Whether an attachment's hash is a SHA-256 as the app writes it. The hash is part of a file name
+ * here (where the attachment is read, and what it is saved as when it has no name of its own),
+ * and a vault can come from anyone: "../x" would reach a file outside the folder. The same check
+ * is in recovery/anote_recovery.py.
+ */
+function isHash(hash: unknown): boolean {
+  return typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash);
+}
+
 export async function decryptAttachment(
   source: Source,
   dek: Uint8Array | null,
   att: Attachment,
 ): Promise<RecoveredFile | null> {
+  if (!isHash(att.hash)) return null;
   const raw = source.blob(att.hash);
   if (!raw) return null;
   let data = raw;

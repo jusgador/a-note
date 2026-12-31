@@ -79,6 +79,16 @@ def keyfile_secret(keyfile_bytes, password=None):
     ).digest()
 
 
+def is_hash(sha):
+    """Whether an attachment's hash is a SHA-256 as the app writes it.
+
+    The hash is part of a file name here (where the attachment is read, and what it is saved as
+    when it has no name of its own), and a vault can come from anyone: "../x" would reach a file
+    outside the folder. The same check is in recovery/web/core.ts.
+    """
+    return isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) is not None
+
+
 class Source:
     """A vault folder, a lone vault.snote or a .sbackup (a ZIP with the same files)."""
 
@@ -96,6 +106,8 @@ class Source:
                 self.vault_bytes = f.read()
 
     def blob(self, sha):
+        if not is_hash(sha):
+            return None
         name = "blobs/%s.sblob" % sha
         try:
             if self.zip:
@@ -211,7 +223,7 @@ def export(payload, source, dek, out):
             f.write(html_page(title, note.get("contentHtml", "")))
 
         for att in note.get("attachments", []):
-            data = source.blob(att["hash"])
+            data = source.blob(att.get("hash"))
             if data is None:
                 missing += 1
                 print(t("Anexo ausente: %s", "Missing attachment: %s") % att.get("filename"))

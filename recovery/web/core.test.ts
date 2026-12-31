@@ -13,6 +13,7 @@ import {
   openSource,
   unlockWithKeyfile,
   unlockWithTyped,
+  type Payload,
   type Source,
 } from "./core";
 
@@ -142,6 +143,30 @@ describe("offline recovery page core", () => {
     expect(strFromU8(leftover!.data)).toBe(cred.attachmentText);
     expect(await decryptAttachment(withBlob(strToU8("outro conteúdo")), opened!.dek, att)).toBeNull();
   }, 60_000);
+
+  it("takes no attachment whose hash is not a SHA-256, so it cannot name a file outside the ZIP's folders", async () => {
+    // A vault made by someone else: with no file name, the hash would be the name in the ZIP
+    const data = strToU8("plantado");
+    const export1 = (hash: unknown) => {
+      const att = { hash, filename: "", mimeType: "text/plain", size: data.length };
+      const note = { title: "Nota", contentHtml: "", plainText: "", tags: [], attachments: [att] };
+      const payload = { notes: [note] } as unknown as Payload;
+      const source = { envelope: { encrypted: false }, blob: () => data } as unknown as Source;
+      return exportZip(source, null, payload, LABELS);
+    };
+    const good = "a".repeat(64);
+    for (const hash of ["../../../fora.txt", "/tmp/fora.txt", `${good}/../../fora`, `${good}\n`, "", undefined, 5]) {
+      const { zip, missing } = await export1(hash);
+      expect(missing).toHaveLength(1);
+      expect(Object.keys(unzipSync(zip)).sort()).toEqual(
+        ["notes.json", "notes/001 - Nota.html", "notes/001 - Nota.txt"],
+      );
+    }
+    // A real hash still names an attachment that has no file name
+    const { zip, missing } = await export1(good);
+    expect(missing).toEqual([]);
+    expect(Object.keys(unzipSync(zip))).toContain(`notes/001 - Nota/${good}`);
+  });
 
   it("rejects files that are not a vault", () => {
     expect(() => openSource(new Map([["x.txt", new TextEncoder().encode("{}")]]))).toThrow();
