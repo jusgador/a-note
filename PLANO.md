@@ -1,8 +1,8 @@
 # Plano do Projeto — A Note
 
-Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post-it Clássico** + **Google Keep** + **Stiki** para **Windows** (e futuramente **Android**).
+Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post-it Clássico** + **Google Keep** + **Stiki** para **Windows** e, em beta, **Android**.
 
-> **Sobre este documento:** é o plano de trabalho do projeto, mantido como registro. As validações que ele cita foram feitas na época de cada fase, antes da versão 0.2.0, que reorganizou a sincronização com a nuvem e corrigiu falhas de segurança; nem tudo foi testado de novo desde então. O estado atual e os limites conhecidos estão no [README](README.pt-BR.md).
+> **Sobre este documento:** é o plano de trabalho do projeto, mantido como registro. As validações das Fases 0 a 3 são da época de cada fase, antes da versão 0.2.0, que reorganizou a sincronização com a nuvem e corrigiu falhas de segurança; nem tudo foi testado de novo desde então. Na Fase 4 e na seção 4, os blocos trazem a data e o que foi conferido, e valem para o código daquele dia: contagens de testes e de comandos, por exemplo, mudaram depois. O estado atual e os limites conhecidos estão no [README](README.pt-BR.md).
 
 ---
 
@@ -55,6 +55,13 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * `commands.rs` — Comandos IPC Tauri expostos ao frontend (cofres, notas, anexos, stickies, atalhos, backup `.sbackup`, merge de pasta, Key Slots avançados e nuvem OAuth) e eventos em tempo real (`note:updated`, `note:deleted`, `settings:updated`, `sticky:state-updated`, `vault:locked`, `vault:notes-reloaded`).
 * `lib.rs` — Inicialização Tauri v2, `tauri-plugin-dialog`, `tauri-plugin-global-shortcut`, `tauri-plugin-autostart`, **System Tray**, watchers iniciais de pastas sincronizadas, restauração de post-its abertos, comportamento `minimize_to_tray` e descarregamento do WebView2 na bandeja (*Tray Hibernate* via `RunEvent::ExitRequested`).
 * `background.rs` — Serviço em segundo plano no Rust (`tokio` via `tauri::async_runtime::spawn`) para bloqueio automático por inatividade (`autoLockMinutes`), sync periódico na nuvem de todos os cofres destravados e sync automático com debounce ao salvar notas — mantendo tudo ativo mesmo quando o WebView2 principal é descarregado na bandeja.
+* `sync.rs` — As regras de uma sincronização, iguais para a nuvem e para o computador pareado: baixar e juntar (`merge_phase`), depois enviar o cofre e trocar anexos (`transfer_phase`).
+* `cloud_errors.rs` — Transforma as respostas de erro do Google Drive e do OneDrive em mensagem para o usuário, com o detalhe técnico à parte.
+* `picked_file.rs` — Arquivos e pastas escolhidos nas janelas do sistema, abertas pelo Rust: a página recebe só um código e o nome a mostrar. No Android, copia de e para os endereços `content://`.
+* `android_*.rs` — Pontes JNI para os ajudantes em Kotlin (`src-tauri/gen/android/`): `android_biometric.rs`, `android_fido2.rs` (chave física por NFC e USB), `android_keystore.rs` (segredos locais) e `android_export.rs` (anexo em Download). O leitor de QR code fica em `lan/qr.rs`.
+* `i18n.rs` (mensagens em português e inglês) e `paths.rs` (pastas de dados do app em cada sistema).
+* `app-commands.rs` (em `src-tauri/`) — A lista dos comandos do app; `capabilities/` diz quais cada janela pode chamar.
+* **Testes em arquivo próprio:** `vault_security_tests.rs`, `sync_tests.rs`, `acl_tests.rs` (permissões por janela), `android_keep_tests.rs` (métodos que o R8 não pode remover) e `recovery_recipe_tests.rs` (o formato descrito em `docs/recovery.md`).
 
 ### Frontend React (`src/`)
 * `types.ts` — Tipagens TypeScript (incluindo `KeySlotInfo`, `CloudSyncConfig`, `OAuthClientSettings`, `BackupManifest`, `AuthCapabilities` e `VaultNotesReloadedEvent`), paleta de 8 cores padrão + resolvedor inteligente de cores customizadas (HEX) e helper de tipografia global.
@@ -66,9 +73,15 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * `components/NoteCard.tsx` — Cartão Post-it Clássico / Minimalista / Moderno com suporte a cores HEX, miniatura de imagem cifrada, tags, badges de anexo/flutuante e ações rápidas.
 * `components/NoteEditorModal.tsx` — Editor TipTap rico com checklists interativas, colagem de prints (`Ctrl+V`), anexos cifrados, tags, cores padrão + HEX, botão de destacar em post-it e sync em tempo real.
 * `components/SettingsModal.tsx` — Modal em dois grupos. **Cofre** (o cofre aberto, com seletor): Sincronização (`VaultSyncTab.tsx`: nuvem, rede local e pasta sincronizada por outro programa), Backup (`VaultBackupTab.tsx`) e Proteção (`ProtectionTab.tsx`); tudo vale na hora, sem rodapé de salvar. **Aplicativo**: Aparência & Idioma, Post-its & Borda, Inicialização & Bandeja, Atalhos Globais, Contas e aparelhos (`AccountsTab.tsx`: contas de nuvem, aparelhos pareados e Client IDs) e Sobre. Reabre na última aba usada.
-* `components/CloudBackupTab.tsx` — Exportação/Restauração `.sbackup`, status e gatilho manual do merge automático em pastas sincronizadas e conector OAuth Google Drive / OneDrive (com guia passo a passo de Client ID embutido, gestão de pastas, vinculação, sync bidirecional e importação da nuvem).
+* `components/VaultSyncTab.tsx`, `VaultBackupTab.tsx` e `AccountsTab.tsx` — As abas Sincronização, Backup e Contas e aparelhos das Configurações. Usam `CloudFolderPicker.tsx` (escolher ou criar a pasta na nuvem), `SyncSchedule.tsx` (frequência), `LanSyncSection.tsx` (rede local), `ReattachNotice.tsx` (cofre que perdeu a pasta ao trocar de conta) e `ClientIdGuide.tsx` (guia do Client ID).
 * `components/ProtectionTab.tsx` — Criptografar o cofre (com senha ou só com chave física/biometria), formas de abrir (*Key Slots*: senha, nova Chave de Recuperação, `.skey` solo ou com senha, Windows Hello/biometria, FIDO2/YubiKey, renomear e remover) e, para todos os cofres, o bloqueio automático.
 * `components/ImportVaultModals.tsx` — Janelas "Trazer da nuvem" e "Trazer de um computador pareado", abertas pelo menu **+ Adicionar cofre** da lista de cofres.
+* `components/HandwritingPad.tsx` e `handwriting.ts` — Folha de escrita à mão (S Pen, dedo ou mouse), salva na nota como imagem.
+* `components/RestoredNotice.tsx` — Aviso de que o arquivo da pasta era antigo e o app trouxe de volta o que faltava.
+* `sanitize.ts` (limpeza do HTML das notas), `links.ts` (confirmação antes de abrir um link), `androidBack.ts` (botão Voltar do Android) e `i18n/` (textos em português e inglês).
+
+### Recuperação sem o app (`recovery/`)
+* `anote_recovery.py` (script Python) e `anote-recovery.html` (página que funciona sem internet, gerada de `recovery/web/` com `pnpm build:recovery`), com um cofre de exemplo em `sample/`. O formato está em `docs/recovery.md`.
 
 ---
 
@@ -253,7 +266,8 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **O que a página perdeu:** a permissão de abrir as janelas de arquivo (`dialog:default` virou `dialog:allow-message`, que são as perguntas e avisos); o comando `picked_file_name`; a pasta local em `cloud_import_vault` (nenhuma tela a usava).
 * **Nas telas:** os campos de pasta e de arquivo-chave mostram a escolha e não aceitam mais texto digitado; os de pasta opcional ganharam um botão para voltar à pasta padrão. O nome sugerido no "Salvar como" continua vindo da página, mas é só um nome de arquivo, limpo no Rust (`safe_file_name`).
 * **Testado:** 2 testes novos em `picked_file.rs` (206 no Rust) e 9 em `PickedPaths.test.tsx` (175 no front); `tsc` sem erros. Conferido no app de desenvolvimento (perfil isolado), respondendo às janelas do sistema de verdade: exportar backup (pelos comandos e pelo botão da tela), gerar arquivo-chave, cadastrá-lo, trancar e destravar escolhendo o arquivo, criar cofre numa pasta escolhida. Recusados: caminho no lugar do código em cada comando, código de uma finalidade usado em outra, `plugin:dialog|save` e `plugin:dialog|open` chamados pela página. A pergunta de confirmação (`plugin:dialog|message`) continua funcionando.
-* **Falta:** Android (lá a escolha devolve um endereço `content://`; mesma lógica, não compilada nem conferida ainda), abrir pasta de cofre e restaurar backup pela tela, e a parte B (permissões por janela).
+* **Conferido depois:** no Android, em 09/12/2026 (bloco "Conferência no Android das correções de 09/12/2026"); restaurar backup pela tela, no celular em 10/12 e no Windows em 17/12/2026. A parte B foi feita no mesmo dia (bloco "Cada janela só chama os comandos que usa").
+* **Falta:** abrir pasta de cofre pela tela.
 
 ### ✅ Versão 0.2.8 (09/12/2026)
 > Fecha o que estava aberto: as falhas do grupo 4, as três issues que iam ser publicadas e as questões que tinham ficado só documentadas. Commit `fd259e1`, com a etiqueta `v0.2.8`, criada depois de o dono destravar o próprio cofre no celular com esta versão e confirmar que abriu.
@@ -327,7 +341,7 @@ Aplicativo pessoal, leve, criptografado e personalizável de notas estilo **Post
 * **No Galaxy S23 Ultra, pelo ADB por Wi-Fi (09:51):** APK instalado por cima da 0.2.16 (`adb install -r`); o sistema mostra 0.2.17 (versionCode 2017). **No app instalado**, não numa cópia de teste, o dono escreveu com a S Pen e apagou segurando o botão lateral ao encostar ("Sim, apagou"). Nenhum travamento nem erro de método ausente no registro do aparelho.
 * **No Windows:** o dono instalou a 0.2.17 e confirmou que o app abriu ("Abriu no Windows"). Etiqueta `v0.2.17` no commit `f70859f`.
 * **Release no GitHub (17/12/2026):** criada no repositório novo, ainda privado, como "Latest": `A.Note_0.2.17_x64-setup.exe`, `A.Note_0.2.17_x64_en-US.msi`, `A.Note_0.2.17_android-arm64.apk` (os mesmos arquivos acima, SHA-256 conferido antes de enviar e de novo pelo GitHub) e `THIRD-PARTY-NOTICES.txt` (igual ao da etiqueta). Nas notas, a chave física no Windows e restaurar o backup pela tela saíram de "Not tested yet" (conferidos em 17/12, bloco acima).
-* **Repositório aberto (17/12/2026):** `jusgador/a-note` passou a público (o dono: "pode fazer o passo 4"), com o histórico já sem as linhas de coautoria; o repositório anterior, com o histórico de antes da reescrita e a release v0.2.0, ficou privado como `jusgador/a-note-antigo`, só como arquivo. Antes de abrir: busca de segredos e e-mails no histórico inteiro, sem achados; testes do GitHub passando. Depois de abrir: "Private vulnerability reporting" ligado e regra "Proteger main" (bloqueia envio forçado e exclusão da `main`, sem exigir pull request). Conferido sem login: repositório e release visíveis, download do APK funcionando, o antigo invisível (404).
+* **Repositório aberto (17/12/2026):** `jusgador/a-note` passou a público (o dono: "pode fazer o passo 4"), com o histórico já sem as linhas de coautoria; o repositório anterior, com o histórico de antes da reescrita e a release v0.2.0, ficou privado, só como arquivo. Antes de abrir: busca de segredos e e-mails no histórico inteiro, sem achados; testes do GitHub passando. Depois de abrir: "Private vulnerability reporting" ligado e regra "Proteger main" (bloqueia envio forçado e exclusão da `main`, sem exigir pull request). Conferido sem login: repositório e release visíveis, download do APK funcionando, o antigo invisível (404).
 * **Dependências:** `cargo audit` sem falhas conhecidas (os 4 avisos de "sem manutenção" de sempre: `chrono`, `zbus_names`, `zvariant`, `zvariant_derive`) e `pnpm audit --prod` sem falhas conhecidas.
 
 ### ✅ Versão 0.2.16 (10/12/2026, à noite)
@@ -385,7 +399,9 @@ Commit `3c88d3d`.
 * **Nota recuperada abre no navegador sem rodar scripts** (`ef0138c`): a página e o script Python gravam o HTML de cada nota como está no cofre, e um cofre pode vir de qualquer pessoa. Cada `.html` recuperado passa a começar com uma `Content-Security-Policy` (`default-src 'none'; img-src data:; style-src 'unsafe-inline'`): o navegador não roda script nem carrega nada de fora; estilos e imagens `data:` continuam. `recovery/anote-recovery.html` gerada de novo.
   * 1 teste novo no front. A saída do Python foi conferida chamando a função (o script inteiro pede o PyNaCl, que não está neste PC).
   * **Conferido num navegador**, com a mesma nota hostil servida em `127.0.0.1`: sem a linha, o `<script>` e o `onerror` rodam; com a linha, não rodam, e o estilo da nota continua.
-  * **Não feito**, do mesmo achado: tetos do Argon2id nas ferramentas de recuperação, validar o nome do anexo no script Python e os nomes reservados do Windows.
+  * **Anexo que gravava fora da pasta de saída, corrigido em 31/12/2026** (`dd66214`): um anexo sem nome é salvo com o `hash` dele, que o script Python usava como está no cofre. Um cofre feito por outra pessoa podia trazer ali um caminho e criar um arquivo novo em outra pasta (sem substituir os que já existiam). A página usava o mesmo `hash` como nome dentro do ZIP. Agora as duas só aceitam um SHA-256 como o app grava; o resto conta como anexo ausente. O aplicativo não usa essas ferramentas, então não precisa de versão nova; o código da etiqueta `v0.2.17` ainda tem o script antigo.
+    * **Testado:** 1 teste novo no front (226), que falha sem a correção; o script com cofres montados para isso, em pasta e em `.sbackup`, antes (gravava fora) e depois (não grava), e com o cofre de exemplo, com a mesma saída de antes; a página nova aberta no Chromium com o backup de exemplo.
+  * **Não feito**, do mesmo achado: tetos do Argon2id nas ferramentas de recuperação e os nomes reservados do Windows.
 * **Falta:** ver na tela do celular a mensagem nova do FIDO2 (a do commit `2e00820`). Ela está no APK desde a 0.2.15, mas só aparece quando a chave recusa um PIN que ela mesma acabou de aceitar. A tela de pareamento já foi conferida na 0.2.15.
 
 ### ✅ Backup `.sbackup` que se expande além do próprio tamanho é recusado (10/12/2026)
@@ -495,7 +511,8 @@ Commit `3c88d3d`.
 * **Guarda contra esquecimento:** `src/acl_tests.rs` falha se um comando for registrado no `lib.rs` sem estar na lista, se algum não for dado a nenhuma janela, ou se o post-it receber algo fora dos 13 (a lista esperada está escrita no teste, para que alargá-la seja uma mudança visível).
 * **Arquivos gerados:** `src-tauri/permissions/autogenerated/` (um arquivo por comando, regravado a cada compilação) entrou no `.gitignore`. Os esquemas em `gen/schemas` mudaram; o `acl-manifests.json` continua fora dos commits, como já estava.
 * **Testado:** 3 testes novos (209 no Rust). Conferido no app de desenvolvimento (perfil isolado), chamando os 84 comandos em cada janela: na principal nenhum foi barrado (79 chamados, 5 pulados por terem efeito sem argumento); no post-it passaram exatamente os 13 e 66 foram barrados. O post-it mostrou a nota e salvou uma edição, que chegou à janela principal; trocar senha, listar notas, escolher arquivo, remover cofre e abrir a janela de arquivo do sistema foram barrados nele.
-* **Falta:** Android (não tem post-it; a janela principal precisa de todos os comandos lá também, e isso só fecha no aparelho) e o instalador de release.
+* **Conferido depois:** no Android, em 09/12/2026, com os 84 comandos chamados na janela principal e nenhum barrado (bloco "Conferência no Android das correções de 09/12/2026"); no Windows instalado, a janela principal em uso normal (na 0.2.17, cadastrar chave física e exportar e restaurar backup, em 17/12/2026).
+* **Falta:** registrar o uso do post-it flutuante no app instalado.
 
 ### 📌 Limitações declaradas na reanálise das falhas conhecidas (08/12/2026)
 > Itens que o dono decidiu não corrigir agora: ficam descritos em "Limitações de segurança" dos dois READMEs. A ideia era virarem issue quando o repositório fosse aberto, mas as três que iam ser publicadas foram resolvidas na 0.2.8, e o repositório abriu em 17/12/2026 sem nenhuma. Os itens já corrigidos trazem a data; os que continuam só documentados são a edição num aparelho com app desatualizado e o que fica visível fora da cifra.
